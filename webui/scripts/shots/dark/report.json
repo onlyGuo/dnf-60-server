@@ -1,0 +1,90 @@
+[
+  {
+    "name": "logs",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\logs-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "logs-filter",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\logs-filter-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "character-items",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\character-items-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "scripts-edit",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\scripts-edit-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "scripts-logs",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\scripts-logs-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "db-data",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\db-data-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "db-data-chars",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\db-data-chars-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  },
+  {
+    "name": "files",
+    "size": "1366x768",
+    "file": "scripts\\shots\\dark\\files-1366.png",
+    "docH": 768,
+    "docW": 1366,
+    "squiggly": 0,
+    "suggest": "",
+    "hover": "",
+    "errors": []
+  }
+]

@@ -1,0 +1,8 @@
+// Local compatibility rules, not verified original A12 production configuration.
+// Based on A12 etc/pvpchannellist.etc commented examples.
+// channel min_rank max_rank type reinforcement min_level max_level mode team_size
+51 0 4 0 0 10 39 0 0
+52 0 10 1 1 10 70 0 0
+53 10 15 2 1 10 70 0 0
+55 0 29 4 1 10 70 0 0
+59 0 29 5 0 10 70 0 0

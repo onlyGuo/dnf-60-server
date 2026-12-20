@@ -1,0 +1,23 @@
+{
+  "name": "dnf-cn-webui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "DNF 60 怀旧服 Web 前端：门户 + 管理控制台（Vue 3.6 Vapor）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "highlight.js": "11.13.0",
+    "marked": "18.4.2",
+    "monaco-editor": "0.58.0",
+    "vue": "3.6.0-rc.20"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.2",
+    "vite": "8.4.4"
+  }
+}

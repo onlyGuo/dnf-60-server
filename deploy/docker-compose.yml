@@ -1,0 +1,25 @@
+# DNF 60 怀旧服 部署（192.168.1.25）
+# 使用 host 网络：频道端口可在控制台随时增删启停，无需改端口映射。
+# MySQL 使用同机已运行的容器 dnf-mysql（端口 3306）。数据库密码放在同目录 .env（不进版本库）：
+#   DNF_DB_PASSWORD=xxxx
+services:
+  dnf60-server:
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.0.1}
+    container_name: dnf60-server
+    restart: unless-stopped
+    network_mode: host
+    stop_grace_period: 40s
+    environment:
+      DNF_DB_HOST: 127.0.0.1
+      DNF_DB_PORT: "3306"
+      DNF_DB_NAME: dnf
+      DNF_DB_USER: dnf
+      DNF_DB_PASSWORD: ${DNF_DB_PASSWORD}
+      # 仅首次初始化服务器设置时使用；之后以控制台「服务器配置」为准
+      DNF_PUBLIC_HOST: ${DNF_PUBLIC_HOST:-192.168.1.25}
+      JAVA_OPTS: "-XX:MaxRAMPercentage=60 -XX:+UseG1GC"
+    command: ["--dnf.public-host=${DNF_PUBLIC_HOST:-192.168.1.25}"]
+    volumes:
+      - /opt/dnf-server/game-files:/app/game-files
+      - /opt/dnf-server/data:/app/data
+      - /opt/dnf-server/logs:/app/logs

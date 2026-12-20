@@ -1,0 +1,10 @@
+# Client patch files are hashed in client-patch/manifest.json: never touch their bytes (no EOL conversion).
+client-patch/** -text
+launcher/dist/** -text
+*.exe binary
+*.dll binary
+*.pvf binary
+
+# Shell scripts run inside the Linux image.
+*.sh text eol=lf
+deploy/entrypoint.sh text eol=lf

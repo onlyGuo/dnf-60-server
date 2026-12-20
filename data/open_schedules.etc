@@ -1,0 +1,5 @@
+// Southern Dale: keep its native entrance open all day.
+[always open]
+0 100
+1 20549
+[/always open]

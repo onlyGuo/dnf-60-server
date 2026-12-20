@@ -1,0 +1,604 @@
+[dungeon]
+`[elven_guard]`		//구분 TAG
+<4::channel_info_dname_0>		//이름
+1
+2
+[/dungeon]
+
+[dungeon]
+`[granfloris]`
+<4::channel_info_dname_1>
+3
+4
+5
+6
+7
+8
+9
+1000
+[/dungeon]
+
+[dungeon]
+`[sky_catle]`
+<4::channel_info_dname_2>
+11
+12
+13
+14
+15
+16
+17
+[/dungeon]
+
+[dungeon]
+`[behemoth]`
+<4::channel_info_dname_3>
+21
+22
+23
+24
+25
+26
+27
+[/dungeon]
+
+[dungeon]
+`[stormpass]`
+<4::channel_info_dname_6>
+40
+41
+[/dungeon]
+
+[dungeon]
+`[Alfhlyra]`
+<4::channel_info_dname_4>
+31
+32
+33
+34
+35
+1500
+50
+[/dungeon]
+
+[dungeon]
+`[north_myre]`
+<4::channel_info_dname_5>
+31
+32
+33
+34
+35
+1500
+50
+[/dungeon]
+
+
+//그리고 여기부터는 각 서버별 채널 설명
+//순서대로 카인/디레지에/시코로/프레이/퍼스트로 들어간다
+//채널 구분은
+// 0 : 15세 미만
+// 1 : 일반
+// 2 : 초보
+// 3 : 거래
+// 4 : 결투, 결투장 추가시 주의사항!!! 결투장은 언제나 일렬로 지정해야합니다!
+// 5 : 자유결투장
+
+//[server] 태그 바로 아래에는 해당 서버의 그룹 번호가 들어 가야 합니다.
+//         이 번호는 서버 구동시에 쓰게 되는 cfg/*.cfg 파일의 game_type과 일치 해야 합니다.
+
+//채널분류는 반드시 같은 분류끼리 뭉쳐 있어야 됩니다.
+//같은 분류 끼리 뭉쳐 놓지 않으면, 예기치 않은 오류가 발생 할 수 있습니다.
+
+[server]				
+1 // 카인				
+// 스크립트용 데이터					스크립트용(쟁역 레벨 구간 비율)									
+// 채널번호	채널 이름	채널분류	분류명칭	추가경험치비율	1~10	11~20	21~30	31~40	41~50	51~60	61~70	71~80	81~90	91~99
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_25>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    23	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    24	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    25	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    27	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    28	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    37	<4::channel_info_cname_33>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    38	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    39	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    40	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    41	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    42	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]				
+				
+[server]				
+2 // 디레지에				
+// 스크립트용					스크립트용(쟁역 레벨 구간 비율)									
+// 채널번호	채널 이름	채널분류	분류명칭	추가경험치비율	1~10	11~20	21~30	31~40	41~50	51~60	61~70	71~80	81~90	91~99
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_25>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    23	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    24	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    25	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    27	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    28	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    37	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    39	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    40	<4::channel_info_cname_43>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    41	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    42	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]				
+				
+[server]				
+3 // 시로코				
+// 스크립트용					스크립트용(쟁역 레벨 구간 비율)									
+// 채널번호	채널 이름	채널분류	분류명칭	추가경험치비율	1~10	11~20	21~30	31~40	41~50	51~60	61~70	71~80	81~90	91~99
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_25>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20  <4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    23	<4::channel_info_cname_34>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    24	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    25	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    27	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    28	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    29	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    37	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    39	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    40	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    41	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]				
+				
+[server]				
+4 // 프레이				
+// 스크립트용					스크립트용(쟁역 레벨 구간 비율)									
+// 채널번호	채널 이름	채널분류	분류명칭	추가경험치비율	1~10	11~20	21~30	31~40	41~50	51~60	61~70	71~80	81~90	91~99
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    15	<4::channel_info_cname_16>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    16	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    23	<4::channel_info_cname_34>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    24	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    25	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    27	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    28	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    29	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    37	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    39	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    40	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    41	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]				
+
+[server]
+5 // 카시야스 서버
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_25>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    23	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    24	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    25	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    27	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    28	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    37	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    39	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    40	<4::channel_info_cname_43>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    41	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    42	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+6 // 힐더
+// 채널번호	채널 이름	채널분류	분류명칭	추가경험치비율	1~10	11~20	21~30	31~40	41~50	51~60	61~70	71~80	81~90	91~99
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    19	<4::channel_info_cname_25>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    20	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    21	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    22	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    23	<4::channel_info_cname_34>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    24	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    25	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    27	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    28	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    29	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    36	<4::channel_info_cname_32>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    37	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    39	<4::channel_info_cname_42>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    40	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    41	<4::channel_info_cname_52>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+7 // 루크 , Luke
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    14	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    15	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    18	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    19	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    20	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    21	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    22	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    23	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    24	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    25	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    32	<4::channel_info_cname_12>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    34	<4::channel_info_cname_22>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    35	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    36	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    37	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    38	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+8 // 세리아 , Seria
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    14	<4::channel_info_cname_15>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    15	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    18	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    19	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    20	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    21	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    22	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    23	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    24	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+9 // 안톤 , Anton
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_12>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_13>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    13	<4::channel_info_cname_14>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    14	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    15	<4::channel_info_cname_22>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    16	<4::channel_info_cname_23>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    17	<4::channel_info_cname_24>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    18	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    19	<4::channel_info_cname_32>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    20	<4::channel_info_cname_33>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    21	<4::channel_info_cname_61>	0 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    22	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    23	<4::channel_info_cname_42>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    24	<4::channel_info_cname_43>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    25	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    26	<4::channel_info_cname_52>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    31	<4::channel_info_cname_11>	1 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+
+    32	<4::channel_info_cname_21>	1 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+
+    33	<4::channel_info_cname_31>	1 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+
+    34	<4::channel_info_cname_61>	1 	`[stormpass]`	2	0	0	0	0	1	0	0	0	0	0
+
+    35	<4::channel_info_cname_41>	1 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+
+    36	<4::channel_info_cname_51>	1 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    52	<4::channel_info_cname_502>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    53	<4::channel_info_cname_503>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+// 퍼스트 서버
+99	//퍼스트 서버 Group 스크립트용				
+    1	<4::channel_info_cname_1>	2 	`[elven_guard]`	10	0	0	0	0	0	0	0	0	0	0
+    6	<4::channel_info_cname_6>	3 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    10	<4::channel_info_cname_11>	0 	`[granfloris]`	5	0	0	0	0	0	0	0	0	0	0
+    11	<4::channel_info_cname_21>	0 	`[sky_catle]`	3	0	0	1	0	0	0	0	0	0	0
+    12	<4::channel_info_cname_31>	0 	`[behemoth]`	2	0	0	0	1	0	0	0	0	0	0
+    13	<4::channel_info_cname_41>	0 	`[Alfhlyra]`	2	0	0	0	0	1	0	0	0	0	0
+    14	<4::channel_info_cname_51>	0 	`[north_myre]`	2	0	0	0	0	1	0	0	0	0	0
+    51	<4::channel_info_cname_501>	4 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    55	<4::channel_info_cname_505>	5 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+    59	<4::channel_info_cname_506>	6 	`[none]`	0	0	0	0	0	0	0	0	0	0	0
+[/server]
+
+[server]
+// 내부 테스트
+98	//내부 테스트 서버 Group
+	1	<4::channel_info_cname_1000>		2	`[elven_guard]`		10	0	0	0.5	0.3	0.2	0	0	0	0	0
+	2	<4::channel_info_cname_1000>		3	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	3	<4::channel_info_cname_1000>		0	`[granfloris]`		5	0	0	0.5	0.3	0.2	0	0	0	0	0
+	4	<4::channel_info_cname_1000>		0	`[sky_catle]`		3	0	0	0.5	0.3	0.2	0	0	0	0	0
+	5	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	6	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	1	0	0	0	0	0	0	0
+	7	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	8	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	9	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	10	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	11	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	12	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	13	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	14	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	15	<4::channel_info_cname_1000>		0	`[behemoth]`		2	0	0	0.5	0.3	0.2	0	0	0	0	0
+	50	<4::channel_info_cname_1000>		5	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	51	<4::channel_info_cname_1000>		4	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	52	<4::channel_info_cname_1000>		4	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	53	<4::channel_info_cname_1000>		4	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	54	<4::channel_info_cname_1000>		6	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	55	<4::channel_info_cname_1000>		4	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+	56	<4::channel_info_cname_1000>		4	`[none]`		0	0	0	0.5	0.3	0.2	0	0	0	0	0
+[/server]

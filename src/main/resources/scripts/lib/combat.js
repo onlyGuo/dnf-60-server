@@ -1,0 +1,211 @@
+// @kind library
+// @name combat
+// @title 副本战斗
+// @category 副本
+// @desc 42 击杀怪物（C# HandleDieMonster：可破坏物判定 body[26+10*body[20]]==1、0:38 清尸+掉落、任务道具直入背包、经验/升级、任务击杀计数、Boss 清屏、清房 0:225 / Boss 房 0:31）、43 角色死亡（1:43 + 0:32）、44 复活币（1:44 + 0:14 复活币数量）、204 剧情暂停（A12 0:183）。
+
+'use strict';
+
+const P = require('proto');
+
+/** 复活币物品编号与槽位（inventory.COIN_ITEM / SLOTS.COIN）。 */
+const COIN_SLOT = 1;
+
+/**
+ * 42 DIE_MONSTER：请求 u16 objId + u16 击杀者 actor + … + body[20] 贡献行数 n（每行 10 字节）+ 标志 body[26+10n]（1 = 可破坏物）。
+ * 回 1:42 {1}。可破坏物：记录到房间（问题 #10），0:38 {objId, 0, 0, 0xFF, 0}。怪物：0:38 带掉落、0:37 经验、清房事件。
+ * @param {Session} s 持有副本实例的会话（单人或队长）
+ * @param {PacketReader} pkt
+ * @param {number} [memberSid] 队员转发时为队员会话 id（回包发给队员）
+ */
+function dieMonster(s, pkt, memberSid) {
+  const dungeon = require('dungeon');
+  const N = dungeon.N;
+  const d = dungeon.state(s);
+  const replyTo = memberSid ? server.session(memberSid) : null;
+  const ack = () => { if (replyTo) replyTo.reply(P.C2S.DIE_MONSTER, writer().u8(1)); else s.reply(P.C2S.DIE_MONSTER, writer().u8(1)); };
+  if (!dungeon.active(s) || !d.inst) { ack(); return; }
+  const raw = pkt.raw();
+  const room = d.inst.currentRoom();
+  const tpl = pvf.dungeons.passiveObjectTemplate(raw);
+  if (tpl >= 0) {
+    if (room) room.destroyObject(tpl);
+    ack();
+    dungeon.sendToRun(s, N.DIE_MONSTER, dungeon.deathNoDropBody(tpl));
+    return;
+  }
+  pkt.seek(0);
+  const rawId = pkt.u16();
+  let killed = null;
+  if (room) {
+    killed = room.monster(rawId);
+    if (!killed) for (const m of room.aliveMonsters) if (m.spawnIndex === rawId) { killed = m; break; }
+    if (killed) room.killMonster(killed.objId);
+  }
+  ack();
+  if (!killed) {
+    // 已击杀的怪物重复上报：只回 ack，不要当成可破坏物
+    if (room) for (const m of room.killedMonsters) if (m.objId === rawId) return;
+    // C#：不是怪物则视为可破坏物（建筑/木桶），记录到房间，回来时重放
+    if (room && rawId > 0) {
+      room.destroyObject(rawId);
+      dungeon.sendToRun(s, N.DIE_MONSTER, dungeon.deathNoDropBody(rawId));
+    }
+    return;
+  }
+
+  // ---- 掉落（教程副本不掉落） ----
+  const drops = require('drops');
+  const roll = d.tutorial ? { ground: [], direct: [] } : drops.rollForKill(s, killed);
+  const w = writer().u16(killed.objId);
+  const ground = roll.ground.slice(0, 32);
+  w.u8(ground.length);
+  for (const g of ground) drops.writeDrop(w, g);
+  w.u8(0).u8(0xFF).u8(0);
+  dungeon.sendToRun(s, N.DIE_MONSTER, w);
+  if (roll.direct.length) {
+    require('inventory').sendDelta(s, roll.direct);
+    require('quests').sendQuestList(s);
+  }
+
+  // ---- 评分、经验、任务计数 ----
+  const inst = d.inst;
+  inst.killCount = inst.killCount + 1;
+  inst.totalScore = inst.totalScore + (killed.isBoss() ? 1500 : 320);
+  const kill = {
+    monsterId: killed.monsterId, level: Math.max(1, killed.level), role: killed.role,
+    dungeonId: d.dungeonId, difficulty: d.difficulty, expMult: inst.expIncreasingPoint, tutorial: !!d.tutorial,
+  };
+  grantKill(s, kill);
+  for (const sid of d.followers || []) server.post(sid, 'combat', 'grantKill', kill);
+
+  // ---- Boss 清屏（C#：击杀 Boss 立即清掉 Boss 房剩余小怪） ----
+  if (killed.isBoss() && !d.tutorial && room && room.isBossRoom && room.aliveCount() > 0) {
+    const rest = Array.from(room.aliveMonsters);
+    for (const m of rest) {
+      room.killMonster(m.objId);
+      dungeon.sendToRun(s, N.DIE_MONSTER, dungeon.deathNoDropBody(m.objId));
+    }
+  }
+  checkRoomCleared(s, room);
+}
+
+/**
+ * 房间清空后的事件（C#）：教程等待 flag 31；Boss 房（或没有 Boss 房的副本全部房间清空）标记通关并发 0:31；普通房 0:225 开门。
+ * 每个房间只处理一次（Java Room 在最后一只怪物死亡时自动置 cleared，这里用 d.roomDone 去重）。
+ * @param {Session} s
+ * @param {Room} room
+ */
+function checkRoomCleared(s, room) {
+  const dungeon = require('dungeon');
+  const N = dungeon.N;
+  const d = dungeon.state(s);
+  if (!room || room.aliveCount() > 0) return;
+  const key = dungeon.roomKey(room.x, room.y);
+  if (d.roomDone[key]) return;
+  d.roomDone[key] = true;
+  room.cleared = true;
+  if (d.tutorial) {
+    log.info('教程房间清空，等待客户端 flag 31');
+    return;
+  }
+  const inst = d.inst;
+  const finalRoom = room.isBossRoom || (!inst.hasBossRoom && inst.clearedRoomCount() >= inst.rooms.length);
+  if (finalRoom && !inst.cleared) {
+    inst.cleared = true;
+    markBossKilled(s);
+    for (const sid of d.followers || []) server.post(sid, 'combat', 'markBossKilled');
+    dungeon.sendToRun(s, N.BOSS_DIE_RANK_REQ);
+    log.info('Boss 房清空，发 0:31 请求评分');
+  } else if (!room.isBossRoom) {
+    dungeon.sendToRun(s, N.ROOM_CLEAR_GATE, dungeon.roomClearBody(room.x, room.y));
+  }
+}
+
+/** 标记 Boss 已击杀（队员线程也调用，供 49 结算判断）。 */
+function markBossKilled(s) {
+  const d = require('dungeon').state(s);
+  if (d) d.bossKilled = true;
+}
+
+/**
+ * 击杀奖励（在获得者自己的线程执行）：经验（教程 15；其余 pvf.dungeons.monsterExp，COF 惩罚 ch.kv 'cofPoints'）、
+ * 任务 [hunt monster] 计数（问题 #12/#16，持久化到 character_quests.progress）、差量 0:21。
+ * @param {Session} s
+ * @param {{monsterId:number, level:number, role:number, dungeonId:number, difficulty:number, expMult:number, tutorial:boolean}} k
+ */
+function grantKill(s, k) {
+  const ch = s.ch;
+  if (!ch) return;
+  let n = k.tutorial ? 15 : Number(pvf.dungeons.monsterExp(k.level, k.role, k.difficulty, k.expMult, ch.level));
+  const cof = Number(ch.kv.get('cofPoints', 0)) || 0;
+  if (cof > 0 && n > 0) n = Number(pvf.rules.applyCofPenalty(n, cof));
+  const quests = require('quests');
+  quests.huntKill(s, k.monsterId, k.dungeonId, k.difficulty, 1);
+  if (n > 0) require('exp').addExp(s, n);
+  quests.sendQuestList(s);
+}
+
+/**
+ * 43 DIE_CHARACTER（C# HandleDieUser）：请求 u16 x + u16 y。回 1:43 {1}，并发 0:32 {u16 actor, u8 0}（复活倒计时）。
+ * @param {Session} s
+ */
+function dieCharacter(s) {
+  const dungeon = require('dungeon');
+  const actor = s.ch ? P.actorId(s.ch.id) : 10001;
+  s.reply(P.C2S.DIE_CHARACTER, writer().u8(1));
+  dungeon.sendToRun(s, dungeon.N.CHANGE_CHARAC_LIVE, writer().u16(actor).u8(0));
+  const d = dungeon.state(s);
+  if (d) d.dead = true;
+  if (d && d.leaderSid) server.post(d.leaderSid, 'dungeon', 'relayExcept', s.id, dungeon.N.CHANGE_CHARAC_LIVE, [actor & 0xFF, actor >> 8, 0]);
+}
+
+/**
+ * 44 USE_COIN（C# HandleUseCoin）：请求 u16 目标 actor（A12；C# 固定复活自己）。扣主背包槽位 1 的复活币 1 个，
+ * 成功回 1:44 {1, u16 actor}，并补发 0:14 复活币行（A12 balance）；没有复活币回 {0, 2}；不在副本或角色未死亡回 {0, 19}（A12）。
+ * @param {Session} s
+ * @param {number} targetActor
+ */
+function useCoin(s, targetActor) {
+  const ch = s.ch;
+  if (!ch) { s.reply(P.C2S.USE_COIN, writer().u8(0).u8(1)); return; }
+  const dungeon = require('dungeon');
+  const d = dungeon.state(s);
+  if (!dungeon.active(s) || !d.dead) { s.reply(P.C2S.USE_COIN, writer().u8(0).u8(19)); return; }
+  const inv = require('inventory');
+  inv.ensureCoins(ch);
+  const row = ch.items.get(inv.SPACE.BAG, COIN_SLOT);
+  if (!row || row.itemId !== inv.COIN_ITEM || !(row.count > 0)) {
+    s.reply(P.C2S.USE_COIN, writer().u8(0).u8(2));
+    log.info('复活币不足');
+    return;
+  }
+  row.count = row.count - 1; // 数量为 0 时保留行，避免 ensureCoins 重新补到 10
+  d.dead = false;
+  d.revivals = (d.revivals || 0) + 1;
+  const actor = P.actorId(ch.id);
+  s.reply(P.C2S.USE_COIN, writer().u8(1).u16(actor));
+  inv.sendDelta(s, [row]);
+  log.info('使用复活币，剩余', row.count, '目标', targetActor);
+}
+
+/**
+ * 204 DUNGEON_EVENT_STORY_PAUSE（A12）：请求 u8 暂停（0/1）+ u8 阶段（0/1），向本次副本成员发 0:183 {u16 actor, u8 暂停}。
+ * @param {Session} s
+ * @param {number} pause
+ * @param {number} phase
+ */
+function storyPause(s, pause, phase) {
+  const dungeon = require('dungeon');
+  if (!dungeon.active(s) || pause > 1 || phase > 1) return;
+  const body = writer().u16(P.actorId(s.ch.id)).u8(pause);
+  const d = dungeon.state(s);
+  if (d.leaderSid) {
+    s.notify(dungeon.N.STORY_PAUSE, body);
+    server.post(d.leaderSid, 'dungeon', 'relayExcept', s.id, dungeon.N.STORY_PAUSE, dungeon.bytesToArray(body.toBytes()));
+    return;
+  }
+  dungeon.sendToRun(s, dungeon.N.STORY_PAUSE, body);
+}
+
+module.exports = { COIN_SLOT, dieMonster, checkRoomCleared, markBossKilled, grantKill, dieCharacter, useCoin, storyPause };

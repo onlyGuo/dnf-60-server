@@ -1,0 +1,64 @@
+{
+    "schema":  1,
+    "description":  "DNF 60 客户端补丁文件集（修复版 DNF_test.exe + 插件加载器 + 兼容 DLL）。服务端启动时同步到游戏目录。",
+    "files":  [
+                  {
+                      "path":  "BugTrap.dll",
+                      "size":  260608,
+                      "sha256":  "5c6a56cac0a3a8c2fe79bbd4b218edb434b84ae62fbbb0ec55159819cc3c8768"
+                  },
+                  {
+                      "path":  "d3d8.dll",
+                      "size":  124928,
+                      "sha256":  "122928cfe225c25d30decf7184a5d37e490cecf3b58256ba3206c7e1853f8ab8"
+                  },
+                  {
+                      "path":  "d3dx9_43.dll",
+                      "size":  2001304,
+                      "sha256":  "2fea401698db2764ec5943de6634bf0eb5dbe191a963b1ef3620a027730b83e9"
+                  },
+                  {
+                      "path":  "dbghelp.dll",
+                      "size":  813568,
+                      "sha256":  "5799aff4e0e6e6df240d7c942e0549498c8b498a1b96d4abef9f550bb8bd0771"
+                  },
+                  {
+                      "path":  "DNF.exe.manifest",
+                      "size":  592,
+                      "sha256":  "7562b59d4d35fe14c34fbf644429aabccf044767017f592ff4c342acfff698b4"
+                  },
+                  {
+                      "path":  "DNF_test.exe",
+                      "size":  25829376,
+                      "sha256":  "1d04ba539b8865a7e2080e64c4cc4967e7b7ea8819d14e861d928f810cea23a1"
+                  },
+                  {
+                      "path":  "msvcr71.dll",
+                      "size":  348160,
+                      "sha256":  "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe"
+                  },
+                  {
+                      "path":  "plugins/assist.dll",
+                      "size":  123904,
+                      "sha256":  "4c2217fc16736da542fb569cddaf579b5e5a15dfc88c1c9d132ae1668685da79"
+                  },
+                  {
+                      "path":  "plugins/core.dll",
+                      "size":  174080,
+                      "sha256":  "3380f93df33030dc660c7ae9f7f5a1bab9eaa42d18ee58ce3cc840eb988c67d8"
+                  },
+                  {
+                      "path":  "plugins/gm.dll",
+                      "size":  262656,
+                      "sha256":  "7e62b5a660b2a6b944f1bedfbaad8c1feb9022f3c70a58b1a94c1db8da5d6e5b"
+                  },
+                  {
+                      "path":  "version.dll",
+                      "size":  150528,
+                      "sha256":  "3457849b6712b5457bee4242165153ed298fffbb486780a84290dd9278063b41"
+                  }
+              ],
+    "obsolete":  [
+                     "plugins/netfix.dll"
+                 ]
+}

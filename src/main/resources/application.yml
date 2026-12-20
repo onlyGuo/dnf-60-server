@@ -1,0 +1,97 @@
+server:
+  port: 8080
+  compression:
+    enabled: true
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+  tomcat:
+    max-swallow-size: -1
+
+spring:
+  application:
+    name: dnf-cn-server
+  config:
+    # 本机私密配置（数据库密码等）放在 ./config/application-local.yml，不进版本库
+    import: optional:file:./config/application-local.yml
+  datasource:
+    url: jdbc:mysql://${DNF_DB_HOST:192.168.1.25}:${DNF_DB_PORT:3306}/${DNF_DB_NAME:dnf}?useUnicode=true&characterEncoding=utf8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${DNF_DB_USER:dnf}
+    password: ${DNF_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 10000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    # 各模块迁移脚本编号不连续（V2 物品、V4 社交），允许乱序补齐
+    out-of-order: true
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+  jackson:
+    time-zone: Asia/Shanghai
+
+logging:
+  file:
+    name: ./logs/server.log
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 14
+  level:
+    root: INFO
+    com.dnfcn: INFO
+    io.netty: WARN
+
+dnf:
+  # 以下 4 项只在数据库中还没有「服务器设置」时用于初始化，之后以控制台「服务器设置」为准（见 docs/SERVER_CONFIG.md）
+  # public-host：对外地址，IPv4 → 固定 IP 模式；域名 → DDNS 模式（每 60 秒解析为 IPv4）
+  public-host: 127.0.0.1
+  public-web-url: ""
+  server-name: "DNF 60 怀旧服"
+  # if-empty=数据库为空时初始化（默认）；overwrite=每次启动用本文件覆盖数据库中的服务器设置与频道表
+  config-init: if-empty
+  bind-host: 0.0.0.0
+  bridge:
+    ports: [7000, 7001, 7002, 7003, 7004]
+  channel:
+    server-group: 1
+    aes-key: "0214799992158780"
+    notify-padding: 4
+    verify-checksum: false
+    worker-lanes: 8
+    packet-log: true
+    # 频道表首次启动时导入数据库 server_channels，之后在控制台「频道管理」中增删改（运行时生效）
+    list:
+      - { id: 11, port: 7101, name: "格兰之森 A" }
+      - { id: 12, port: 7200, name: "格兰之森 B" }
+      - { id: 21, port: 10001, name: "天空之城 A" }
+      - { id: 31, port: 10002, name: "天帷巨兽 A" }
+  udp:
+    enabled: true
+    port: 5063
+  paths:
+    game-root: ./game-files/client
+    pvf: ""
+    data: ./data
+    launcher: ./launcher/dist
+  script:
+    timeout-ms: 5000
+    seed-on-startup: true
+  auth:
+    allow-register: true
+    ticket-ttl-seconds: 300
+    token-ttl-hours: 12
+    initial-cera: 0
+  admin:
+    username: admin
+    password: ""
+  patch:
+    # 客户端补丁文件集（修复版 DNF_test.exe 等）：启动时同步到 dnf.paths.game-root，保证补丁包与登录器分发的补丁正确
+    dir: ${DNF_PATCH_DIR:./client-patch}
+    sync: ${DNF_PATCH_SYNC:overwrite}   # overwrite / missing / off

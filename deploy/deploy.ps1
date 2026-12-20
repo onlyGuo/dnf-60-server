@@ -1,0 +1,71 @@
+﻿# Build the dnf60-server Docker image on the target host and (re)deploy it.
+# Usage: powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 [-Target root@192.168.1.25] [-SkipBuild] [-SkipGameFiles]
+param(
+    [string]$Target = "root@192.168.1.25",
+    [string]$PublicHost = "192.168.1.25",
+    [switch]$SkipBuild,
+    [switch]$SkipGameFiles
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$stage = Join-Path $root "deploy\build"
+$ssh = @("-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", $Target)
+
+function Step($m) { Write-Host "==> $m" -ForegroundColor Cyan }
+
+if (-not $SkipBuild) {
+    Step "Build server jar (mvn package)"
+    & cmd /c "`"$root\mvn.cmd`" -o -q -B -DskipTests package"
+    if ($LASTEXITCODE -ne 0) { throw "mvn package failed" }
+    Step "Build web UI"
+    Push-Location (Join-Path $root "webui"); & npm run build | Out-Null; Pop-Location
+    if (-not (Test-Path (Join-Path $root "launcher\dist\DNFLauncher.exe"))) { throw "launcher\dist is empty; run launcher\build.cmd first" }
+}
+
+Step "Stage build context"
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force "$stage\webui", "$stage\launcher" | Out-Null
+Copy-Item (Join-Path $root "target\dnf-cn-server-1.0.1.jar") "$stage\app.jar"
+Copy-Item (Join-Path $root "webui\dist") "$stage\webui\dist" -Recurse
+Copy-Item (Join-Path $root "launcher\dist") "$stage\launcher\dist" -Recurse
+Copy-Item (Join-Path $root "client-patch") "$stage\client-patch" -Recurse
+Remove-Item "$stage\client-patch\make-manifest.ps1" -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $root "data") "$stage\data" -Recurse
+Get-ChildItem "$stage\data" -Recurse -Directory | Where-Object { $_.Name -in @("patch", "pvf-backups") } | Remove-Item -Recurse -Force
+Copy-Item (Join-Path $root "deploy\Dockerfile") "$stage\Dockerfile"
+$ep = [IO.File]::ReadAllText((Join-Path $root "deploy\entrypoint.sh")).Replace("`r`n", "`n")
+[IO.File]::WriteAllText("$stage\entrypoint.sh", $ep, (New-Object Text.UTF8Encoding($false)))
+
+Step "Upload context and build image on $Target"
+& ssh @ssh "rm -rf /opt/dnf-server/build && mkdir -p /opt/dnf-server/build /opt/dnf-server/game-files /opt/dnf-server/data /opt/dnf-server/logs"
+# PowerShell 5 pipes corrupt binary data between native commands: tar to a file, then scp
+$ctx = Join-Path $env:TEMP "dnf60-context.tar"
+& tar -C $stage -cf $ctx .
+& scp -q -o ConnectTimeout=15 $ctx "${Target}:/opt/dnf-server/context.tar"
+if ($LASTEXITCODE -ne 0) { throw "scp context failed" }
+& ssh @ssh "tar -xf /opt/dnf-server/context.tar -C /opt/dnf-server/build && rm -f /opt/dnf-server/context.tar"
+Remove-Item $ctx -Force
+& ssh @ssh "cd /opt/dnf-server/build && docker build -q -t dnf60-server:1.0.1 -t guoshengkai/dnf60-server:1.0.1 -t guoshengkai/dnf60-server:latest . && docker image ls | grep dnf60-server"
+if ($LASTEXITCODE -ne 0) { throw "docker build failed" }
+
+if (-not $SkipGameFiles) {
+    Step "Sync game client files (first time ~1.9 GB)"
+    $gf = Join-Path $env:TEMP "dnf60-client.tar"
+& tar -C (Join-Path $root "game-files") -cf $gf client
+& scp -q -o ConnectTimeout=15 $gf "${Target}:/opt/dnf-server/client.tar"
+if ($LASTEXITCODE -ne 0) { throw "scp game files failed" }
+& ssh @ssh "tar -xf /opt/dnf-server/client.tar -C /opt/dnf-server/game-files && rm -f /opt/dnf-server/client.tar && du -sh /opt/dnf-server/game-files/client"
+Remove-Item $gf -Force
+}
+
+Step "Write compose files and start"
+$compose = [IO.File]::ReadAllText((Join-Path $root "deploy\docker-compose.yml")).Replace("`r`n", "`n")
+$compose | & ssh @ssh "cat > /opt/dnf-server/docker-compose.yml"
+$secrets = Join-Path $root "config\.db-secrets.txt"
+$dbPass = ((Get-Content $secrets) | Where-Object { $_ -like "app=*" }).Substring(4)
+"DNF_DB_PASSWORD=$dbPass`nDNF_PUBLIC_HOST=$PublicHost`nDNF_IMAGE=dnf60-server:1.0.1`n" | & ssh @ssh "cat > /opt/dnf-server/.env && chmod 600 /opt/dnf-server/.env"
+& ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
+
+Step "Open firewall ports"
+& ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
+Step "Done. Portal: http://$PublicHost`:8080/  Console: http://$PublicHost`:8080/admin"

@@ -1,0 +1,18 @@
+// @kind protocol
+// @scope channel
+// @cls 1
+// @id 196
+// @name AUCTION_SEARCH_BY_ITEM_KEY
+// @title 拍卖按物品搜索
+// @category 拍卖
+// @desc 请求（A12）：u32 偏移 + u8 最低强化 + u8 最高强化 + u8 物品数(1..20) + u16 分类 + N×u32 物品编号。回 1:196 {1, u32 总数, u16 本页数, 行…}（每页 60，行格式见 lib/auction.rowsBody）；参数非法 {0, 151}。分类过滤未实现。
+
+function handle(s, pkt) {
+  if (!s.ch) return;
+  const offset = pkt.u32(), minUp = pkt.u8(), maxUp = pkt.u8(), n = pkt.u8();
+  pkt.u16();
+  if (!n || n > 20 || minUp > maxUp || maxUp > 31) { s.reply(196, writer().u8(0).u8(151)); return; }
+  const items = [];
+  for (let i = 0; i < n; i++) items.push(pkt.u32());
+  require('auction').search(s, { offset, minUp, maxUp, items });
+}
