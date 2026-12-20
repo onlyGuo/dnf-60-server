@@ -16,7 +16,7 @@ spring:
     # 本机私密配置（数据库密码等）放在 ./config/application-local.yml，不进版本库
     import: optional:file:./config/application-local.yml
   datasource:
-    url: jdbc:mysql://${DNF_DB_HOST:192.168.1.25}:${DNF_DB_PORT:3306}/${DNF_DB_NAME:dnf}?useUnicode=true&characterEncoding=utf8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&useSSL=false
+    url: jdbc:mysql://${DNF_DB_HOST:127.0.0.1}:${DNF_DB_PORT:3306}/${DNF_DB_NAME:dnf}?useUnicode=true&characterEncoding=utf8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true&allowPublicKeyRetrieval=true&useSSL=false
     username: ${DNF_DB_USER:dnf}
     password: ${DNF_DB_PASSWORD:}
     hikari:
