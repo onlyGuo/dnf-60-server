@@ -1,5 +1,6 @@
 import { auth, clearAuth } from '../stores/auth.js'
 import { toast } from '../stores/toast.js'
+import { viewingVersion, versionScoped, VERSION_HEADER } from '../stores/versionScope.js'
 
 /** 接口错误：message 为服务端返回的中文原因（{"error": "..."}） */
 export class ApiError extends Error {
@@ -27,8 +28,9 @@ export function buildUrl(url, query) {
   return s ? url + (url.includes('?') ? '&' : '?') + s : url
 }
 
-/** 给 URL 附加 ?token=（<img>、EventSource、下载链接无法设置请求头） */
+/** 给 URL 附加 ?token=（<img>、EventSource、下载链接无法设置请求头）；按版本隔离的接口同时附加 cv= */
 export function withToken(url) {
+  if (versionScoped(url)) url += (url.includes('?') ? '&' : '?') + 'cv=' + encodeURIComponent(viewingVersion.value)
   if (!auth.token) return url
   return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(auth.token)
 }
@@ -78,6 +80,7 @@ export async function request(method, url, opts = {}) {
   if (signal) signal.addEventListener('abort', () => ctrl.abort(signal.reason), { once: true })
   const h = { Accept: 'application/json, text/plain, */*', ...headers }
   if (auth.token) h.Authorization = 'Bearer ' + auth.token
+  if (versionScoped(url)) h[VERSION_HEADER] = viewingVersion.value
   let payload
   if (body !== undefined && body !== null) {
     if (body instanceof FormData || body instanceof Blob || typeof body === 'string') payload = body
@@ -142,6 +145,7 @@ export function upload(url, form, { query, onProgress } = {}) {
   const promise = new Promise((resolve, reject) => {
     xhr.open('POST', buildUrl(url, query))
     if (auth.token) xhr.setRequestHeader('Authorization', 'Bearer ' + auth.token)
+    if (versionScoped(url)) xhr.setRequestHeader(VERSION_HEADER, viewingVersion.value)
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded, e.total) }
     xhr.onload = () => {
       let data = null

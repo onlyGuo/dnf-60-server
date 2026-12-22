@@ -1,10 +1,12 @@
-﻿# Build the dnf60-server Docker image on the target host and (re)deploy it.
+# Build the dnf60-server Docker image on the target host and (re)deploy it.
 # Usage: powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 [-Target root@192.168.1.25] [-SkipBuild] [-SkipGameFiles]
 param(
     [string]$Target = "root@192.168.1.25",
     [string]$PublicHost = "192.168.1.25",
+    [string]$Version = "1.2.0",
     [switch]$SkipBuild,
-    [switch]$SkipGameFiles
+    [switch]$SkipGameFiles,
+    [switch]$BuildFull
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -25,11 +27,13 @@ if (-not $SkipBuild) {
 Step "Stage build context"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force "$stage\webui", "$stage\launcher" | Out-Null
-Copy-Item (Join-Path $root "target\dnf-cn-server-1.0.1.jar") "$stage\app.jar"
+Copy-Item (Join-Path $root "target\dnf-cn-server-$Version.jar") "$stage\app.jar"
 Copy-Item (Join-Path $root "webui\dist") "$stage\webui\dist" -Recurse
 Copy-Item (Join-Path $root "launcher\dist") "$stage\launcher\dist" -Recurse
 Copy-Item (Join-Path $root "client-patch") "$stage\client-patch" -Recurse
 Remove-Item "$stage\client-patch\make-manifest.ps1" -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $root "client-patch-ch12") "$stage\client-patch-ch12" -Recurse
+Remove-Item "$stage\client-patch-ch12\make-manifest.ps1" -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "data") "$stage\data" -Recurse
 Get-ChildItem "$stage\data" -Recurse -Directory | Where-Object { $_.Name -in @("patch", "pvf-backups") } | Remove-Item -Recurse -Force
 Copy-Item (Join-Path $root "deploy\Dockerfile") "$stage\Dockerfile"
@@ -45,8 +49,16 @@ $ctx = Join-Path $env:TEMP "dnf60-context.tar"
 if ($LASTEXITCODE -ne 0) { throw "scp context failed" }
 & ssh @ssh "tar -xf /opt/dnf-server/context.tar -C /opt/dnf-server/build && rm -f /opt/dnf-server/context.tar"
 Remove-Item $ctx -Force
-& ssh @ssh "cd /opt/dnf-server/build && docker build -q -t dnf60-server:1.0.1 -t guoshengkai/dnf60-server:1.0.1 -t guoshengkai/dnf60-server:latest . && docker image ls | grep dnf60-server"
+& ssh @ssh "cd /opt/dnf-server/build && docker build -q -t dnf60-server:$Version -t guoshengkai/dnf60-server:$Version -t guoshengkai/dnf60-server:latest . && docker image ls | grep dnf60-server"
 if ($LASTEXITCODE -ne 0) { throw "docker build failed" }
+
+if ($BuildFull) {
+    Step "Build full image with ch12 client files"
+    $dfFull = [IO.File]::ReadAllText((Join-Path $root "deploy\Dockerfile.full")).Replace("`r`n", "`n")
+    $dfFull | & ssh @ssh "cat > /opt/dnf-server/game-files/Dockerfile.full"
+    & ssh @ssh "cd /opt/dnf-server/game-files && docker build -f Dockerfile.full --build-arg BASE_IMAGE=dnf60-server:$Version -t dnf60-server:$Version-full -t guoshengkai/dnf60-server:$Version-full -t guoshengkai/dnf60-server:full . && rm -f Dockerfile.full"
+    if ($LASTEXITCODE -ne 0) { throw "docker full build failed" }
+}
 
 if (-not $SkipGameFiles) {
     Step "Sync game client files (first time ~1.9 GB)"
@@ -63,7 +75,7 @@ $compose = [IO.File]::ReadAllText((Join-Path $root "deploy\docker-compose.yml"))
 $compose | & ssh @ssh "cat > /opt/dnf-server/docker-compose.yml"
 $secrets = Join-Path $root "config\.db-secrets.txt"
 $dbPass = ((Get-Content $secrets) | Where-Object { $_ -like "app=*" }).Substring(4)
-"DNF_DB_PASSWORD=$dbPass`nDNF_PUBLIC_HOST=$PublicHost`nDNF_IMAGE=dnf60-server:1.0.1`n" | & ssh @ssh "cat > /opt/dnf-server/.env && chmod 600 /opt/dnf-server/.env"
+"DNF_DB_PASSWORD=$dbPass`nDNF_PUBLIC_HOST=$PublicHost`nDNF_IMAGE=dnf60-server:$Version`n" | & ssh @ssh "cat > /opt/dnf-server/.env && chmod 600 /opt/dnf-server/.env"
 & ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
 
 Step "Open firewall ports"

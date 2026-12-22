@@ -44,6 +44,8 @@ public class PvfEditService {
 
     private final JdbcTemplate jdbc;
     private final PvfService pvf;
+    /** 所属客户端版本（Spring 单例跟随激活版本切换；未激活版本使用独立实例）。 */
+    private volatile String clientVersion;
     private volatile boolean frozen;
 
     /** 一条待应用变更（不含内容）。 */
@@ -53,10 +55,25 @@ public class PvfEditService {
     /** 应用时使用的完整变更。 */
     public record Change(String path, String op, byte[] content, String origSha256, long updatedAt) {}
 
+    @org.springframework.beans.factory.annotation.Autowired
     public PvfEditService(JdbcTemplate jdbc, PvfService pvf) {
+        this(jdbc, pvf, "ch5");
+    }
+
+    public PvfEditService(JdbcTemplate jdbc, PvfService pvf, String clientVersion) {
         this.jdbc = jdbc;
         this.pvf = pvf;
+        this.clientVersion = clientVersion;
     }
+
+    public String clientVersion() { return clientVersion; }
+
+    public PvfService pvf() { return pvf; }
+
+    /** 切换激活版本时调用（仅 Spring 单例）。 */
+    public void setClientVersion(String cv) { this.clientVersion = cv; }
+
+    public boolean frozen() { return frozen; }
 
     /** 应用/恢复期间冻结编辑。 */
     void freeze(boolean f) { frozen = f; }
@@ -185,14 +202,14 @@ public class PvfEditService {
             throw new IllegalArgumentException(e.getMessage());
         }
         if (orig != null && Arrays.equals(orig, bytes)) {
-            jdbc.update("DELETE FROM pvf_pending_edits WHERE path = ?", p);
+            jdbc.update("DELETE FROM pvf_pending_edits WHERE client_version = ? AND path = ?", clientVersion, p);
             return null;
         }
         jdbc.update("""
-                INSERT INTO pvf_pending_edits (path, op, content, charset, size, sha256, orig_sha256, note, updated_by) VALUES (?,?,?,?,?,?,?,?,?)
+                INSERT INTO pvf_pending_edits (client_version, path, op, content, charset, size, sha256, orig_sha256, note, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON DUPLICATE KEY UPDATE op=VALUES(op), content=VALUES(content), charset=VALUES(charset), size=VALUES(size), sha256=VALUES(sha256),
                 orig_sha256=VALUES(orig_sha256), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=CURRENT_TIMESTAMP""",
-                p, OP_UPSERT, bytes, charset, bytes.length, sha256(bytes), orig == null ? null : sha256(orig), trimNote(note), operator);
+                clientVersion, p, OP_UPSERT, bytes, charset, bytes.length, sha256(bytes), orig == null ? null : sha256(orig), trimNote(note), operator);
         return pending(p);
     }
 
@@ -202,22 +219,22 @@ public class PvfEditService {
         String p = normPath(path);
         byte[] orig = pvf.isLoaded() ? pvf.read(p) : null;
         if (orig == null) {
-            int n = jdbc.update("DELETE FROM pvf_pending_edits WHERE path = ?", p);
+            int n = jdbc.update("DELETE FROM pvf_pending_edits WHERE client_version = ? AND path = ?", clientVersion, p);
             if (n == 0) throw new IllegalArgumentException("PVF 中不存在: " + p);
             return null;
         }
         jdbc.update("""
-                INSERT INTO pvf_pending_edits (path, op, content, charset, size, sha256, orig_sha256, note, updated_by) VALUES (?,?,NULL,NULL,0,NULL,?,?,?)
+                INSERT INTO pvf_pending_edits (client_version, path, op, content, charset, size, sha256, orig_sha256, note, updated_by) VALUES (?,?,?,NULL,NULL,0,NULL,?,?,?)
                 ON DUPLICATE KEY UPDATE op=VALUES(op), content=NULL, charset=NULL, size=0, sha256=NULL, orig_sha256=VALUES(orig_sha256),
                 note=VALUES(note), updated_by=VALUES(updated_by), updated_at=CURRENT_TIMESTAMP""",
-                p, OP_DELETE, sha256(orig), trimNote(note), operator);
+                clientVersion, p, OP_DELETE, sha256(orig), trimNote(note), operator);
         return pending(p);
     }
 
     /** 撤销单个变更，返回是否存在。 */
     public boolean discard(String path) {
         checkFrozen();
-        return jdbc.update("DELETE FROM pvf_pending_edits WHERE path = ?", normPath(path)) > 0;
+        return jdbc.update("DELETE FROM pvf_pending_edits WHERE client_version = ? AND path = ?", clientVersion, normPath(path)) > 0;
     }
 
     private static String trimNote(String note) {
@@ -233,7 +250,8 @@ public class PvfEditService {
     public List<Pending> list() {
         List<Pending> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT path, op, charset, size, sha256, orig_sha256, note, updated_by, updated_at FROM pvf_pending_edits ORDER BY updated_at DESC, path")) {
+                "SELECT path, op, charset, size, sha256, orig_sha256, note, updated_by, updated_at FROM pvf_pending_edits WHERE client_version = ? ORDER BY updated_at DESC, path",
+                clientVersion)) {
             out.add(toPending(r));
         }
         return out;
@@ -241,18 +259,19 @@ public class PvfEditService {
 
     public Pending pending(String path) {
         List<Map<String, Object>> l = jdbc.queryForList(
-                "SELECT path, op, charset, size, sha256, orig_sha256, note, updated_by, updated_at FROM pvf_pending_edits WHERE path = ?", normPath(path));
+                "SELECT path, op, charset, size, sha256, orig_sha256, note, updated_by, updated_at FROM pvf_pending_edits WHERE client_version = ? AND path = ?",
+                clientVersion, normPath(path));
         return l.isEmpty() ? null : toPending(l.get(0));
     }
 
     public int count() {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pvf_pending_edits", Integer.class);
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pvf_pending_edits WHERE client_version = ?", Integer.class, clientVersion);
         return n == null ? 0 : n;
     }
 
     /** 待应用的新内容（删除时为 null）；没有变更时返回 Optional 语义的 null 行。 */
     public byte[] pendingContent(String path) {
-        List<byte[]> l = jdbc.query("SELECT content FROM pvf_pending_edits WHERE path = ?", (rs, i) -> rs.getBytes(1), normPath(path));
+        List<byte[]> l = jdbc.query("SELECT content FROM pvf_pending_edits WHERE client_version = ? AND path = ?", (rs, i) -> rs.getBytes(1), clientVersion, normPath(path));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -312,18 +331,18 @@ public class PvfEditService {
 
     /** 应用用：全部变更（含内容）。 */
     List<Change> loadAll() {
-        return jdbc.query("SELECT path, op, content, orig_sha256, updated_at FROM pvf_pending_edits ORDER BY path", (rs, i) -> {
+        return jdbc.query("SELECT path, op, content, orig_sha256, updated_at FROM pvf_pending_edits WHERE client_version = ? ORDER BY path", (rs, i) -> {
             Timestamp t = rs.getTimestamp(5);
             return new Change(rs.getString(1), rs.getString(2), rs.getBytes(3), rs.getString(4), t == null ? 0 : t.getTime());
-        });
+        }, clientVersion);
     }
 
     /** 应用成功后清除已应用的变更（只删除应用期间未被再次修改的）。 */
     int clear(List<Change> applied) {
         int n = 0;
         for (Change c : applied) {
-            n += jdbc.update("DELETE FROM pvf_pending_edits WHERE path = ? AND (op <> ? OR sha256 <=> ?)",
-                    c.path(), OP_UPSERT, c.content() == null ? null : sha256(c.content()));
+            n += jdbc.update("DELETE FROM pvf_pending_edits WHERE client_version = ? AND path = ? AND (op <> ? OR sha256 <=> ?)",
+                    clientVersion, c.path(), OP_UPSERT, c.content() == null ? null : sha256(c.content()));
         }
         return n;
     }

@@ -3,6 +3,8 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { fileApi } from '../../api/index.js'
 import { router } from '../../router/index.js'
 import { toast } from '../../stores/toast.js'
+import { viewingCode, viewingInfo, viewingIsActive } from '../../stores/clientVersions.js'
+import UiCheckbox from '../../components/UiCheckbox.vue'
 import { confirm, prompt } from '../../stores/dialogs.js'
 import { FILE_CATEGORIES } from '../../utils/constants.js'
 import { fmtBytes, fmtNum, fmtTime, fmtAgo, shortHash, copyText } from '../../utils/format.js'
@@ -172,7 +174,16 @@ const folderInput = ref(null)
 const uploads = reactive({ active: false, total: 0, done: 0, files: 0, finished: 0, current: '', abort: null, errors: [] })
 const dragOver = ref(false)
 const BATCH_BYTES = 256 * 1024 * 1024
-const BATCH_FILES = 200
+// 每个文件在 multipart 里占 2 个字段（文件 + 路径），服务端 max-part-count = 3000
+const BATCH_FILES = 100
+/** 上传文件夹时只上传文件夹里面的内容（去掉最外层文件夹名） */
+const contentsOnly = ref(localStorage.getItem('dnf.files.contentsOnly') === '1')
+watch(contentsOnly, (v) => localStorage.setItem('dnf.files.contentsOnly', v ? '1' : '0'))
+/** 去掉最外层目录：a/b/c.txt → b/c.txt；没有目录层的文件不变 */
+function stripTop(p) {
+  const i = p.indexOf('/')
+  return contentsOnly.value && i > 0 ? p.slice(i + 1) : p
+}
 
 async function startUpload(list) {
   if (!list.length) return
@@ -229,7 +240,7 @@ function onPickFiles(e) {
   startUpload(list)
 }
 function onPickFolder(e) {
-  const list = [...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))
+  const list = [...e.target.files].map((f) => ({ file: f, path: stripTop(f.webkitRelativePath || f.name) }))
   e.target.value = ''
   startUpload(list)
 }
@@ -261,11 +272,38 @@ async function onDrop(e) {
   } else {
     for (const f of e.dataTransfer?.files || []) out.push({ file: f, path: f.name })
   }
-  startUpload(out)
+  startUpload(out.map((x) => ({ ...x, path: stripTop(x.path) })))
 }
 let dragDepth = 0
 function onDragEnter(e) { if ([...(e.dataTransfer?.types || [])].includes('Files')) { dragDepth++; dragOver.value = true } }
 function onDragLeave() { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dragOver.value = false }
+
+// ---------- 清空全部文件 ----------
+const clearing = ref(false)
+async function clearAll() {
+  const v = viewingInfo.value
+  const code = viewingCode.value
+  if (viewingIsActive.value) {
+    toast.warning('激活版本正在为玩家提供服务，不能清空。请先激活其他版本')
+    return
+  }
+  const ok = await confirm({
+    title: '清空全部客户端文件', danger: true, confirmText: '清空',
+    message: `删除「${v?.name || code}」游戏目录下的全部 ${fmtNum(status.value?.fileCount ?? 0)} 个文件与子目录？`,
+    detail: `目录：${status.value?.root || ''}\n\n删除后无法恢复，需要重新上传。该版本的协议脚本与 PVF 待应用变更不受影响。`,
+    typeToConfirm: code,
+  })
+  if (!ok) return
+  clearing.value = true
+  try {
+    const r = await fileApi.clear(code)
+    toast.success(`已清空：删除 ${fmtNum(r.deleted)} 个文件`)
+    go('')
+    refreshAll()
+  } finally {
+    clearing.value = false
+  }
+}
 
 onMounted(() => { loadDir(); loadStatus() })
 onBeforeUnmount(() => { clearTimeout(pollTimer); if (uploads.active) cancelUpload() })
@@ -281,6 +319,7 @@ onBeforeUnmount(() => { clearTimeout(pollTimer); if (uploads.active) cancelUploa
     <div class="page-actions">
       <UiButton icon="refresh" @click="refreshAll">刷新</UiButton>
       <UiButton icon="search" :loading="status?.scanning" @click="rescan">重新扫描</UiButton>
+      <UiButton type="danger-text" icon="trash" :loading="clearing" :disabled="viewingIsActive || uploads.active" :title="viewingIsActive ? '激活版本不能清空，请先激活其他版本' : '删除该版本游戏目录下的全部文件'" @click="clearAll">清空全部文件</UiButton>
     </div>
   </div>
 
@@ -318,6 +357,7 @@ onBeforeUnmount(() => { clearTimeout(pollTimer); if (uploads.active) cancelUploa
         <UiInput v-model="q" size="sm" icon="search" clearable placeholder="筛选当前目录" style="width: 180px" />
         <UiButton size="sm" icon="upload" type="primary" :disabled="uploads.active" @click="fileInput.click()">上传文件</UiButton>
         <UiButton size="sm" icon="folder" :disabled="uploads.active" @click="folderInput.click()">上传文件夹</UiButton>
+        <UiCheckbox v-model="contentsOnly" label="仅上传文件夹内的内容" title="勾选：选中 client 文件夹时，只把里面的文件传到当前目录；不勾选：连 client 文件夹本身一起传" />
         <UiButton size="sm" icon="plus" @click="mkdir">新建目录</UiButton>
         <input ref="fileInput" type="file" multiple hidden @change="onPickFiles" />
         <input ref="folderInput" type="file" webkitdirectory directory multiple hidden @change="onPickFolder" />

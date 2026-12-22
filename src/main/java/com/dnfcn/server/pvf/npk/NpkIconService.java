@@ -42,7 +42,7 @@ public class NpkIconService {
     private static final int CACHE_SIZE = 3000;
     private static final byte[] MISSING = new byte[0];
 
-    private final Path packDir;
+    private volatile Path packDir;
     private volatile Map<String, Ref> index;
     private final Map<String, byte[]> cache = new LinkedHashMap<>(512, 0.75f, true) {
         @Override
@@ -61,6 +61,17 @@ public class NpkIconService {
 
     public NpkIconService(Path packDir) {
         this.packDir = packDir.toAbsolutePath().normalize();
+    }
+
+    /** 切换激活的客户端版本：改用该版本的 ImagePacks2 目录，清空索引与缓存（下次访问时重建）。 */
+    public void setPackDir(Path dir) {
+        synchronized (this) {
+            this.packDir = dir.toAbsolutePath().normalize();
+            this.index = null;
+        }
+        synchronized (cache) {
+            cache.clear();
+        }
     }
 
     private static byte[] buildKey() {

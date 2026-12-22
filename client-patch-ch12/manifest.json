@@ -1,0 +1,58 @@
+{
+    "schema":  1,
+    "description":  "DNF 60 A12 (ch12) client patch set (DNF.exe + version.dll + minimal A12 core.dll + compat DLLs; no assist.dll/gm.dll).",
+    "files":  [
+                  {
+                      "path":  "BugTrap.dll",
+                      "size":  260608,
+                      "sha256":  "5c6a56cac0a3a8c2fe79bbd4b218edb434b84ae62fbbb0ec55159819cc3c8768"
+                  },
+                  {
+                      "path":  "d3d8.dll",
+                      "size":  124928,
+                      "sha256":  "122928cfe225c25d30decf7184a5d37e490cecf3b58256ba3206c7e1853f8ab8"
+                  },
+                  {
+                      "path":  "d3dx9_43.dll",
+                      "size":  2001304,
+                      "sha256":  "2fea401698db2764ec5943de6634bf0eb5dbe191a963b1ef3620a027730b83e9"
+                  },
+                  {
+                      "path":  "dbghelp.dll",
+                      "size":  1061944,
+                      "sha256":  "dec81d213bf9c0a52896e06661783384d37da8e64dcf0c6e470b7b1f41d6a58b"
+                  },
+                  {
+                      "path":  "DNF.exe",
+                      "size":  53784576,
+                      "sha256":  "f8cb4d4ed0450fa68f7f516bb201283d41874ce7a506c6edb9d3896f1775dbb9"
+                  },
+                  {
+                      "path":  "DNF.exe.manifest",
+                      "size":  592,
+                      "sha256":  "7562b59d4d35fe14c34fbf644429aabccf044767017f592ff4c342acfff698b4"
+                  },
+                  {
+                      "path":  "msvcr71.dll",
+                      "size":  348160,
+                      "sha256":  "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe"
+                  },
+                  {
+                      "path":  "plugins/core.dll",
+                      "size":  151040,
+                      "sha256":  "75dd76a5b96583c0d064052cd43e593234b7cbb33c2a2222028896f7c3b7b364"
+                  },
+                  {
+                      "path":  "version.dll",
+                      "size":  150528,
+                      "sha256":  "3457849b6712b5457bee4242165153ed298fffbb486780a84290dd9278063b41"
+                  }
+              ],
+    "obsolete":  [
+                     "plugins/netfix.dll",
+                     "plugins/assist.dll",
+                     "plugins/gm.dll",
+                     "DNF_test.exe",
+                     "DNF_a12.exe"
+                 ]
+}

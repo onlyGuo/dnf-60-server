@@ -9,13 +9,14 @@
 #
 # Usage:
 #   $env:DOCKERHUB_PASSWORD = '...'
-#   powershell -ExecutionPolicy Bypass -File deploy\publish.ps1 [-Version 1.0.1] [-Repo guoshengkai/dnf60-server] [-Target root@192.168.1.25]
+#   powershell -ExecutionPolicy Bypass -File deploy\publish.ps1 [-Version 1.1.1] [-Repo guoshengkai/dnf60-server] [-Target root@192.168.1.25]
 param(
-    [string]$Version = "1.0.1",
+    [string]$Version = "1.2.0",
     [string]$Repo = "guoshengkai/dnf60-server",
     [string]$Target = "root@192.168.1.25",
     [string]$Username = "guoshengkai",
-    [string]$Crane = ""
+    [string]$Crane = "",
+    [string]$AliasTag = "latest"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -42,13 +43,15 @@ if ($LASTEXITCODE -ne 0) { throw "scp image failed" }
 & ssh -o ConnectTimeout=15 $Target "rm -f /tmp/dnf60-image.tar"
 
 try {
-    Step "Push $Repo`:$Version and :latest"
+    Step "Push $Repo`:$Version and :$AliasTag"
     $password | & $Crane auth login index.docker.io -u $Username --password-stdin
     if ($LASTEXITCODE -ne 0) { throw "docker hub login failed" }
     & $Crane push $tar "index.docker.io/$Repo`:$Version"
     if ($LASTEXITCODE -ne 0) { throw "push failed" }
-    & $Crane tag "index.docker.io/$Repo`:$Version" latest
-    if ($LASTEXITCODE -ne 0) { throw "tag latest failed" }
+    if ($AliasTag) {
+        & $Crane tag "index.docker.io/$Repo`:$Version" $AliasTag
+        if ($LASTEXITCODE -ne 0) { throw "tag $AliasTag failed" }
+    }
     Step "Digest"
     & $Crane digest "index.docker.io/$Repo`:$Version"
 } finally {

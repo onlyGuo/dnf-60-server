@@ -68,28 +68,87 @@ function avatarPrice(itemId, period) {
 }
 
 /**
- * 解析 67 号请求（A12 ReadCashPurchases，单件与多件同一布局）：u8 0 + u8 件数 + N×(u8 付款方式 + u8 选项 + u8 期限 + u32 商品 + u8 选项数 + 选项×5 + u8 礼包选择数 + 选择×8)。
+ * 解析 67 号请求：u8 0 + u8 件数 + N×件。60 版客户端每件 = u8 付款 + u8 期限 + u32 商品 + u8 选项数 + 选项×5 + u8 选择数 + 选择×8；A12 在付款与期限之间多一个 u8 选项（A12 ReadCashPurchases）。两种布局都会解析，按商品编号是否存在于商品表选择（见 parsePurchases）。
  * @param {PacketReader} pkt
  * @returns {Array<{payment:number, option:number, period:number, goods:number, extras:number}>|null}
  */
 function readPurchases(pkt) {
+  pkt.seek(0);
   if (pkt.u8() !== 0) return null;
   const n = pkt.u8();
   if (!n || n > 36) return null;
+  const at = pkt.offset();
+  const goodsTable = goods();
+  // 协议以 A12 为准，A5（60 中期版）客户端兼容：两种布局都解析一遍，取“商品都在商品表里”的那个；都成立时优先 A12。
+  const candidates = [parsePurchases(pkt, at, n, true), parsePurchases(pkt, at, n, false)].filter(Boolean);
+  const known = (list) => list.every(sel => sel.goods in goodsTable);
+  return candidates.find(known) || candidates[0] || null;
+}
+
+/**
+ * 按布局解析 n 件购买。每件：u8 付款方式 + [A12 才有：u8 选项] + u8 期限 + u32 商品 + u8 选项数 + 选项×5 + u8 礼包选择数 + 选择×8。
+ * 60 版客户端（DNF_test.exe，抓包确认）没有“选项”字节：00 01 | 00 03 DB AA 03 00 | 00 00 | 00×6 = 付款 0、期限 3、商品 240347、
+ * 选项 0 个、选择 0 个，后面是补齐到 16 字节的零（频道包是 AES 分组，载荷长度总是 16 的倍数，末尾补零不能当数据）。
+ * 解析完剩下的字节必须全是 0，否则这个布局不成立。
+ */
+function parsePurchases(pkt, at, n, a12) {
+  pkt.seek(at);
   const out = [];
+  const head = a12 ? 7 : 6;
   for (let i = 0; i < n; i++) {
-    const sel = { payment: pkt.u8(), option: pkt.u8(), period: pkt.u8(), goods: pkt.u32(), extras: 0 };
+    if (pkt.remaining() < head + 2) return null;
+    const payment = pkt.u8();
+    const option = a12 ? pkt.u8() : 0;
+    const sel = { payment, option, period: pkt.u8(), goods: pkt.u32(), extras: 0 };
     if (sel.payment > 1 || !sel.goods) return null;
     const opts = pkt.u8();
+    if (pkt.remaining() < opts * 5 + 1) return null;
     pkt.skip(opts * 5);
     const choices = pkt.u8();
+    if (pkt.remaining() < choices * 8) return null;
     pkt.skip(choices * 8);
     sel.extras = opts + choices;
+    out.push(sel);
+  }
+  while (pkt.remaining() > 0) if (pkt.u8() !== 0) return null;
+  return out;
+}
+/**
+ * 60 版客户端（DNF_test.exe，抓包确认）：每件固定 14 字节 = u8 付款方式 + u8 期限 + u32 商品编号 + 8 字节保留（全 0），
+ * 没有 A12 的“选项”字节。例：00 01 | 00 03 DB AA 03 00 00 00 00 00 00 00 00 00 = 付款 0、期限 3、商品 240347。
+ * 刚好用完整个包才算匹配。
+ */
+function parse60(pkt, n) {
+  if (pkt.remaining() !== n * 14) return null;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const sel = { payment: pkt.u8(), option: 0, period: pkt.u8(), goods: pkt.u32(), extras: 0 };
+    pkt.skip(8);
+    if (sel.payment > 1 || !sel.goods) return null;
     out.push(sel);
   }
   return out;
 }
 
+/** A12 布局（ReadCashPurchases）：每件 u8 付款 + u8 选项 + u8 期限 + u32 商品 + u8 选项数 + 选项×5 + u8 礼包选择数 + 选择×8。刚好用完整个包才算匹配。 */
+function parseA12(pkt, at, n) {
+  pkt.seek(at);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (pkt.remaining() < 9) return null;
+    const sel = { payment: pkt.u8(), option: pkt.u8(), period: pkt.u8(), goods: pkt.u32(), extras: 0 };
+    if (sel.payment > 1 || !sel.goods) return null;
+    const opts = pkt.u8();
+    if (pkt.remaining() < opts * 5 + 1) return null;
+    pkt.skip(opts * 5);
+    const choices = pkt.u8();
+    if (pkt.remaining() < choices * 8) return null;
+    pkt.skip(choices * 8);
+    sel.extras = opts + choices;
+    out.push(sel);
+  }
+  return pkt.remaining() === 0 ? out : null;
+}
 /**
  * 购买一件。
  * @param {Session} s

@@ -1,0 +1,62 @@
+# DNF 60 怀旧服 一键全量部署（内置 A12 客户端资源，默认激活 ch12，开箱即玩）
+# 用法：
+#   1. 设置 DNF_PUBLIC_HOST 为服务器对外 IP 或域名（玩家登录器访问的地址）
+#   2. docker compose -f docker-compose.full.yml up -d
+#   3. 打开 http://<DNF_PUBLIC_HOST>:8080/ 注册账号并下载登录器，启动后自动从服务器拉取 A12 资源即可游戏
+# 注意：/app/game-files 使用 Docker 命名卷，首次启动时会自动从全量镜像内复制 A12 客户端资源。
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: dnf-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-dnf_root_change_me}
+      MYSQL_DATABASE: dnf
+      MYSQL_USER: dnf
+      MYSQL_PASSWORD: ${DNF_DB_PASSWORD:-dnf_pass_change_me}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - dnf_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-dnf_root_change_me}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  dnf60-server:
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.0-full}
+    container_name: dnf60-server
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    stop_grace_period: 40s
+    ports:
+      - "8080:8080"
+      - "7000-7004:7000-7004"
+      - "7101:7101"
+      - "7200:7200"
+      - "10001:10001"
+      - "10002:10002"
+      - "5063:5063/udp"
+    environment:
+      DNF_DB_HOST: mysql
+      DNF_DB_PORT: "3306"
+      DNF_DB_NAME: dnf
+      DNF_DB_USER: dnf
+      DNF_DB_PASSWORD: ${DNF_DB_PASSWORD:-dnf_pass_change_me}
+      DNF_PUBLIC_HOST: ${DNF_PUBLIC_HOST:-127.0.0.1}
+      JAVA_OPTS: "-XX:MaxRAMPercentage=60 -XX:+UseG1GC"
+    command: ["--dnf.public-host=${DNF_PUBLIC_HOST:-127.0.0.1}"]
+    volumes:
+      - dnf_game_files:/app/game-files
+      - dnf_data:/app/data
+      - dnf_logs:/app/logs
+
+volumes:
+  dnf_mysql_data:
+  dnf_game_files:
+  dnf_data:
+  dnf_logs:

@@ -58,7 +58,7 @@ function removeItem(s, characterId, body) {
     const inv = require('inventory');
     const r = inv.removeItem(s, space, slot);
     if (!r) return '该格没有物品';
-    if (space === inv.SPACE.BAG) inv.sendDelta(s, [{ slot, itemId: 0, count: 0 }]);
+    if (space === inv.SPACE.BAG || space === inv.SPACE.AVATAR) inv.sendDelta(s, [{ slot, itemId: 0, count: 0, space }]);
     else if (space === inv.SPACE.WORN) { require('charstats').send(s); require('charlist').send(s, 0); }
     return '已删除 ' + itemName(r.itemId) + '（在线）';
   }

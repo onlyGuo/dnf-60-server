@@ -70,6 +70,12 @@ const STEPS = [
   { name: 'pvf-upload', url: '/admin/pvf', act: `await ${T}.sleep(800); ${T}.clickText('.pvf-top button', '上传')`, wait: 1500 },
   { name: 'pvf-pending', url: '/admin/pvf?tab=pending', wait: 2500 },
   { name: 'pvf-backups', url: '/admin/pvf?tab=backups', wait: 2500 },
+  // 客户端版本：管理页 + 三个按版本隔离的页面切到未激活的 ch12
+  { name: 'versions', url: '/admin/versions', wait: 2000 },
+  { name: 'versions-create', url: '/admin/versions', act: `await ${T}.sleep(1200); ${T}.clickText('.page-actions button', '新建版本')`, wait: 1500 },
+  { name: 'version-scripts-ch12', url: '/admin/scripts', pre: "localStorage.setItem('dnf.clientVersion','ch12')", post: "localStorage.removeItem('dnf.clientVersion')", wait: 2500 },
+  { name: 'version-pvf-ch12', url: '/admin/pvf', pre: "localStorage.setItem('dnf.clientVersion','ch12')", post: "localStorage.removeItem('dnf.clientVersion')", wait: 2500 },
+  { name: 'version-files-ch12', url: '/admin/files', pre: "localStorage.setItem('dnf.clientVersion','ch12')", post: "localStorage.removeItem('dnf.clientVersion')", wait: 2500 },
   { name: 'server', url: '/admin/server', wait: 2500 },
   { name: 'server-edit', url: '/admin/server', act: `await ${T}.waitFor('.srv-hero'); ${T}.clickText('.page-actions button', '编辑设置')`, wait: 1500 },
   { name: 'server-edit-ddns', url: '/admin/server', act: `await ${T}.waitFor('.srv-hero'); ${T}.clickText('.page-actions button', '编辑设置'); await ${T}.sleep(500); ${T}.clickText('.ui-dialog .ui-radio-card', 'DDNS'); await ${T}.sleep(200); const i = [...document.querySelectorAll('.ui-dialog input')][1]; i.value = 'bad domain'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('blur', { bubbles: true }))`, wait: 1200 },

@@ -9,10 +9,11 @@ package com.dnfcn.server.script;
  * @param packetId 协议号
  * @param name     协议常量名 / 库名（require 用）/ 事件名
  * @param title    中文名称
+ * @param clientVersion 所属客户端版本代号（client_versions.code）
  */
 public record ScriptRecord(long id, String kind, String scope, int cls, int packetId, String name, String title,
                            String description, String category, boolean enabled, String content, int version,
-                           String builtinHash, String updatedBy, long updatedAt) {
+                           String builtinHash, String updatedBy, long updatedAt, String clientVersion) {
 
     public static final String PROTOCOL = "PROTOCOL";
     public static final String LIBRARY = "LIBRARY";

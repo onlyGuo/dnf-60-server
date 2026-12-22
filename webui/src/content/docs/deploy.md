@@ -32,7 +32,7 @@ cd webui && npm install && npm run build && cd ..
 launcher\build.cmd
 
 # 启动（工作目录为项目根）
-java --enable-native-access=ALL-UNNAMED -jar target/dnf-cn-server-1.0.1.jar
+java --enable-native-access=ALL-UNNAMED -jar target/dnf-cn-server-1.0.2.jar
 ```
 
 数据库连接写在 `config/application-local.yml`，或用环境变量覆盖：
@@ -63,7 +63,7 @@ dnf:
 
 ## Docker 部署
 
-官方镜像为 **`guoshengkai/dnf60-server:1.0.1`**（Docker Hub，同时有 `latest`；本机构建时也带 `dnf60-server:1.0.1` 标签）（基于 `eclipse-temurin:27-jre`，约 680MB），由项目内 `deploy/deploy.ps1` 在目标服务器上构建并部署。当前生产环境：`192.168.1.25`，目录 `/opt/dnf-server/`。
+官方镜像为 **`guoshengkai/dnf60-server:1.0.2`**（Docker Hub，同时有 `latest`；本机构建时也带 `dnf60-server:1.0.2` 标签）（基于 `eclipse-temurin:27-jre`，约 680MB），由项目内 `deploy/deploy.ps1` 在目标服务器上构建并部署。当前生产环境：`192.168.1.25`，目录 `/opt/dnf-server/`。
 
 ### 一键构建与部署
 
@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 -SkipGameFiles
 ```yaml
 services:
   dnf60-server:
-    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.0.1}
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.0.2}
     container_name: dnf60-server
     restart: unless-stopped
     network_mode: host            # 频道端口可在控制台随时增删启停，无需改端口映射

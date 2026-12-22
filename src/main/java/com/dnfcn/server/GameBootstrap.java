@@ -12,6 +12,7 @@ import com.dnfcn.server.script.ScriptRuntime;
 import com.dnfcn.server.script.ScriptStore;
 import com.dnfcn.server.update.ClientPatchService;
 import com.dnfcn.server.update.GameFileService;
+import com.dnfcn.server.version.ClientVersionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.SmartLifecycle;
@@ -19,7 +20,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 启动顺序：PVF → PVF 静态目录 → 管理员账号 → 服务器设置/频道表 → 脚本仓库 → JS 引擎 → 网络监听 → 客户端文件扫描。
+ * 启动顺序：客户端版本（运行时指向激活版本的目录）→ PVF → PVF 静态目录 → 管理员账号 → 服务器设置/频道表 → 脚本仓库 → JS 引擎 → 网络监听 → 客户端文件扫描。
  * 关闭时先停网络（触发全部会话断线落库），再停业务线程。
  */
 @Component
@@ -38,11 +39,12 @@ public class GameBootstrap implements SmartLifecycle {
     private final LogHub logs;
     private final ServerConfigService serverConfig;
     private final ClientPatchService clientPatch;
+    private final ClientVersionService versions;
     private volatile boolean running;
 
     public GameBootstrap(PvfService pvf, PvfCatalogs catalogs, AuthService auth, ScriptStore store, ScriptRuntime runtime,
                          NettyServers netty, SessionManager sessions, GameFileService files, LogHub logs, ServerConfigService serverConfig,
-                         ClientPatchService clientPatch) {
+                         ClientPatchService clientPatch, ClientVersionService versions) {
         this.pvf = pvf;
         this.catalogs = catalogs;
         this.auth = auth;
@@ -54,10 +56,12 @@ public class GameBootstrap implements SmartLifecycle {
         this.logs = logs;
         this.serverConfig = serverConfig;
         this.clientPatch = clientPatch;
+        this.versions = versions;
     }
 
     @Override
     public void start() {
+        versions.init();
         try {
             pvf.open();
             catalogs.init();
@@ -66,7 +70,7 @@ public class GameBootstrap implements SmartLifecycle {
         }
         auth.ensureAdmin();
         serverConfig.init();
-        store.init();
+        store.init(versions.codes(), versions.activeCode());
         try {
             runtime.init();
         } catch (Exception e) {

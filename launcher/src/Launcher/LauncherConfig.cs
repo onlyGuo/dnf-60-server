@@ -14,7 +14,7 @@ namespace Dnf60.Launcher
     public class LauncherConfig
     {
         public const string IniName = "launcher.ini";
-        public const string DefaultExe = "DNF_test.exe";
+        public const string DefaultExe = "DNF.exe";
 
         public string Root;
         public string ServerUrl = "";

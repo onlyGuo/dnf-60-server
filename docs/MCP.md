@@ -81,7 +81,7 @@
   "endpoint": "http://dnf.example.com:8080/mcp",
   "protocolVersion": "2025-06-18",
   "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
-  "serverName": "dnf60-server", "serverVersion": "1.0.1", "transport": "streamable-http",
+  "serverName": "dnf60-server", "serverVersion": "1.1.1", "transport": "streamable-http",
   "tools": [ { "name": "server_status", "title": "服务器状态", "description": "…", "readOnly": true, "destructive": false } ],
   "resources": [ { "uri": "dnf://scripts/dnf-api.d.ts", "name": "…", "title": "…", "description": "…", "mimeType": "text/plain" } ],
   "resourceTemplates": [ … ],

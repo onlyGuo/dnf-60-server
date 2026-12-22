@@ -12,17 +12,20 @@ const P = require('proto');
  * 物品空间（character_items.space）。与客户端页签（tab）的对应：
  *  - space 0 = 主背包（客户端 tab 0）：slot 0 金币（虚拟，值取 characters.gold，不存行）、1 复活币（itemId 1）、
  *    2 保留、3..8 快捷栏、9..40 装备、41..72 消耗品、73..104 材料、105..136 副职材料、137..168 任务物品。
- *  - space 1 = 个人仓库（预留）；space 2 = 账号金库（预留）。
+ *  - space 1 = 个人仓库（客户端 tab 2，见 cargo 库）；space 2 = 账号金库（预留）。
  *  - space 3 = 穿戴栏（客户端 tab 3，C# DB tab 3）：0..8 时装、9 武器、10 称号、11 上衣、12 头肩、13 下装、14 鞋、
  *    15 腰带、16 项链、17 手镯、18 戒指、19 宠物、20..22 宠物装备（pvf.items wearSlot）。
+ *  - space 4 = 时装栏（客户端 tab 1，A12 itemspace 1）：slot 0..104，只放时装（pvf.items space === 1，wearSlot 0..8）。
+ *    角色库的 space 号与网络 tab 号不完全相同，对应关系见 WIRE / wireToSpace / spaceToWire。
  * 说明：C# 数据库主背包 tab=1、穿戴 tab=3，网络上主背包 tab=0（MapClientTabToDbTab）；这里直接用客户端页签号作 space。
  */
-const SPACE = Object.freeze({ BAG: 0, STORAGE: 1, VAULT: 2, WORN: 3 });
+const SPACE = Object.freeze({ BAG: 0, STORAGE: 1, VAULT: 2, WORN: 3, AVATAR: 4 });
 
-/** 主背包槽位区间（C#）。 */
+/** 主背包槽位区间（C#）。AVATAR 是时装栏（space 4）的槽位区间（A12：0..104）。 */
 const SLOTS = Object.freeze({
   GOLD: 0, COIN: 1, QUICK_START: 3, QUICK_END: 8,
   EQUIP: [9, 40], CONSUMABLE: [41, 72], MATERIAL: [73, 104], EXPERT: [105, 136], QUEST: [137, 168],
+  AVATAR: [0, 104],
 });
 
 /** 复活币物品编号（coin.stk）与新角色默认数量（C# GetOrInitLifeCoins）。 */
@@ -44,8 +47,27 @@ function isEquipment(itemId) {
 }
 
 /**
+ * 是否时装（PVF 装扮类装备，pvf.items space === 1 / wearSlot 0..8）。时装放在时装栏（space 4，客户端 tab 1），不进主背包。
+ * @param {number} itemId
+ * @returns {boolean}
+ */
+function isAvatarItem(itemId) {
+  const d = defOf(Number(itemId));
+  return !!(d && d.isEquipment() && Number(d.space) === 1);
+}
+
+/**
+ * 物品放入时的归属空间：时装 → space 4（时装栏），其余 → space 0（主背包）。
+ * @param {number} itemId
+ * @returns {number}
+ */
+function homeSpace(itemId) {
+  return isAvatarItem(itemId) ? SPACE.AVATAR : SPACE.BAG;
+}
+
+/**
  * 物品在网络包里的 count 字段：装备 = 品级种子（grade 0..4 → 50/250/550/850/999，问题 #4，C# GmService），
- * 可堆叠物品 = 数量。
+ * 可堆叠物品 = 数量。时装也按装备发品级种子：IDA 看到客户端把这个值连同强化等级一起交给外观构建函数（sub_4701D0 → sub_46B5E0，疑似按它选 [layer variation] 图层），发 0 会在选角时崩溃。
  * @param {ItemRow|Object} row 物品行或 {itemId,count,grade}
  * @returns {number}
  */
@@ -89,33 +111,90 @@ function toClientRows(s) {
 }
 
 /**
- * 发送主背包全量（cls=0 id=13，静默加载，不弹“获得”提示）。gold 变化后也用它刷新金币（C#）。
- * 载荷：u8 tab(0) + u16 数量 + N×21 字节。
+ * 时装栏（space 4，客户端 tab 1）的客户端行，按槽位升序。
+ * @param {Session} s
+ */
+function avatarClientRows(s) {
+  const out = [];
+  for (const r of s.ch.items.where(SPACE.AVATAR)) {
+    if (r.slot < 0 || r.itemId <= 0) continue;
+    out.push({ slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade,
+      seal: r.seal, enchantCard: r.enchantCard, amplifyType: r.amplifyType, amplifyValue: r.amplifyValue });
+  }
+  return out;
+}
+
+/**
+ * 把误放在主背包里的时装搬到时装栏（旧版本把时装放在主背包 9..40；时装栏满了的留在原地）。幂等，选角/整理时调用。
+ * @param {Session} s
+ * @returns {number} 搬动的件数
+ */
+function normalizeAvatars(s) {
+  if (!s || !s.ch) return 0;
+  const ch = s.ch;
+  let moved = 0;
+  for (const r of Array.from(ch.items.where(SPACE.BAG))) {
+    if (r.slot < SLOTS.QUICK_START || !(r.itemId > 0) || !isAvatarItem(r.itemId)) continue;
+    const slot = firstEmptyIn(ch, SPACE.AVATAR, SLOTS.AVATAR[0], SLOTS.AVATAR[1]);
+    if (slot < 0) break;
+    ch.items.move([SPACE.BAG, r.slot], [SPACE.AVATAR, slot]);
+    moved++;
+  }
+  if (moved) log.info('时装迁移到时装栏', s.ch.id, moved, '件');
+  return moved;
+}
+
+/**
+ * 发送主背包与时装栏全量（cls=0 id=13，静默加载，不弹“获得”提示）。gold 变化后也用它刷新金币（C#）。
+ * 载荷：u8 tab + u16 数量 + N×21 字节（tab 0 主背包、tab 1 时装栏；仓库 tab 2 多一个格数字段，见 cargo 库）。
  * @param {Session} s
  */
 function sendFull(s) {
   if (!s.ch) return;
   purgeExpired(s);
+  normalizeAvatars(s);
   const rows = toClientRows(s);
   const w = writer().u8(0).u16(rows.length);
+  for (const r of rows) writeRow(w, r);
+  s.notify(P.S2C.ITEM_LIST, w);
+  sendAvatarFull(s);
+}
+
+/** 只发时装栏全量（tab 1）。 */
+function sendAvatarFull(s) {
+  if (!s.ch) return;
+  const rows = avatarClientRows(s);
+  const w = writer().u8(WIRE.AVATAR).u16(rows.length);
   for (const r of rows) writeRow(w, r);
   s.notify(P.S2C.ITEM_LIST, w);
 }
 
 /**
- * 发送主背包增量（cls=0 id=14，弹左下角“获得 xxx”提示）。
+ * 发送增量（cls=0 id=14，弹左下角“获得 xxx”提示）。行按所在空间分组：时装栏的行（row.space === 4）发 tab 1，其余发 tab 0。
  * rows 可以是 ItemRow，或 {slot, itemId:0} 表示该格已清空；金币变化可传 {slot:0, itemId:0, count:gold}。
  * @param {Session} s
  * @param {Array<ItemRow|Object>} rows
  */
 function sendDelta(s, rows) {
   if (!s.ch || !rows || rows.length === 0) return;
-  const w = writer().u8(0).u16(rows.length);
+  const bag = [], avatar = [];
   for (const r of rows) {
-    if (r.slot === 0 && !r.itemId) w.u16(0).u32(0).u32(Math.max(0, s.ch.gold)).u8(0).u16(0).u8(0).u32(0).u8(0).u16(0);
-    else writeRow(w, r);
+    if (!r) continue;
+    (r.space === SPACE.AVATAR ? avatar : bag).push(r);
   }
-  s.notify(P.S2C.UPDATE_ITEM_LIST, w);
+  if (bag.length) {
+    const w = writer().u8(0).u16(bag.length);
+    for (const r of bag) {
+      if (r.slot === 0 && !r.itemId) w.u16(0).u32(0).u32(Math.max(0, s.ch.gold)).u8(0).u16(0).u8(0).u32(0).u8(0).u16(0);
+      else writeRow(w, r);
+    }
+    s.notify(P.S2C.UPDATE_ITEM_LIST, w);
+  }
+  if (avatar.length) {
+    const w = writer().u8(WIRE.AVATAR).u16(avatar.length);
+    for (const r of avatar) writeRow(w, r);
+    s.notify(P.S2C.UPDATE_ITEM_LIST, w);
+  }
 }
 
 /**
@@ -141,6 +220,19 @@ function ensureCoins(ch) {
 function firstEmpty(ch, start, end) {
   for (let slot = start; slot <= end; slot++) if (!ch.items.has(SPACE.BAG, slot)) return slot;
   return 0;
+}
+
+/**
+ * 指定空间 [start, end] 区间第一个空格，没有返回 -1（时装栏槽位从 0 开始，不能用 firstEmpty 的 0 表示“没有”）。
+ * @param {Character} ch
+ * @param {number} space
+ * @param {number} start
+ * @param {number} end
+ * @returns {number}
+ */
+function firstEmptyIn(ch, space, start, end) {
+  for (let slot = start; slot <= end; slot++) if (!ch.items.has(space, slot)) return slot;
+  return -1;
 }
 
 /**
@@ -193,11 +285,20 @@ function addItems(s, itemId, count, opts) {
   if (def.isEquipment()) {
     const dur = opts.durability != null ? opts.durability : def.durability;
     const grade = opts.grade != null ? Math.max(0, Math.min(4, opts.grade)) : 4;
+    const avatar = isAvatarItem(itemId);
     for (let i = 0; i < n; i++) {
-      let slot = firstEmpty(ch, start, end);
-      if (!slot) slot = firstEmpty(ch, SLOTS.QUICK_START, SLOTS.QUICK_END);
-      if (!slot) break;
-      out.push(ch.items.put([SPACE.BAG, slot], {
+      let space = SPACE.BAG;
+      let slot;
+      if (avatar) {
+        space = SPACE.AVATAR;
+        slot = firstEmptyIn(ch, SPACE.AVATAR, SLOTS.AVATAR[0], SLOTS.AVATAR[1]);
+        if (slot < 0) break;
+      } else {
+        slot = firstEmpty(ch, start, end);
+        if (!slot) slot = firstEmpty(ch, SLOTS.QUICK_START, SLOTS.QUICK_END);
+        if (!slot) break;
+      }
+      out.push(ch.items.put([space, slot], {
         itemId, count: 1, upgrade: Math.max(0, Math.min(31, opts.upgrade || 0)), durability: dur, grade,
         amplifyType: 0, amplifyValue: 0, seal: 0, locked: opts.locked || 0, expireAt: opts.expireAt || 0,
       }));
@@ -319,30 +420,32 @@ function sendLockList(s) {
 const LIMIT = Object.freeze({ GOLD: 2147483647, CERA: 2147483647, COUNT: 2147483647 });
 
 /**
- * 网络空间号（客户端 itemspace）：0 主背包、1 时装栏（A12，本服时装在主背包，不用）、2 个人仓库（A12 cargo）、3 穿戴栏、
+ * 网络空间号（客户端 itemspace）：0 主背包、1 时装栏（A12 itemspace 1，存 character_items space 4）、2 个人仓库（A12 cargo）、3 穿戴栏、
  * 7 宠物栏（未用）；12 = 账号金库（未确认，DNF_test.exe 是否有账号金库界面与其空间号均未抓包确认，暂定 12）。
  */
 const WIRE = Object.freeze({ BAG: 0, AVATAR: 1, CARGO: 2, WORN: 3, CREATURE: 7, VAULT: 12 });
 
 /**
- * 网络空间号 → character_items.space。仓库在库中为 space 1（见本文件顶部 SPACE），账号金库不在角色物品表（存 s.account.kv 'vault'），返回 -1。
+ * 网络空间号 → character_items.space。时装栏在库中为 space 4，仓库为 space 1（见本文件顶部 SPACE），账号金库不在角色物品表（存 s.account.kv 'vault'），返回 -1。
  * @param {number} wire
  * @returns {number}
  */
 function wireToSpace(wire) {
   if (wire === WIRE.BAG) return SPACE.BAG;
+  if (wire === WIRE.AVATAR) return SPACE.AVATAR;
   if (wire === WIRE.CARGO) return SPACE.STORAGE;
   if (wire === WIRE.WORN) return SPACE.WORN;
   return -1;
 }
 
 /**
- * character_items.space → 网络空间号（0→0、1→2、3→3），其他 -1。
+ * character_items.space → 网络空间号（0→0、4→1、1→2、3→3），其他 -1。
  * @param {number} space
  * @returns {number}
  */
 function spaceToWire(space) {
   if (space === SPACE.BAG) return WIRE.BAG;
+  if (space === SPACE.AVATAR) return WIRE.AVATAR;
   if (space === SPACE.STORAGE) return WIRE.CARGO;
   if (space === SPACE.WORN) return WIRE.WORN;
   return -1;
@@ -474,7 +577,15 @@ function storeItem(s, item, opts) {
     const base = putValues(Object.assign({ upgrade: 0, grade: 4, durability: d.durability }, item, { count: 1 }));
     if (item.durability == null) base.durability = d.durability;
     if (item.grade == null) base.grade = 4;
+    const avatar = isAvatarItem(item.itemId);
     while (left > 0) {
+      if (avatar) {
+        const aslot = firstEmptyIn(ch, SPACE.AVATAR, SLOTS.AVATAR[0], SLOTS.AVATAR[1]);
+        if (aslot < 0) break;
+        rows.push(ch.items.put([SPACE.AVATAR, aslot], Object.assign({}, base)));
+        left--;
+        continue;
+      }
       let slot = firstEmpty(ch, range[0], range[1]);
       if (!slot && quick) slot = firstEmpty(ch, SLOTS.QUICK_START, SLOTS.QUICK_END);
       if (!slot) break;
@@ -532,7 +643,7 @@ function storeAll(s, items) {
       snap.restore();
       return null;
     }
-    for (const row of r.rows) changed.set(row.slot, row);
+    for (const row of r.rows) changed.set(row.space + ':' + row.slot, row);
   }
   return Array.from(changed.values());
 }
@@ -587,10 +698,10 @@ function sendChanged(s, rows, withGold) {
   const m = new Map();
   for (const r of rows || []) {
     if (!r) continue;
-    if (r.space != null && r.space !== SPACE.BAG) continue;
-    m.set(r.slot, r);
+    if (r.space != null && r.space !== SPACE.BAG && r.space !== SPACE.AVATAR) continue;
+    m.set((r.space === SPACE.AVATAR ? 'a' : 'b') + r.slot, r);
   }
-  if (withGold) m.set(0, goldRow(s));
+  if (withGold) m.set('b0', goldRow(s));
   if (m.size) sendDelta(s, Array.from(m.values()));
 }
 
@@ -607,13 +718,14 @@ function storeTracked(s, items) {
     if (!it || !(it.count > 0)) continue;
     if (Number(it.itemId) === 0) { addGold(s, Number(it.count)); continue; }
     const before = new Map();
-    for (const r of s.ch.items.where(SPACE.BAG)) if (r.itemId === it.itemId) before.set(r.slot, Number(r.count));
+    for (const r of s.ch.items.where(SPACE.BAG)) if (r.itemId === it.itemId) before.set(r.space + ':' + r.slot, Number(r.count));
     const res = storeItem(s, it);
     if (res.left > 0) { snap.restore(); return null; }
     for (const row of res.rows) {
-      const added = isEquipment(row.itemId) ? 1 : Number(row.count) - (before.get(row.slot) || 0);
+      const key = row.space + ':' + row.slot;
+      const added = isEquipment(row.itemId) ? 1 : Number(row.count) - (before.get(key) || 0);
       if (added > 0) out.push({ slot: row.slot, itemId: row.itemId, count: added, row });
-      before.set(row.slot, Number(row.count));
+      before.set(key, Number(row.count));
     }
   }
   return out;
@@ -622,6 +734,18 @@ function storeTracked(s, items) {
 /** 是否被物品锁锁定（C#：locked != 0 的物品不能出售/丢弃/分解/强化/交易）。 */
 function isLocked(row) {
   return !!(row && Number(row.locked || 0));
+}
+
+/**
+ * 整理时装栏（space 4）：按物品编号排序并压缩到 0..n-1。
+ * @param {Session} s
+ */
+function sortAvatar(s) {
+  const rows = s.ch.items.where(SPACE.AVATAR).filter(r => r.itemId > 0)
+    .map(r => Object.assign({ slot: r.slot }, copyFields(r)));
+  rows.sort((a, b) => a.itemId - b.itemId || a.slot - b.slot);
+  for (const r of Array.from(s.ch.items.where(SPACE.AVATAR))) s.ch.items.remove(SPACE.AVATAR, r.slot);
+  rows.forEach((r, i) => s.ch.items.put([SPACE.AVATAR, i], putValues(r)));
 }
 
 /**
@@ -641,7 +765,8 @@ function purgeExpiredAndSync(s) {
 
 module.exports = {
   SPACE, SLOTS, COIN_ITEM, COIN_DEFAULT,
-  isEquipment, wireCount, writeRow, toClientRows, sendFull, sendDelta, ensureCoins, firstEmpty, rangeOf,
+  isEquipment, isAvatarItem, homeSpace, wireCount, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
+  normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,
   addItem, addItems, removeItem, removeCount, countOf, addGold, gold, sendLockList,
   // 追加
   LIMIT, WIRE, ITEM_FIELDS, wireToSpace, spaceToWire, itemDef, stackLimit, isExpired, purgeExpired, liveRow,

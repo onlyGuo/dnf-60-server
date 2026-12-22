@@ -29,6 +29,7 @@ public final class DungeonCatalog {
 
     private final PvfService pvf;
     private final MonsterCatalog monsters;
+    private final String clientVersion;
     private final Map<Integer, DungeonDef> dungeonCache = new ConcurrentHashMap<>();
     private final Map<Integer, MapDef> mapCache = new ConcurrentHashMap<>();
     private volatile Map<Long, String> dungeonPaths;
@@ -45,8 +46,17 @@ public final class DungeonCatalog {
     }
 
     public DungeonCatalog(PvfService pvf, MonsterCatalog monsters) {
+        this(pvf, monsters, "ch5");
+    }
+
+    public DungeonCatalog(PvfService pvf, MonsterCatalog monsters, String clientVersion) {
         this.pvf = pvf;
         this.monsters = monsters;
+        this.clientVersion = clientVersion == null || clientVersion.isBlank() ? "ch5" : clientVersion;
+    }
+
+    private boolean isA12() {
+        return "ch12".equals(clientVersion);
     }
 
     private Map<Long, String> dungeonPaths() {
@@ -172,7 +182,7 @@ public final class DungeonCatalog {
                 d.name = PvfText.resolve(pvf, PvfText.firstToken(rest));
             }
         }
-        if (id == 10000) {
+        if (id == 10000 && !isA12()) {
             d.width = 1;
             d.height = 1;
             d.hasBoss = false;
@@ -392,6 +402,9 @@ public final class DungeonCatalog {
         if (dgn == null) return null;
         ThreadLocalRandom rng = ThreadLocalRandom.current();
         if (dungeonId == 10000) {
+            if (isA12()) {
+                return buildA12TutorialInstance(dgn);
+            }
             MapDef tut = map(61000);
             List<DungeonInstance.Room> rooms = new ArrayList<>();
             rooms.add(createRoom(0, 0, tut, 61000, 0, true, false, 1, 0));
@@ -435,6 +448,25 @@ public final class DungeonCatalog {
         }
         return new DungeonInstance(dungeonId, difficulty, basis, dgn.expIncreasingPoint, dgn.gridWidth, dgn.gridHeight,
                 start.x, start.y, bx, by, hasBoss, rooms);
+    }
+
+    /** 2011 国服 A12 新手引导（tutorial.dgn）：5x3 七房间布局（起点 0,1；Boss 3,0；地图 61000..61006）。 */
+    private DungeonInstance buildA12TutorialInstance(DungeonDef dgn) {
+        int[][] specs = {
+                {0, 1, 61000, 1,  1, 0},
+                {1, 1, 61001, 5,  0, 0},
+                {2, 1, 61002, 5,  0, 0},
+                {3, 1, 61003, 15, 0, 0},
+                {3, 2, 61004, 2,  0, 0},
+                {4, 1, 61005, 4,  0, 0},
+                {3, 0, 61006, 8,  0, 1},
+        };
+        List<DungeonInstance.Room> rooms = new ArrayList<>();
+        for (int[] sp : specs) {
+            MapDef md = map(sp[2]);
+            rooms.add(createRoom(sp[0], sp[1], md, sp[2], sp[3], sp[4] != 0, sp[5] != 0, 1, 0));
+        }
+        return new DungeonInstance(10000, 0, 1, dgn.expIncreasingPoint, 5, 3, 0, 1, 3, 0, true, rooms);
     }
 
     /** C# PickBestMap 的 5 档回退。 */

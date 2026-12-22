@@ -59,6 +59,7 @@ function bagSlotOk(slot, itemId) {
   if (!itemId) return slot >= 3 && slot <= 168;
   const d = I.itemDef(itemId);
   if (!d) return false;
+  if (I.isAvatarItem(itemId)) return false; // 时装只能放在时装栏（space 4）
   const [a, b] = I.rangeOf(itemId);
   if (slot >= a && slot <= b) return true;
   // 快捷栏 3..8：消耗品（C# 消耗品优先快捷栏）与装备（C# 背包满时溢出到快捷栏）
@@ -73,9 +74,12 @@ function bagSlotOk(slot, itemId) {
 function container(s, wire) {
   const I = inv();
   if (wire === I.WIRE.BAG) return rowContainer(s, I.SPACE.BAG, wire, bagSlotOk);
+  if (wire === I.WIRE.AVATAR) {
+    return rowContainer(s, I.SPACE.AVATAR, wire, (slot, itemId) => slot >= I.SLOTS.AVATAR[0] && slot <= I.SLOTS.AVATAR[1] && (!itemId || I.isAvatarItem(itemId)));
+  }
   if (wire === I.WIRE.CARGO) {
     const cap = cargoCapacity(s);
-    return rowContainer(s, I.SPACE.STORAGE, wire, (slot) => slot >= 0 && slot < cap);
+    return rowContainer(s, I.SPACE.STORAGE, wire, (slot, itemId) => slot >= 0 && slot < cap && !(itemId && I.isAvatarItem(itemId)));
   }
   if (wire === I.WIRE.VAULT) {
     const v = vaultData(s);
@@ -168,30 +172,43 @@ function move(s, m) {
   const I = inv();
   const fail = { ok: false, srcWire: m.srcWire, dstWire: m.dstWire };
   const W = I.WIRE;
-  // ---- 穿戴 / 卸下（背包 0 ↔ 穿戴栏 3） ----
-  if ((m.srcWire === W.BAG && m.dstWire === W.WORN) || (m.srcWire === W.WORN && m.dstWire === W.BAG)) {
-    const equipping = m.srcWire === W.BAG;
-    const bagSlot = equipping ? m.srcSlot : m.dstSlot;
+  // ---- 穿戴 / 卸下（背包 0 / 时装栏 1 ↔ 穿戴栏 3） ----
+  const holds = (w) => w === W.BAG || w === W.AVATAR;
+  if ((holds(m.srcWire) && m.dstWire === W.WORN) || (m.srcWire === W.WORN && holds(m.dstWire))) {
+    const equipping = m.srcWire !== W.WORN;
+    const wire = equipping ? m.srcWire : m.dstWire;
+    const holdSlot = equipping ? m.srcSlot : m.dstSlot;
     const equipSlot = equipping ? m.dstSlot : m.srcSlot;
-    if (equipSlot > 22 || bagSlot < 3 || bagSlot > 168) return fail;
-    let bagRow = I.liveRow(s, I.SPACE.BAG, bagSlot);
-    let wornRow = I.liveRow(s, I.SPACE.WORN, equipSlot);
-    const wantBag = equipping ? m.srcItem : m.dstItem;
+    const wantHeld = equipping ? m.srcItem : m.dstItem;
     const wantWorn = equipping ? m.dstItem : m.srcItem;
-    // C#：源格没有该物品时按物品编号在源空间里找（客户端界面与服务端槽位不同步时）
-    if (equipping && wantBag && (!bagRow || bagRow.itemId !== wantBag)) {
-      const alt = s.ch.items.where(I.SPACE.BAG).find(r => r.itemId === wantBag && r.slot >= 3 && !I.isExpired(r));
-      if (!alt) return fail;
-      bagRow = alt;
-    }
+    if (equipSlot > 22) return fail;
+    let wornRow = I.liveRow(s, I.SPACE.WORN, equipSlot);
     if (wantWorn && wornRow && wornRow.itemId !== wantWorn) return fail;
-    if (!bagRow && !wornRow) return fail;
-    if (bagRow && require('equip').wearError(s.ch, bagRow.itemId, equipSlot)) return fail;
-    if (wornRow && !bagSlotOk(bagRow ? bagRow.slot : bagSlot, wornRow.itemId)) return fail;
-    const realBag = bagRow ? bagRow.slot : bagSlot;
-    s.ch.items.move([I.SPACE.BAG, realBag], [I.SPACE.WORN, equipSlot]);
-    // C# 0x413140：回包固定为 (0, 背包槽) ↔ (3, 穿戴槽)
-    return { ok: true, srcWire: W.BAG, srcSlot: realBag, count: 1, dstWire: W.WORN, dstSlot: equipSlot, worn: true };
+    // 卸下的时装一律回时装栏（客户端把它拖到背包页签时也一样）
+    let space = I.wireToSpace(wire);
+    let slotLo = wire === W.AVATAR ? I.SLOTS.AVATAR[0] : 3;
+    let slotHi = wire === W.AVATAR ? I.SLOTS.AVATAR[1] : 168;
+    let slot = holdSlot;
+    if (!equipping && wornRow && I.isAvatarItem(wornRow.itemId)) {
+      space = I.SPACE.AVATAR; slotLo = I.SLOTS.AVATAR[0]; slotHi = I.SLOTS.AVATAR[1];
+      if (wire !== W.AVATAR || slot < slotLo || slot > slotHi) slot = I.firstEmptyIn(s.ch, I.SPACE.AVATAR, slotLo, slotHi);
+      if (slot < 0) return fail;
+    }
+    if (slot < slotLo || slot > slotHi) return fail;
+    let heldRow = I.liveRow(s, space, slot);
+    // C#：源格没有该物品时按物品编号在源空间里找（客户端界面与服务端槽位不同步时）
+    if (equipping && wantHeld && (!heldRow || heldRow.itemId !== wantHeld)) {
+      const alt = s.ch.items.where(space).find(r => r.itemId === wantHeld && r.slot >= slotLo && !I.isExpired(r));
+      if (!alt) return fail;
+      heldRow = alt;
+    }
+    if (!heldRow && !wornRow) return fail;
+    if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot)) return fail;
+    if (wornRow && space === I.SPACE.BAG && !bagSlotOk(heldRow ? heldRow.slot : slot, wornRow.itemId)) return fail;
+    const realSlot = heldRow ? heldRow.slot : slot;
+    s.ch.items.move([space, realSlot], [I.SPACE.WORN, equipSlot]);
+    // C# 0x413140：回包固定为 (背包/时装栏, 槽) ↔ (3, 穿戴槽)
+    return { ok: true, srcWire: I.spaceToWire(space), srcSlot: realSlot, count: 1, dstWire: W.WORN, dstSlot: equipSlot, worn: true };
   }
   const src = container(s, m.srcWire);
   const dst = m.dstWire === m.srcWire ? src : container(s, m.dstWire);
@@ -200,6 +217,8 @@ function move(s, m) {
   if ((src.wire !== W.BAG || dst.wire !== W.BAG) && P.inDungeon(s)) return fail;
   // 仓库/金库之间不直接互转（A12 只支持 背包↔仓库、仓库内）
   if (src.wire !== W.BAG && dst.wire !== W.BAG && src.wire !== dst.wire) return fail;
+  // 时装栏只能在栏内整理，不与背包/仓库互转（时装进出只通过穿戴栏）
+  if ((src.wire === W.AVATAR || dst.wire === W.AVATAR) && src.wire !== dst.wire) return fail;
   const n = transfer(src, m.srcSlot, dst, m.dstSlot, m.count, m.srcItem);
   if (!n) return fail;
   src.commit();

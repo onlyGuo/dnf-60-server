@@ -85,6 +85,8 @@ export const fileApi = {
   remove: (path) => http.del('/api/admin/files', { path }),
   meta: (path, category, required) => http.put('/api/admin/files/meta', { path, category, required }),
   rescan: () => http.post('/api/admin/files/rescan'),
+  /** 清空当前查看版本的全部文件（confirm = 版本代号；激活版本会被拒绝） */
+  clear: (confirm) => http.post('/api/admin/files/clear', { confirm }, { timeout: 300000 }),
   downloadUrl: (path) => withToken(buildUrl('/api/admin/files/download', { path })),
   text: (path, charset = 'GBK') => http.get('/api/admin/files/text', { path, charset }),
   saveText: (path, content, charset = 'GBK') => request('POST', '/api/admin/files/text', { query: { charset }, body: { path, content } }),
@@ -157,6 +159,17 @@ export const serverApi = {
   start: (id) => http.post(`/api/admin/server/channels/${id}/start`, null, { timeout: 30000 }),
   stop: (id) => http.post(`/api/admin/server/channels/${id}/stop`, null, { timeout: 30000 }),
   restart: (id) => http.post(`/api/admin/server/channels/${id}/restart`, null, { timeout: 30000 }),
+}
+
+// ---------------- 客户端版本（VersionAdminController） ----------------
+export const versionApi = {
+  list: (opts) => http.get('/api/admin/versions', null, opts),
+  get: (code) => http.get(`/api/admin/versions/${enc(code)}`),
+  create: (body) => http.post('/api/admin/versions', body, { silent: true, timeout: 60000 }),
+  update: (code, body) => http.put(`/api/admin/versions/${enc(code)}`, body, { silent: true }),
+  remove: (code) => http.del(`/api/admin/versions/${enc(code)}`, null, { timeout: 60000 }),
+  /** 激活：断开在线玩家并切换运行时（重新加载 PVF 可能需要数十秒） */
+  activate: (code) => http.post(`/api/admin/versions/${enc(code)}/activate`, null, { silent: true, timeout: 300000 }),
 }
 
 // ---------------- MCP（McpAdminController，超级管理员） ----------------

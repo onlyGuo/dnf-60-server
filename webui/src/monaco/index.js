@@ -6,6 +6,7 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker'
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker'
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker'
 import { scriptApi } from '../api/index.js'
+import { viewingVersion } from '../stores/versionScope.js'
 
 self.MonacoEnvironment = {
   getWorker(_id, label) {
@@ -145,8 +146,11 @@ export function updateLibrarySource(name, content) {
 }
 
 /** 从服务端取 d.ts 与全部公共库源码并注入（重复调用 force=true 会刷新，例如保存公共库后） */
+let typingsVersion = null
 export async function loadTypings(force = false) {
-  if (typingsPromise && !force) return typingsPromise
+  // 公共库按客户端版本隔离：查看的版本变了就重新拉取
+  if (typingsPromise && !force && typingsVersion === viewingVersion.value) return typingsPromise
+  typingsVersion = viewingVersion.value
   typingsPromise = (async () => {
     const [typ, libs] = await Promise.allSettled([scriptApi.typings(), scriptApi.librarySources()])
     if (libs.status === 'fulfilled') applyLibrarySources(libs.value)

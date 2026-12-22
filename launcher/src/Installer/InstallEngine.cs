@@ -130,7 +130,7 @@ namespace Dnf60.Installer
     public static class InstallEngine
     {
         public const string LauncherIni = "launcher.ini";
-        public const string DefaultGameExe = "DNF_test.exe";
+        public const string DefaultGameExe = "DNF.exe";
         public const string DefaultServerName = "DNF 60 怀旧服";
 
         /// <summary>玩家本地配置：已存在时永不覆盖。</summary>

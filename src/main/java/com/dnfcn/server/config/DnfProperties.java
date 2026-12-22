@@ -173,7 +173,7 @@ public class DnfProperties {
     public static class Patch {
         /** 补丁包包含的客户端修复文件（相对 gameRoot，支持 * 通配）。 */
         private List<String> include = new ArrayList<>(List.of(
-                "DNF_test.exe", "DNF.exe.manifest", "version.dll", "d3d8.dll", "d3dx9_43.dll",
+                "DNF.exe", "DNF_test.exe", "DNF.exe.manifest", "version.dll", "d3d8.dll", "d3dx9_43.dll",
                 "msvcr71.dll", "dbghelp.dll", "BugTrap.dll", "plugins/*.dll"));
 
         public List<String> getInclude() { return include; }

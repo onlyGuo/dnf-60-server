@@ -65,8 +65,9 @@ function buyReply(s, row) {
  */
 function sell(s, wire, slot, count) {
   const I = inv();
-  if (!s.ch || wire !== 0 || slot < 3) return { ok: false, error: 1 };
-  const row = I.liveRow(s, I.SPACE.BAG, slot);
+  if (!s.ch || (wire !== 0 && wire !== I.WIRE.AVATAR) || slot < (wire === 0 ? 3 : 0)) return { ok: false, error: 1 };
+  const space = I.wireToSpace(wire);
+  const row = I.liveRow(s, space, slot);
   if (!row || I.isLocked(row)) return { ok: false, error: 1 };
   const def = I.itemDef(row.itemId);
   if (!def) return { ok: false, error: 1 };
@@ -82,7 +83,7 @@ function sell(s, wire, slot, count) {
     gain = Math.min(I.LIMIT.GOLD, unit * n);
   }
   gain = Math.max(0, Math.min(I.LIMIT.GOLD, gain));
-  I.takeFrom(s, I.SPACE.BAG, slot, n);
+  I.takeFrom(s, space, slot, n);
   I.addGold(s, gain);
   return { ok: true, count: n, gain, itemId: row.itemId };
 }

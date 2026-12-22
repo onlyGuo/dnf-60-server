@@ -44,15 +44,30 @@ public class ClientPatchService {
     private final DnfProperties props;
     private final LogHub logs;
     private volatile Result last;
+    /** 激活的客户端版本对应的游戏目录 / 补丁目录（由客户端版本管理设置；为空时取 dnf.paths.game-root / dnf.patch.dir）。 */
+    private volatile Path rootOverride;
+    private volatile Path dirOverride;
 
     public ClientPatchService(DnfProperties props, LogHub logs) {
         this.props = props;
         this.logs = logs;
     }
 
-    public Path patchDir() { return Path.of(props.getPatch().getDir()).toAbsolutePath().normalize(); }
+    public Path patchDir() {
+        Path o = dirOverride;
+        return o != null ? o : Path.of(props.getPatch().getDir()).toAbsolutePath().normalize();
+    }
 
-    public Path gameRoot() { return Path.of(props.getPaths().getGameRoot()).toAbsolutePath().normalize(); }
+    public Path gameRoot() {
+        Path o = rootOverride;
+        return o != null ? o : Path.of(props.getPaths().getGameRoot()).toAbsolutePath().normalize();
+    }
+
+    /** 切换激活的客户端版本：之后的 sync / ensureCategories 作用于该版本的游戏目录与补丁目录。 */
+    public void useVersion(Path gameRoot, Path patchDir) {
+        this.rootOverride = gameRoot == null ? null : gameRoot.toAbsolutePath().normalize();
+        this.dirOverride = patchDir == null ? null : patchDir.toAbsolutePath().normalize();
+    }
 
     public Result lastResult() { return last; }
 
@@ -89,6 +104,10 @@ public class ClientPatchService {
         if ("off".equals(mode)) {
             log.info("客户端补丁同步已关闭（dnf.patch.sync=off）");
             return last = new Result(mode, 0, 0, copied, skipped, removed, problems);
+        }
+        if (dirOverride != null && !Files.isRegularFile(dirOverride.resolve("manifest.json"))) {
+            log.info("当前客户端版本没有补丁文件集（{} 不存在），跳过补丁同步", dirOverride.resolve("manifest.json"));
+            return last = new Result("none", 0, 0, copied, skipped, removed, problems);
         }
         if (!"overwrite".equals(mode) && !"missing".equals(mode)) {
             problems.add("未知的同步模式 " + mode + "（可选 overwrite / missing / off）");

@@ -2,6 +2,7 @@ package com.dnfcn.server.web;
 
 import com.dnfcn.server.auth.AuthService;
 import com.dnfcn.server.config.ServerConfigService;
+import com.dnfcn.server.script.ScriptStore;
 import com.dnfcn.server.update.GameFileService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.FileSystemResource;
@@ -33,11 +34,13 @@ public class LauncherController {
     private final AuthService auth;
     private final ServerConfigService config;
     private final GameFileService files;
+    private final ScriptStore store;
 
-    public LauncherController(AuthService auth, ServerConfigService config, GameFileService files) {
+    public LauncherController(AuthService auth, ServerConfigService config, GameFileService files, ScriptStore store) {
         this.auth = auth;
         this.config = config;
         this.files = files;
+        this.store = store;
     }
 
     public record LoginReq(String username, String password) {}
@@ -53,7 +56,7 @@ public class LauncherController {
         m.put("host", config.publicIp());
         m.put("bridgePort", config.bridgePort());
         m.put("manifestVersion", files.manifestVersion());
-        m.put("exe", "DNF_test.exe");
+        m.put("exe", ScriptStore.defaultExeFor(store.activeVersion()));
         return m;
     }
 

@@ -155,6 +155,11 @@ export function createRouter(routes) {
     afterEach(fn) { afterHooks.push(fn) },
     /** 注册离开确认，返回注销函数 */
     addLeaveGuard(fn) { leaveHooks.add(fn); return () => leaveHooks.delete(fn) },
+    /** 页面内切换视图（例如客户端版本标签）前执行全部离开确认，任一返回 false 即取消 */
+    async confirmLeave() {
+      for (const fn of [...leaveHooks]) if ((await fn(current, { ...current })) === false) return false
+      return true
+    },
     start() { return navigate(location.pathname + location.search + location.hash, { replace: true, force: true }) },
     isActive(path, exact = false) {
       if (exact) return current.path === path

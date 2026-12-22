@@ -8,6 +8,8 @@ server:
       force: true
   tomcat:
     max-swallow-size: -1
+    # 上传文件夹时一次请求包含大量文件与路径字段（Tomcat 默认只允许 10 个 part）
+    max-part-count: 3000
 
 spring:
   application:

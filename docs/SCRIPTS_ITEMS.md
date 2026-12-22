@@ -56,6 +56,7 @@ C# 没有的功能取 A12（`DNF60A12-Server/source/server/src/handlers/*.cpp`�
 | 网络空间号 | 含义 | 存储 |
 | --- | --- | --- |
 | 0 | 主背包 | `character_items` space 0（槽位见 SCRIPTS.md 第 4 节） |
+| 1 | 时装栏（A12 itemspace 1） | `character_items` space 4，槽位 0..104，只放时装（`pvf.items` 的 `space === 1`，wearSlot 0..8）。发放、商城购买、掉落、邮件、交易收货都会按物品类型放进时装栏；穿戴/卸下在时装栏 ↔ 穿戴栏之间进行；不能与背包/仓库互拖 |
 | 2 | 个人仓库（A12 cargo） | `character_items` space 1，槽位 0..格数-1；格数 `ch.kv 'cargoCapacity'`，缺省 120（A12 缺省 8，取值 8/24/…/120） |
 | 3 | 穿戴栏 | `character_items` space 3 |
 | 4 | 交易栏 | 社交脚本 `trade` 库处理（19 号脚本开头转交） |
@@ -104,7 +105,7 @@ C# 没有的功能取 A12（`DNF60A12-Server/source/server/src/handlers/*.cpp`�
 | 号 | 请求 | 成功回包 | 规则来源 |
 | --- | --- | --- | --- |
 | 18 DELETE_ITEM | u8 空间(0) + u8 N + N×(u16 原因 + u16 槽 + u32 物品 + u32 数量) | 1:18 {1, 空间, N, N×(u16 槽, u32 数量)}；失败 {0, 23, 空间} | C# HandleDeleteItemA12 / A12；原因 1 丢弃（ItemDef.canDestroy），2 副本内丢弃可堆叠物品 |
-| 19 MOVE_ITEMSPACE | u8 源空间 + u16 源槽 + u32 源物品 + u32 数量 + u8 目标空间 + u16 目标槽 + u32 目标物品 | 1:19 {1, 源空间, u16 源槽, u32 数量, 目标空间, u16 目标槽}；失败 {0, 0x15, 源空间, 目标空间} | 穿戴：C# HandleMoveItem（回包固定 (0,背包槽)↔(3,穿戴槽)）+ A12 ReadEquipmentRule（栏位、职业、等级）；之后 0:2 mode 0、0:2 mode 1、城镇 0:33，并把 0:2 mode 0 帧推给同频道城镇玩家。背包内 / 仓库 / 金库：A12 SwapBagItems / Handle_CARGO_MOVE（空格整移、部分数量拆分、同物品合并到堆叠上限、否则整格交换） |
+| 19 时装 | 时装放在时装栏（网络 tab 1，库 space 4），穿戴时从 tab 1 拖到穿戴栏 0..8；卸下一律回时装栏。旧存档里放在主背包 9..40 的时装，在选角/整理时由 `inventory.normalizeAvatars` 迁到时装栏 |
 | 20 SORT_ITEM | u8 空间 | 1:20 {1, 空间} + 0:13 + 0:270 | 空间 0：C# HandleSortItem（各区间按物品编号排序压缩，快捷栏不动）；空间 2：A12 CompactMainBag |
 | 47 USE_STACKABLE | u16 槽 + u8 空间 | 1:47 {1, u16 槽, 空间}；失败 {0, 19, 空间} | C# HandleUseItem 格式；A12 ReadConsumableRule（[waste]/[throw]、[minimum level]、城镇特效道具只能城镇用、其余只能副本用、[cool time]/[cooltime group]）。效果由客户端执行，`consumable.effects` 解析 [hp recovery]/[mp recovery]/[stat change] 记到 `s.data.lastConsumable` |
 | 51 USE_EQUIP | u8 穿戴栏位 | 1:51 {1, 栏位}；{0,19} 不在副本 / {0,11} 无耐久 | C# HandleUseEquipWear |
@@ -201,7 +202,7 @@ GM 邮件：`mail.sendGmMail` 照旧写库。`mail.autoClaimGm` 为 false 时 GM
 | 287 解锁 | C# 立即解锁；A12 72 小时等待（状态 2 + 剩余秒数），未采用 |
 | 0:270 | C# 每条都写 u32 剩余秒数；A12 只有状态 2 才写。按 C# |
 | 47 使用范围 | C# 不校验；按 A12：普通药水只能副本用，城镇特效道具只能城镇用 |
-| 19 时装 | A12 时装来自 space 1；C# 时装在主背包。按 C#：主背包 3..40 的时装可直接穿到 0..8 |
+| 19 时装 | 时装放在时装栏（网络 tab 1，库 space 4），穿戴时从 tab 1 拖到穿戴栏 0..8；卸下一律回时装栏。旧存档里放在主背包 9..40 的时装，在选角/整理时由 `inventory.normalizeAvatars` 迁到时装栏 |
 | 21 商店校验 | C# 不校验商店，按 A12 要求物品在该商店中 |
 | 99 / 0:97 | C# 只有空邮箱桩（0:97 {1, u16 0}、1:99 {1}）；有内容的格式用 A12，**未在 DNF_test.exe 实测** |
 | 账号金库空间号 12 | **未确认**（A12 没有账号金库）；0:13 同步格式按仓库（u8 空间 + u16 格数 + u16 数量 + 行），未实测 |

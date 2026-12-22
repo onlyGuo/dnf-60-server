@@ -13,7 +13,7 @@
 
     <groupId>com.dnfcn</groupId>
     <artifactId>dnf-cn-server</artifactId>
-    <version>1.0.1</version>
+    <version>1.2.0</version>
     <name>dnf-cn-server</name>
     <description>DNF 国服 60 版本 Java 服务端（Netty + GraalJS 协议脚本 + MySQL）</description>
 

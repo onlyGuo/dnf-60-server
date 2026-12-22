@@ -347,7 +347,7 @@ class ItemFlowIT {
 
             // ---------- 点券 ----------
             eval(gs, "s.account.cera = 1000; 'ok'");
-            c.send(67, new FakeClient.Payload().u8(0).u8(1).u8(0).u8(255).u8(0).u32(100018).build());
+            c.send(67, new FakeClient.Payload().u8(0).u8(1).u8(0).u8(0).u32(100018).u32(0).u32(0).build());
             skipped.clear();
             r = c.until(x -> x.cls() == 1 && x.id() == 67, skipped, 10_000).reader();
             assertEquals(1, r.u8());
@@ -360,7 +360,7 @@ class ItemFlowIT {
             assertEquals(850, r.u32());
             ceraAfter = 850;
             int kal = slotOf(gs, 0, KALEIDO);
-            c.send(67, new FakeClient.Payload().u8(0).u8(1).u8(0).u8(255).u8(0).u32(100034).build());
+            c.send(67, new FakeClient.Payload().u8(0).u8(1).u8(0).u8(0).u32(100034).u32(0).u32(0).build());
             r = c.until(x -> x.cls() == 1 && x.id() == 67, null, 10_000).reader();
             assertEquals(0, r.u8());
             assertEquals(11, r.u8());

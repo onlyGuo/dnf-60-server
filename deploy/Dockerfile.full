@@ -1,0 +1,11 @@
+# DNF 60 怀旧服全量镜像（含 A12 完整客户端文件，默认激活 ch12）
+# 构建上下文需包含 ch12/ 客户端目录；基于同版本的 Slim 镜像构建。
+ARG BASE_IMAGE=dnf60-server:1.2.0
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="dnf60-server-full" \
+      org.opencontainers.image.description="DNF 国服 60 版本服务端全量镜像（内置 A12 客户端资源，默认激活 ch12，开箱即玩）" \
+      org.opencontainers.image.version="1.2.0"
+
+# 内置 A12 (ch12) 完整客户端资源（使用命名卷挂载 /app/game-files 时 Docker 会在首次启动自动初始化该卷）
+COPY ch12 /app/game-files/ch12

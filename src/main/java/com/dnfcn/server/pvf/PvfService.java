@@ -57,14 +57,38 @@ public class PvfService {
         }
     }
 
+    /** 由客户端版本管理指定的 Script.pvf 路径（为空时按 dnf.paths.* 计算）。 */
+    private volatile Path pathOverride;
+
+    @org.springframework.beans.factory.annotation.Autowired
     public PvfService(DnfProperties props) {
         this.props = props;
     }
 
+    /** 独立实例（未激活的客户端版本浏览 / 编辑自己的 Script.pvf）。 */
+    public PvfService(Path pvfPath) {
+        this.props = null;
+        this.pathOverride = pvfPath.toAbsolutePath().normalize();
+    }
+
     public Path pvfPath() {
+        Path o = pathOverride;
+        if (o != null) return o;
         String p = props.getPaths().getPvf();
         if (p == null || p.isBlank()) return Path.of(props.getPaths().getGameRoot(), "Script.pvf").toAbsolutePath().normalize();
         return Path.of(p).toAbsolutePath().normalize();
+    }
+
+    /** 切换激活版本时改为该版本的 Script.pvf（随后需调用 {@link #open()} 或 {@link #unload()}）。 */
+    public void setPvfPath(Path p) {
+        this.pathOverride = p == null ? null : p.toAbsolutePath().normalize();
+    }
+
+    /** 卸载当前归档（新激活的版本还没有 Script.pvf 时调用）。 */
+    public synchronized void unload() {
+        State old = this.state;
+        this.state = null;
+        if (old != null) retire(old.archive);
     }
 
     /** 旧归档延迟关闭的毫秒数（测试可设为 0）。 */
@@ -127,7 +151,7 @@ public class PvfService {
 
     private State st() {
         State s = state;
-        if (s == null) throw new IllegalStateException("PVF 未加载");
+        if (s == null) throw new IllegalStateException("PVF 未加载：" + pvfPath() + (Files.exists(pvfPath()) ? "" : "（文件不存在，请先在「文件管理」中上传 Script.pvf）"));
         return s;
     }
 

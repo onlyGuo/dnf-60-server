@@ -172,7 +172,7 @@ namespace Dnf60.Launcher
             string exe = txtExe.Text.Trim();
             if (!LauncherConfig.IsSafeExeName(exe))
             {
-                DarkDialog.Show(this, "提示", "游戏程序必须是游戏目录下的 .exe 文件名，例如 DNF_test.exe");
+                DarkDialog.Show(this, "提示", "游戏程序必须是游戏目录下的 .exe 文件名，例如 DNF.exe");
                 return false;
             }
             ServerUrl = url;

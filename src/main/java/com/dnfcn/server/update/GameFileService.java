@@ -55,18 +55,56 @@ public class GameFileService {
     private volatile String manifestVersion = "";
     private volatile long lastScanAt;
     private final Map<String, FileEntry> cache = new ConcurrentHashMap<>();
+    /** 所属客户端版本（Spring 单例跟随激活版本切换；未激活版本使用独立实例）。 */
+    private volatile String clientVersion;
+    /** 由客户端版本管理指定的游戏目录（为空时取 dnf.paths.game-root）。 */
+    private volatile Path rootOverride;
 
     public record FileEntry(String path, long size, String sha256, long mtime, String category, boolean required) {}
 
     public record Diff(String path, long size, String sha256, String reason) {}
 
+    @org.springframework.beans.factory.annotation.Autowired
     public GameFileService(DnfProperties props, JdbcTemplate jdbc) {
-        this.props = props;
-        this.jdbc = jdbc;
+        this(props, jdbc, "ch5", null);
     }
 
+    /** 独立实例（未激活的客户端版本管理自己的游戏目录）。 */
+    public GameFileService(DnfProperties props, JdbcTemplate jdbc, String clientVersion, Path root) {
+        this.props = props;
+        this.jdbc = jdbc;
+        this.clientVersion = clientVersion;
+        this.rootOverride = root == null ? null : root.toAbsolutePath().normalize();
+    }
+
+    public String clientVersion() { return clientVersion; }
+
     public Path root() {
+        Path o = rootOverride;
+        if (o != null) return o;
         return Path.of(props.getPaths().getGameRoot()).toAbsolutePath().normalize();
+    }
+
+    /**
+     * 切换激活版本（仅 Spring 单例）：清空内存清单，之后需调用 {@link #rescan()}。
+     * 扫描进行中时等待其结束，避免把旧目录的结果写进新版本。
+     */
+    public synchronized void switchTo(String cv, Path root) {
+        for (int i = 0; i < 600 && scanning.get(); i++) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        this.clientVersion = cv;
+        this.rootOverride = root == null ? null : root.toAbsolutePath().normalize();
+        cache.clear();
+        manifestVersion = "";
+        lastScanAt = 0;
+        scanDone.set(0);
+        scanTotal.set(0);
     }
 
     /** 把相对路径解析到游戏根目录内，拒绝 .. 越界。 */
@@ -104,11 +142,12 @@ public class GameFileService {
         if (!scanning.compareAndSet(false, true)) return;
         try {
             Path root = root();
+            String cv = clientVersion;
             Files.createDirectories(root);
             Map<String, FileEntry> db = new HashMap<>();
-            jdbc.query("SELECT path, size, sha256, mtime, category, required FROM game_files", rs -> {
+            jdbc.query("SELECT path, size, sha256, mtime, category, required FROM game_files WHERE client_version = ?", rs -> {
                 db.put(rs.getString(1), new FileEntry(rs.getString(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5), rs.getInt(6) != 0));
-            });
+            }, cv);
             List<Path> files = new ArrayList<>();
             Files.walkFileTree(root, new SimpleFileVisitor<>() {
                 @Override
@@ -142,13 +181,13 @@ public class GameFileService {
                 }
                 seen.put(rel, e);
             }
-            for (String rel : db.keySet()) if (!seen.containsKey(rel)) jdbc.update("DELETE FROM game_files WHERE path = ?", rel);
+            for (String rel : db.keySet()) if (!seen.containsKey(rel)) jdbc.update("DELETE FROM game_files WHERE client_version = ? AND path = ?", cv, rel);
             cache.clear();
             cache.putAll(seen);
             recomputeVersion();
             lastScanAt = System.currentTimeMillis();
-            log.info("客户端文件扫描完成：{} 个文件，重新计算哈希 {} 个，用时 {}s，清单版本 {}",
-                    seen.size(), hashed, (System.currentTimeMillis() - t) / 1000, manifestVersion);
+            log.info("[{}] 客户端文件扫描完成：{} 个文件，重新计算哈希 {} 个，用时 {}s，清单版本 {}",
+                    cv, seen.size(), hashed, (System.currentTimeMillis() - t) / 1000, manifestVersion);
         } finally {
             scanning.set(false);
         }
@@ -166,9 +205,9 @@ public class GameFileService {
 
     private void upsert(FileEntry e) {
         jdbc.update("""
-                INSERT INTO game_files (path, size, sha256, mtime, category, required) VALUES (?,?,?,?,?,?)
+                INSERT INTO game_files (client_version, path, size, sha256, mtime, category, required) VALUES (?,?,?,?,?,?,?)
                 ON DUPLICATE KEY UPDATE size=VALUES(size), sha256=VALUES(sha256), mtime=VALUES(mtime)""",
-                e.path(), e.size(), e.sha256(), e.mtime(), e.category(), e.required() ? 1 : 0);
+                clientVersion, e.path(), e.size(), e.sha256(), e.mtime(), e.category(), e.required() ? 1 : 0);
     }
 
     private void recomputeVersion() {
@@ -191,7 +230,7 @@ public class GameFileService {
         rel = normalize(rel);
         Path f = resolve(rel);
         if (!Files.isRegularFile(f) || ignored(rel)) {
-            jdbc.update("DELETE FROM game_files WHERE path = ?", rel);
+            jdbc.update("DELETE FROM game_files WHERE client_version = ? AND path = ?", clientVersion, rel);
             cache.remove(rel);
         } else {
             FileEntry old = cache.get(rel);
@@ -258,12 +297,49 @@ public class GameFileService {
 
     public void setMeta(String rel, String category, Boolean required) {
         rel = normalize(rel);
-        if (category != null) jdbc.update("UPDATE game_files SET category = ? WHERE path = ?", category, rel);
-        if (required != null) jdbc.update("UPDATE game_files SET required = ? WHERE path = ?", required ? 1 : 0, rel);
+        if (category != null) jdbc.update("UPDATE game_files SET category = ? WHERE client_version = ? AND path = ?", category, clientVersion, rel);
+        if (required != null) jdbc.update("UPDATE game_files SET required = ? WHERE client_version = ? AND path = ?", required ? 1 : 0, clientVersion, rel);
         FileEntry e = cache.get(rel);
         if (e != null) cache.put(rel, new FileEntry(e.path(), e.size(), e.sha256(), e.mtime(),
                 category != null ? category : e.category(), required != null ? required : e.required()));
         recomputeVersion();
+    }
+
+    /**
+     * 清空游戏目录下的全部文件与子目录（目录本身保留），同时清除该版本的文件清单。返回删除的文件数。
+     * 扫描进行中时拒绝，避免扫描把已删除的文件又写回清单。
+     */
+    public synchronized int clearAll() throws IOException {
+        if (scanning.get()) throw new IllegalStateException("正在扫描客户端文件，请扫描结束后再清空");
+        Path root = root();
+        int[] n = {0};
+        if (Files.isDirectory(root)) {
+            try (var s = Files.list(root)) {
+                for (Path child : s.toList()) {
+                    Files.walkFileTree(child, new SimpleFileVisitor<>() {
+                        @Override
+                        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                            Files.delete(file);
+                            n[0]++;
+                            return FileVisitResult.CONTINUE;
+                        }
+
+                        @Override
+                        public FileVisitResult postVisitDirectory(Path dir, IOException e) throws IOException {
+                            if (e != null) throw e;
+                            Files.delete(dir);
+                            return FileVisitResult.CONTINUE;
+                        }
+                    });
+                }
+            }
+        }
+        jdbc.update("DELETE FROM game_files WHERE client_version = ?", clientVersion);
+        cache.clear();
+        recomputeVersion();
+        lastScanAt = System.currentTimeMillis();
+        log.info("[{}] 已清空客户端目录 {}：删除 {} 个文件", clientVersion, root, n[0]);
+        return n[0];
     }
 
     public long totalSize() {

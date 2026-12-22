@@ -2,6 +2,7 @@ package com.dnfcn.server.update;
 
 import com.dnfcn.server.config.DnfProperties;
 import com.dnfcn.server.config.ServerConfigService;
+import com.dnfcn.server.script.ScriptStore;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -43,12 +44,14 @@ public class PatchService {
     private final DnfProperties props;
     private final GameFileService files;
     private final ServerConfigService config;
+    private final ScriptStore store;
     private final Map<Path, String[]> shaCache = new ConcurrentHashMap<>();
 
-    public PatchService(DnfProperties props, GameFileService files, ServerConfigService config) {
+    public PatchService(DnfProperties props, GameFileService files, ServerConfigService config, ScriptStore store) {
         this.props = props;
         this.files = files;
         this.config = config;
+        this.store = store;
     }
 
     private Path launcherDir() { return Path.of(props.getPaths().getLauncher()).toAbsolutePath().normalize(); }
@@ -129,7 +132,7 @@ public class PatchService {
     public String launcherIni() {
         return serverIni()
                 + "[game]\r\n"
-                + "exe=DNF_test.exe\r\n";
+                + "exe=" + ScriptStore.defaultExeFor(store.activeVersion()) + "\r\n";
     }
 
     /** UTF-16LE 带 BOM（Windows GetPrivateProfileString 可正确读取中文）。 */
@@ -163,12 +166,13 @@ public class PatchService {
                 + "- 安装到「Program Files」等目录失败：请以管理员身份运行，或把游戏放到其他目录。\r\n";
     }
     private String offlineGuide() {
+        String exe = ScriptStore.defaultExeFor(store.activeVersion());
         return config.serverName() + " 离线完整补丁说明\r\n"
                 + "========================================\r\n\r\n"
                 + "服务器地址：" + config.webUrl() + "\r\n\r\n"
-                + "1. 把压缩包内全部文件解压到 DNF 客户端目录（与 DNF_test.exe 同一目录），提示覆盖时选择「全部覆盖」。\r\n"
+                + "1. 把压缩包内全部文件解压到 DNF 客户端目录（与 " + exe + " 同一目录），提示覆盖时选择「全部覆盖」。\r\n"
                 + "2. 打开「DNFLauncher.exe」登录游戏；登录器读取同目录 launcher.ini 中的服务器地址。\r\n"
-                + "3. 若杀毒软件拦截 DNF_test.exe、*.dll 或登录器，请把游戏目录加入信任区后重新解压。\r\n";
+                + "3. 若杀毒软件拦截 " + exe + "、*.dll 或登录器，请把游戏目录加入信任区后重新解压。\r\n";
     }
 
     // ---------------- zip ----------------

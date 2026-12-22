@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { scriptApi } from '../../api/index.js'
 import { router } from '../../router/index.js'
 import { toast } from '../../stores/toast.js'
+import { versions, viewingIsActive } from '../../stores/clientVersions.js'
 import { confirm } from '../../stores/dialogs.js'
 import { loadTypings } from '../../monaco/index.js'
 import { SCRIPT_KINDS, SCRIPT_SCOPES } from '../../utils/constants.js'
@@ -225,6 +226,10 @@ onBeforeUnmount(() => clearInterval(timer))
       </UiTabs>
     </div>
 
+    <div v-if="tab === 'console' && !viewingIsActive" class="notice notice--info" style="margin: 12px 12px 0">
+      <UiIcon name="info" :size="14" />
+      <span>JS 控制台在运行时中执行，使用的是激活版本「{{ versions.items.find((v) => v.active)?.name || versions.active }}」的协议脚本与 PVF，与当前查看的版本无关。</span>
+    </div>
     <JsConsole v-if="tab === 'console'" />
 
     <div v-else class="scripts-body" :class="{ 'is-editing': editing }">

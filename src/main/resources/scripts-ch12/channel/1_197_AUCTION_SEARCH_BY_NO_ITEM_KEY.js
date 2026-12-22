@@ -1,0 +1,17 @@
+// @kind protocol
+// @scope channel
+// @cls 1
+// @id 197
+// @name AUCTION_SEARCH_BY_NO_ITEM_KEY
+// @title 拍卖按条件搜索
+// @category 拍卖
+// @desc 请求（A12，11 字节）：u32 偏移 + u16 分类 + u8 稀有度(6 不限) + u8 最低强化 + u8 最高强化 + u8 最低等级 + u8 最高等级（都为 0 不限）。回包号为 1:196（A12），格式同 196。分类过滤未实现。
+
+function handle(s, pkt) {
+  pkt = require('proto').a12Decrypt(pkt);
+  if (!s.ch) return;
+  const offset = pkt.u32();
+  pkt.u16();
+  const rarity = pkt.u8(), minUp = pkt.u8(), maxUp = pkt.u8(), minLevel = pkt.u8(), maxLevel = pkt.u8();
+  require('auction').search(s, { offset, rarity, minUp, maxUp: maxUp || 31, minLevel, maxLevel });
+}

@@ -259,7 +259,7 @@ mvn -DskipTests package
 
 # 5. 启动（在项目根目录运行，因为它会读取 ./webui/dist、./launcher/dist、./client-patch）
 export DNF_DB_HOST=127.0.0.1 DNF_DB_NAME=dnf DNF_DB_USER=dnf DNF_DB_PASSWORD=your-password
-java --enable-native-access=ALL-UNNAMED -jar target/dnf-cn-server-1.0.1.jar
+java --enable-native-access=ALL-UNNAMED -jar target/dnf-cn-server-1.1.1.jar
 ```
 
 Windows PowerShell 把 `export` 换成 `$env:DNF_DB_HOST="127.0.0.1"` 即可。项目里的 `mvn.cmd` 是作者本机的 JDK 和 Maven 封装，你用自己的 `mvn` 就行。

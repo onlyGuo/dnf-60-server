@@ -4,6 +4,7 @@ import com.dnfcn.server.script.ScriptRecord;
 import com.dnfcn.server.script.ScriptRuntime;
 import com.dnfcn.server.script.ScriptStats;
 import com.dnfcn.server.script.ScriptStore;
+import com.dnfcn.server.version.ClientVersionService;
 import com.dnfcn.server.web.ApiSupport;
 import com.dnfcn.server.web.RequireRole;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,6 +32,9 @@ import java.util.regex.Pattern;
 /**
  * 协议管理：JS 协议处理器 / 公共库 / 事件脚本的增删改查、语法检查、历史版本、恢复内置、在线执行代码。
  * 保存即热更新，玩家连接不断开。
+ * <p>
+ * 脚本按客户端版本隔离：请求头 X-Client-Version（或参数 cv）指定要查看 / 编辑的版本，缺省为激活版本；
+ * 只有激活版本的脚本在运行时生效。在线执行代码始终在运行时（激活版本）中执行。
  */
 @RestController
 @RequestMapping("/api/admin/scripts")
@@ -42,23 +46,26 @@ public class ScriptAdminController {
     private final ScriptStore store;
     private final ScriptRuntime runtime;
     private final ApiSupport api;
+    private final ClientVersionService versions;
 
-    public ScriptAdminController(ScriptStore store, ScriptRuntime runtime, ApiSupport api) {
+    public ScriptAdminController(ScriptStore store, ScriptRuntime runtime, ApiSupport api, ClientVersionService versions) {
         this.store = store;
         this.runtime = runtime;
         this.api = api;
+        this.versions = versions;
     }
 
     @GetMapping
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (ScriptRecord s : store.all()) out.add(summary(s));
+        for (ScriptRecord s : store.all(versions.current())) out.add(summary(s));
         return out;
     }
 
     private Map<String, Object> summary(ScriptRecord s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", s.id());
+        m.put("clientVersion", s.clientVersion());
         m.put("kind", s.kind());
         m.put("scope", s.scope());
         m.put("cls", s.cls());
@@ -104,7 +111,7 @@ public class ScriptAdminController {
         ScriptRecord rec = toRecord(0, r, null);
         checkDuplicate(rec, 0);
         ScriptRecord created = store.create(rec, ApiSupport.require(req).username());
-        api.audit(req, "新建脚本", created.sourceName(), null);
+        api.audit(req, "新建脚本", "[" + created.clientVersion() + "] " + created.sourceName(), null);
         return get(created.id());
     }
 
@@ -115,7 +122,7 @@ public class ScriptAdminController {
         ScriptRecord rec = toRecord(id, r, old);
         checkDuplicate(rec, id);
         ScriptRecord updated = store.update(id, rec, ApiSupport.require(req).username(), r.note());
-        api.audit(req, "修改脚本", updated.sourceName(), "v" + old.version() + " → v" + updated.version() + (r.note() == null ? "" : " " + r.note()));
+        api.audit(req, "修改脚本", "[" + updated.clientVersion() + "] " + updated.sourceName(), "v" + old.version() + " → v" + updated.version() + (r.note() == null ? "" : " " + r.note()));
         return get(id);
     }
 
@@ -136,14 +143,15 @@ public class ScriptAdminController {
                 nz(r.title(), old == null ? name : old.title()), nz(r.description(), old == null ? "" : old.description()),
                 nz(r.category(), old == null ? "" : old.category()),
                 r.enabled() != null ? r.enabled() : old == null || old.enabled(), content,
-                old == null ? 1 : old.version(), old == null ? null : old.builtinHash(), null, 0);
+                old == null ? 1 : old.version(), old == null ? null : old.builtinHash(), null, 0,
+                old == null ? versions.current() : old.clientVersion());
     }
 
     private void checkDuplicate(ScriptRecord rec, long selfId) {
         ScriptRecord ex = switch (rec.kind()) {
-            case ScriptRecord.PROTOCOL -> store.protocol(rec.scope(), rec.cls(), rec.packetId());
-            case ScriptRecord.LIBRARY -> store.library(rec.name());
-            default -> store.event(rec.name());
+            case ScriptRecord.PROTOCOL -> store.protocol(rec.clientVersion(), rec.scope(), rec.cls(), rec.packetId());
+            case ScriptRecord.LIBRARY -> store.library(rec.clientVersion(), rec.name());
+            default -> store.event(rec.clientVersion(), rec.name());
         };
         if (ex != null && ex.id() != selfId) throw new IllegalArgumentException("已存在相同的" + (ScriptRecord.PROTOCOL.equals(rec.kind())
                 ? "协议 " + rec.scope() + " cls=" + rec.cls() + " id=" + rec.packetId() + "（" + ex.title() + "）" : "名称 " + rec.name()));
@@ -156,7 +164,7 @@ public class ScriptAdminController {
         ScriptRecord s = store.byId(id);
         if (s == null) throw new IllegalArgumentException("脚本不存在");
         store.delete(id);
-        api.audit(req, "删除脚本", s.sourceName(), null);
+        api.audit(req, "删除脚本", "[" + s.clientVersion() + "] " + s.sourceName(), null);
         return Map.of("ok", true);
     }
 
@@ -188,7 +196,7 @@ public class ScriptAdminController {
     @PostMapping("/{id}/reset")
     public Map<String, Object> reset(@PathVariable long id, HttpServletRequest req) {
         ScriptRecord r = store.resetToBuiltin(id, ApiSupport.require(req).username());
-        api.audit(req, "恢复内置脚本", r.sourceName(), null);
+        api.audit(req, "恢复内置脚本", "[" + r.clientVersion() + "] " + r.sourceName(), null);
         return get(id);
     }
 
@@ -214,7 +222,7 @@ public class ScriptAdminController {
     @GetMapping("/library-sources")
     public List<Map<String, Object>> librarySources() {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (ScriptRecord s : store.all()) {
+        for (ScriptRecord s : store.all(versions.current())) {
             if (!ScriptRecord.LIBRARY.equals(s.kind())) continue;
             out.add(Map.of("id", s.id(), "name", s.name(), "version", s.version(), "content", s.content()));
         }
@@ -228,8 +236,9 @@ public class ScriptAdminController {
         // 去掉静态声明，换成按数据库实际公共库生成的版本
         StringBuilder sb = new StringBuilder(base.replaceAll("(?s)\\btype DnfLibraryName\\s*=.*?;", ""));
         sb.append("\n\n// ---- 当前已存在的公共库（自动生成） ----\n");
-        sb.append("type DnfLibraryName = ").append(store.libraryNames().isEmpty() ? "string"
-                : String.join(" | ", store.libraryNames().stream().map(n -> "'" + n + "'").toList())).append(";\n");
+        List<String> libs = store.libraryNames(versions.current());
+        sb.append("type DnfLibraryName = ").append(libs.isEmpty() ? "string"
+                : String.join(" | ", libs.stream().map(n -> "'" + n + "'").toList())).append(";\n");
         return ResponseEntity.ok().contentType(new MediaType("text", "plain", StandardCharsets.UTF_8)).body(sb.toString());
     }
 }

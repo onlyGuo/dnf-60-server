@@ -3,6 +3,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { pvfApi, catalogApi } from '../../api/index.js'
 import { router } from '../../router/index.js'
 import { isSuper } from '../../stores/auth.js'
+import { viewingIsActive } from '../../stores/clientVersions.js'
 import { toast } from '../../stores/toast.js'
 import { confirm, prompt } from '../../stores/dialogs.js'
 import { fmtBytes, fmtNum, fmtTime, copyText, debounce, shortHash } from '../../utils/format.js'
@@ -27,7 +28,8 @@ import PvfNewFileDialog from './pvf/PvfNewFileDialog.vue'
 import PvfUploadDialog from './pvf/PvfUploadDialog.vue'
 
 const TAB_KEYS = ['files', 'items', 'pending', 'backups']
-const tab = ref(TAB_KEYS.includes(router.current.query.tab) ? router.current.query.tab : 'files')
+// 物品目录来自运行时（激活版本）的 PVF 静态目录，未激活版本不提供
+const tab = ref(TAB_KEYS.includes(router.current.query.tab) && !(router.current.query.tab === 'items' && !viewingIsActive.value) ? router.current.query.tab : 'files')
 watch(tab, (t) => router.setQuery({ tab: t === 'files' ? null : t }))
 const canWrite = computed(() => isSuper.value)
 
@@ -50,7 +52,7 @@ async function loadPending() {
 }
 const tabs = computed(() => [
   { key: 'files', label: '文件浏览', icon: 'folder' },
-  { key: 'items', label: '物品目录', icon: 'package' },
+  { key: 'items', label: '物品目录', icon: 'package', disabled: !viewingIsActive.value },
   { key: 'pending', label: '待应用变更', icon: 'diff', badge: pending.count || null },
   { key: 'backups', label: '备份', icon: 'archive' },
 ])
@@ -93,8 +95,18 @@ const wrap = ref(false)
 const reloading = ref(false)
 /** 每次载入文件换一个 Monaco 模型，撤销历史不会跨文件 */
 const docSeq = ref(0)
+/** 根目录加载失败的原因（例如该版本还没有 Script.pvf） */
+const treeError = ref('')
 async function treeLoad(node) {
-  const r = await pvfApi.list(node ? node.key : '')
+  let r
+  try {
+    r = await pvfApi.list(node ? node.key : '')
+    if (!node) treeError.value = ''
+  } catch (e) {
+    if (node) throw e
+    treeError.value = e.message
+    return []
+  }
   const b = r.dir || ''
   return [
     ...(r.dirs || []).map((d) => ({ key: b + d, label: d, leaf: false })),
@@ -481,7 +493,8 @@ function openItemFile(edit = false) {
               </div>
             </template>
           </template>
-          <UiTree v-show="!q.trim()" ref="tree" :load="treeLoad" :node-meta="nodeMeta" :selected-key="path || null" empty-text="空目录（PVF 未加载？）" @select="onSelect" />
+          <div v-if="treeError && !q.trim()" class="notice notice--warning" style="margin: 4px"><UiIcon name="alert" :size="14" /><span>{{ treeError }}</span></div>
+          <UiTree v-show="!q.trim() && !treeError" ref="tree" :load="treeLoad" :node-meta="nodeMeta" :selected-key="path || null" empty-text="空目录（PVF 未加载？）" @select="onSelect" />
         </div>
         <div v-if="pending.count" class="pvf-side-foot" @click="tab = 'pending'">
           <UiIcon name="diff" :size="14" /><span><b>{{ pending.count }}</b> 个待应用变更<template v-if="pending.conflicts">，<b class="danger-text">{{ pending.conflicts }}</b> 个冲突</template></span>

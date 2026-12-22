@@ -345,6 +345,8 @@ class ProtocolFlowIT {
         r.u32();
         assertEquals(87, r.u32());
         c.expect(0, 13);
+        f = c.expect(0, 13); // 时装栏（tab 1）全量
+        assertEquals(1, f.reader().u8());
         c.expect(0, 270);
         c.expect(1, 21);
         f = c.expect(0, 19);

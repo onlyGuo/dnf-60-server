@@ -1,10 +1,11 @@
-# DNF 60 怀旧服服务端镜像
-# 构建上下文由 deploy/build-context.ps1 生成：app.jar、webui/dist、launcher/dist、data/
+# DNF 60 怀旧服服务端镜像（Slim，不含完整客户端资源）
+# 支持第五章 A5（ch5）与第十二章 A12（ch12）双版本隔离，默认激活 ch12（A12）。
+# 构建上下文由 deploy/deploy.ps1 生成：app.jar、webui/dist、launcher/dist、client-patch/、client-patch-ch12/、data/
 FROM eclipse-temurin:27-jre
 
 LABEL org.opencontainers.image.title="dnf60-server" \
-      org.opencontainers.image.description="DNF 国服 60 版本服务端：Netty + GraalJS 协议脚本 + MySQL + Web 控制台 + MCP" \
-      org.opencontainers.image.version="1.0.1"
+      org.opencontainers.image.description="DNF 国服 60 版本服务端（A5/A12 双版本，默认激活 A12）：Netty + GraalJS 协议脚本 + MySQL + Web 控制台 + MCP" \
+      org.opencontainers.image.version="1.2.0"
 
 ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
@@ -18,15 +19,16 @@ WORKDIR /app
 COPY app.jar /app/app.jar
 COPY webui/dist /app/webui/dist
 COPY launcher/dist /app/launcher/dist
-# 客户端补丁文件集（修复版 DNF_test.exe 等）：服务端启动时同步到游戏目录，保证 patch.zip / 登录器分发的补丁正确
+# 客户端补丁文件集：client-patch/ 为 A5（ch5），client-patch-ch12/ 为 A12（ch12）
 COPY client-patch /app/client-patch
+COPY client-patch-ch12 /app/client-patch-ch12
 # data/ 为规则配置模板；运行时挂载卷会覆盖，首次启动由 entrypoint 补齐缺失文件
 COPY data /app/data-template
 COPY entrypoint.sh /app/entrypoint.sh
 
-RUN chmod +x /app/entrypoint.sh && mkdir -p /app/data /app/logs /app/config /app/game-files/client
+RUN chmod +x /app/entrypoint.sh && mkdir -p /app/data /app/logs /app/config /app/game-files/client /app/game-files/ch12
 
-# 游戏客户端文件（PVF 与更新分发源）、规则配置与 PVF 备份、日志、可选私密配置
+# 游戏客户端文件（PVF 与更新分发源）、规则配置与 PVF 备份、日志
 VOLUME ["/app/game-files", "/app/data", "/app/logs"]
 
 # Web/门户/控制台/MCP、网关、频道（运行时可在控制台增删改）、UDP

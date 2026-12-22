@@ -76,7 +76,7 @@ public class McpController {
 
     public static String serverVersion() {
         String v = McpController.class.getPackage().getImplementationVersion();
-        return v == null ? "1.0.1" : v;
+        return v == null ? "1.1.1" : v;
     }
 
     // =====================================================================

@@ -1,0 +1,4 @@
+LIBRARY core
+EXPORTS
+    DNFPluginCoreInit @1
+    CreateObj         @18

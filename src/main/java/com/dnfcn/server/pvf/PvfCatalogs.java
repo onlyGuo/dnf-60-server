@@ -33,6 +33,7 @@ public class PvfCatalogs {
 
     private final PvfService pvf;
     private final Path dataDir;
+    private volatile String clientVersion = com.dnfcn.server.script.ScriptStore.DEFAULT_VERSION;
     private volatile Map<String, Object> catalogs = new LinkedHashMap<>();
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -48,6 +49,12 @@ public class PvfCatalogs {
 
     public PvfService pvf() { return pvf; }
 
+    public void setClientVersion(String cv) {
+        this.clientVersion = cv == null || cv.isBlank() ? com.dnfcn.server.script.ScriptStore.DEFAULT_VERSION : cv;
+    }
+
+    public String clientVersion() { return clientVersion; }
+
     /** 构建全部目录（PVF 打开后调用；重新加载 PVF 后再次调用即重建）。 */
     public synchronized void init() {
         long t = System.currentTimeMillis();
@@ -56,7 +63,7 @@ public class PvfCatalogs {
         JobCatalog jobs = new JobCatalog(pvf);
         QuestCatalog quests = new QuestCatalog(pvf);
         MonsterCatalog monsters = new MonsterCatalog(pvf, items);
-        DungeonCatalog dungeons = new DungeonCatalog(pvf, monsters);
+        DungeonCatalog dungeons = new DungeonCatalog(pvf, monsters, clientVersion);
         TownCatalog towns = new TownCatalog(pvf);
         RulesCatalog rules = new RulesCatalog(pvf, jobs, dataDir);
         NpcCatalog npcs = new NpcCatalog(pvf);

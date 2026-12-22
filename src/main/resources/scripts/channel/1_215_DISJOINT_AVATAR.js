@@ -15,5 +15,5 @@ function handle(s, pkt) {
   const w = writer().u8(1).u16(slot).u16(r.yields.length);
   for (const y of r.yields) w.u8(y.slot & 0xFF).u32(y.itemId).u32(y.count);
   s.reply(215, w);
-  require('inventory').sendChanged(s, r.yields.map(y => y.row).concat([{ slot, itemId: 0, count: 0 }]));
+  require('inventory').sendChanged(s, r.yields.map(y => y.row).concat([{ slot, itemId: 0, count: 0, space: r.space }]));
 }

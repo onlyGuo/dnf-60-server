@@ -30,6 +30,7 @@ const MENU = [
   { group: '服务器', items: [
     { to: '/admin/server', label: '服务器配置', icon: 'settings', role: 2 },
     { to: '/admin/channels', label: '频道管理', icon: 'radio', role: 2 },
+    { to: '/admin/versions', label: '客户端版本', icon: 'package' },
     { to: '/admin/pvf', label: 'PVF 管理', icon: 'layers' },
     { to: '/admin/files', label: '文件管理', icon: 'folder', role: 2 },
   ] },

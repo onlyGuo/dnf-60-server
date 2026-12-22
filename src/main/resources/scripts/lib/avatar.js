@@ -13,6 +13,18 @@ function inv() { return require('inventory'); }
 
 const MAX_SOCKETS = 5;
 
+/**
+ * 取要操作的时装行：时装在时装栏（space 4），旧存档里没迁移的在主背包；按物品编号匹配，避免两个空间的同号槽位串位。
+ * @returns {ItemRow|null}
+ */
+function avatarRow(s, slot, key) {
+  const I = inv();
+  const a = I.liveRow(s, I.SPACE.AVATAR, slot);
+  if (a && a.itemId === key) return a;
+  const b = I.liveRow(s, I.SPACE.BAG, slot);
+  return b && b.itemId === key ? b : null;
+}
+
 function isAvatar(itemId) {
   const d = inv().itemDef(itemId);
   return !!(d && d.isEquipment() && d.wearSlot >= 0 && d.wearSlot <= 8);
@@ -45,9 +57,9 @@ function writeSockets(row, list) {
 function addSocket(s, slot, key, toolSlot) {
   const I = inv();
   if (!s.ch || P.inDungeon(s) || slot === toolSlot) return { ok: false, error: 17 };
-  const row = I.liveRow(s, I.SPACE.BAG, slot);
+  const row = avatarRow(s, slot, key);
   const tool = I.liveRow(s, I.SPACE.BAG, toolSlot);
-  if (!row || row.itemId !== key || !isAvatar(key) || !tool || I.isEquipment(tool.itemId)) return { ok: false, error: 17 };
+  if (!row || !isAvatar(key) || !tool || I.isEquipment(tool.itemId)) return { ok: false, error: 17 };
   const list = sockets(row);
   if (list.length >= MAX_SOCKETS) return { ok: false, error: 23 };
   list.push({ type: 0xFFFF, emblem: 0 });
@@ -64,8 +76,8 @@ function addSocket(s, slot, key, toolSlot) {
 function useEmblem(s, slot, key, entries) {
   const I = inv();
   if (!s.ch || P.inDungeon(s) || !entries.length) return { ok: false, error: 17 };
-  const row = I.liveRow(s, I.SPACE.BAG, slot);
-  if (!row || row.itemId !== key || !isAvatar(key)) return { ok: false, error: 17 };
+  const row = avatarRow(s, slot, key);
+  if (!row || !isAvatar(key)) return { ok: false, error: 17 };
   const list = sockets(row);
   const used = [];
   for (const e of entries) {
@@ -87,18 +99,19 @@ function useEmblem(s, slot, key, entries) {
 function disjointAvatar(s, slot, key) {
   const I = inv();
   if (!s.ch || P.inDungeon(s)) return { ok: false, error: 17 };
-  const row = I.liveRow(s, I.SPACE.BAG, slot);
-  if (!row || row.itemId !== key || !isAvatar(key) || I.isLocked(row)) return { ok: false, error: 17 };
+  const row = avatarRow(s, slot, key);
+  if (!row || !isAvatar(key) || I.isLocked(row)) return { ok: false, error: 17 };
   const def = I.itemDef(key);
   if (!def.canDisjoint()) return { ok: false, error: 23 };
   const items = Array.from(def.rollDisjoint(false)).map(x => ({ itemId: x.itemId, count: x.count })).filter(x => x.count > 0);
   for (const sk of sockets(row)) if (sk.emblem) items.push({ itemId: sk.emblem, count: 1 });
   if (!items.length) return { ok: false, error: 23 };
   const snap = I.snapshot(s);
-  s.ch.items.remove(I.SPACE.BAG, slot);
+  const space = row.space;
+  s.ch.items.remove(space, row.slot);
   const got = I.storeTracked(s, items);
   if (!got) { snap.restore(); return { ok: false, error: 4 }; }
-  return { ok: true, yields: got };
+  return { ok: true, yields: got, space };
 }
 
 module.exports = { MAX_SOCKETS, isAvatar, sockets, writeSockets, addSocket, useEmblem, disjointAvatar };
