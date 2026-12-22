@@ -59,7 +59,8 @@ function handle(s, pkt) {
     if (i < slots.length) w.u16(slots[i].questId).u32(slots[i].trigger);
     else w.u16(0xFFFF).u32(0xFFFF);
   }
-  const buckets = Array.from(pvf.quests.clearedBuckets(quests.clearedIds(ch)));
+  // A12: 使用 DNF.exe dword_147631C 的 14 组基址（A5 只有 10 组且缺少 idx=1 的 22016）
+  const buckets = quests.clearedBucketsA12(quests.clearedIds(ch));
   w.u8(buckets.length);
   for (const b of buckets) w.u8(b.index).u32(64).bytes(b.mask);
   w.u8(ch.village).u8(newbie ? 0 : 1).u8(tutFlags.length);

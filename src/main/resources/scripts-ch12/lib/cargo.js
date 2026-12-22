@@ -219,11 +219,18 @@ function move(s, m) {
   if (src.wire !== W.BAG && dst.wire !== W.BAG && src.wire !== dst.wire) return fail;
   // 时装栏只能在栏内整理，不与背包/仓库互转（时装进出只通过穿戴栏）
   if ((src.wire === W.AVATAR || dst.wire === W.AVATAR) && src.wire !== dst.wire) return fail;
-  const n = transfer(src, m.srcSlot, dst, m.dstSlot, m.count, m.srcItem);
+  // A12 实测同容器移动（如背包内 28→36）客户端发送的是 (空目标槽, 0, count=0, 非空源槽, 源物品)；
+  // 当 src 为空而 dst 有物品时自动对调端点，并按对称顺序回包（sub_41C1C0 调用 sub_1E97982 对调）。
+  let sSlot = m.srcSlot, sItem = m.srcItem, dSlot = m.dstSlot, dItem = m.dstItem;
+  if (src.wire === dst.wire && sSlot !== dSlot && !src.get(sSlot) && dst.get(dSlot)) {
+    sSlot = m.dstSlot; sItem = m.dstItem;
+    dSlot = m.srcSlot; dItem = m.srcItem;
+  }
+  const n = transfer(src, sSlot, dst, dSlot, m.count, sItem);
   if (!n) return fail;
   src.commit();
   if (dst !== src) dst.commit();
-  return { ok: true, srcWire: m.srcWire, srcSlot: m.srcSlot, count: n, dstWire: m.dstWire, dstSlot: m.dstSlot, worn: false };
+  return { ok: true, srcWire: m.srcWire, srcSlot: sSlot, count: n, dstWire: m.dstWire, dstSlot: dSlot, worn: false };
 }
 
 function syncBody(wire, capacity, rows) {

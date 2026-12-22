@@ -5,6 +5,8 @@ import com.dnfcn.server.data.GameRepository;
 import com.dnfcn.server.data.TrackedRow;
 import com.dnfcn.server.game.GameSession;
 import com.dnfcn.server.game.SessionManager;
+import com.dnfcn.server.pvf.PvfCatalogs;
+import com.dnfcn.server.pvf.catalog.JobCatalog;
 import com.dnfcn.server.script.ScriptRuntime;
 import com.dnfcn.server.web.ApiSupport;
 import com.dnfcn.server.web.RequireRole;
@@ -47,13 +49,16 @@ public class CharacterAdminController {
     private final GameRepository repo;
     private final SessionManager sessions;
     private final ScriptRuntime runtime;
+    private final PvfCatalogs catalogs;
     private final ApiSupport api;
 
-    public CharacterAdminController(JdbcTemplate jdbc, GameRepository repo, SessionManager sessions, ScriptRuntime runtime, ApiSupport api) {
+    public CharacterAdminController(JdbcTemplate jdbc, GameRepository repo, SessionManager sessions, ScriptRuntime runtime,
+                                    PvfCatalogs catalogs, ApiSupport api) {
         this.jdbc = jdbc;
         this.repo = repo;
         this.sessions = sessions;
         this.runtime = runtime;
+        this.catalogs = catalogs;
         this.api = api;
     }
 
@@ -143,20 +148,69 @@ public class CharacterAdminController {
         }
         GameSession s = sessions.byCharacter(id);
         if (s != null) {
-            s.lane().submit(() -> {
-                for (Map.Entry<String, Object> e : fields.entrySet()) s.character().row().set(e.getKey(), e.getValue());
+            List<String> changed = s.lane().submit(() -> {
+                Map<String, Object> eff = syncLevelAndExp(fields);
+                for (Map.Entry<String, Object> e : eff.entrySet()) s.character().row().set(e.getKey(), e.getValue());
                 runtime.flush(s);
-                return null;
+                return new ArrayList<>(eff.keySet());
             }).get(5, TimeUnit.SECONDS);
-            tryLib(s, "syncCharacter", new ArrayList<>(fields.keySet()));
+            tryLib(s, "syncCharacter", changed);
+            fields.clear();
+            for (String k : changed) fields.put(k, s.character().row().get(k));
         } else {
             CharacterData ch = repo.loadCharacter(id);
             if (ch == null) throw new IllegalArgumentException("角色不存在");
-            for (Map.Entry<String, Object> e : fields.entrySet()) ch.row().set(e.getKey(), e.getValue());
+            Map<String, Object> eff = syncLevelAndExp(fields);
+            for (Map.Entry<String, Object> e : eff.entrySet()) ch.row().set(e.getKey(), e.getValue());
             repo.flush(ch);
+            fields.clear();
+            for (String k : eff.keySet()) fields.put(k, ch.row().get(k));
         }
         api.audit(req, "修改角色", String.valueOf(id), fields.toString());
-        return Map.of("ok", true, "online", s != null);
+        return Map.of("ok", true, "online", s != null, "applied", fields);
+    }
+
+    /**
+     * 保持等级与经验严格一致（避免修改等级后经验低于当前等级阈值导致客户端经验条为负数）：
+     * - 只改 level：将 level 限制在 [1, maxLevel]，并把 exp 同步为该等级起始经验 expForLevel(level)；
+     * - 只改 exp：将 exp 限制在 [0, expForLevel(maxLevel)]，并把 level 同步为 levelForExp(exp)；
+     * - 同时改 level 与 exp：将 level 限制在 [1, maxLevel]，并把 exp 限制在 [expForLevel(level), expForLevel(level+1)-1]。
+     */
+    private Map<String, Object> syncLevelAndExp(Map<String, Object> input) {
+        Map<String, Object> out = new LinkedHashMap<>(input);
+        boolean hasLv = out.containsKey("level") && out.get("level") != null;
+        boolean hasExp = out.containsKey("exp") && out.get("exp") != null;
+        if (!hasLv && !hasExp) return out;
+        JobCatalog jobs = catalogs.jobs();
+        if (jobs == null) return out;
+        int maxLv = jobs.maxLevel();
+        if (hasLv && !hasExp) {
+            int lv = Math.max(1, Math.min(maxLv, toInt(out.get("level"))));
+            out.put("level", lv);
+            out.put("exp", jobs.expForLevel(lv));
+        } else if (!hasLv) {
+            long maxExp = jobs.expForLevel(maxLv);
+            long exp = Math.max(0L, Math.min(maxExp, toLong(out.get("exp"))));
+            out.put("exp", exp);
+            out.put("level", jobs.levelForExp(exp));
+        } else {
+            int lv = Math.max(1, Math.min(maxLv, toInt(out.get("level"))));
+            long minExp = jobs.expForLevel(lv);
+            long maxExp = lv >= maxLv ? minExp : Math.max(minExp, jobs.expForLevel(lv + 1) - 1);
+            long exp = Math.max(minExp, Math.min(maxExp, toLong(out.get("exp"))));
+            out.put("level", lv);
+            out.put("exp", exp);
+        }
+        return out;
+    }
+
+    private static long toLong(Object v) {
+        if (v instanceof Number n) return n.longValue();
+        return Long.parseLong(String.valueOf(v).trim());
+    }
+
+    private static int toInt(Object v) {
+        return (int) toLong(v);
     }
 
     /**

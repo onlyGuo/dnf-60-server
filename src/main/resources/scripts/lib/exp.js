@@ -34,8 +34,12 @@ function addExp(s, n, opts) {
     if (ch && !opts.silent && !opts.noExpPacket) sendExpUp(s);
     return 0;
   }
-  const oldExp = Number(ch.exp);
-  const oldLevel = Number(ch.level);
+  const maxLv = pvf.jobs.maxLevel();
+  const curLv = Math.max(1, Math.min(maxLv, Number(ch.level) || 1));
+  if (ch.level !== curLv) ch.level = curLv;
+  const floorExp = Number(pvf.jobs.expForLevel(curLv));
+  const oldExp = Math.max(floorExp, Number(ch.exp) || 0);
+  const oldLevel = curLv;
   const gain = pvf.jobs.cappedExpGain(oldLevel, oldExp, n);
   const newExp = oldExp + Math.max(0, gain);
   ch.exp = newExp;
@@ -71,11 +75,19 @@ function afterLevelUp(s) {
  * @returns {number} 补升的级数
  */
 function normalize(ch) {
-  const lv = pvf.jobs.normalizeLevel(ch.level, ch.exp);
-  if (lv <= ch.level) return 0;
-  const ups = lv - ch.level;
-  const before = pvf.jobs.expForLevel(ch.level);
-  let sp = pvf.rules.spGainForExpDelta(before, ch.exp);
+  const maxLv = pvf.jobs.maxLevel();
+  let curLv = Math.max(1, Math.min(maxLv, Number(ch.level) || 1));
+  if (Number(ch.level) !== curLv) ch.level = curLv;
+  const floorExp = Number(pvf.jobs.expForLevel(curLv));
+  if (Number(ch.exp) < floorExp) {
+    ch.exp = floorExp;
+    return 0;
+  }
+  const lv = pvf.jobs.normalizeLevel(curLv, Number(ch.exp));
+  if (lv <= curLv) return 0;
+  const ups = lv - curLv;
+  const before = pvf.jobs.expForLevel(curLv);
+  let sp = pvf.rules.spGainForExpDelta(before, Number(ch.exp));
   if (sp <= 0) sp = ups * 55;
   ch.level = lv;
   ch.sp = Number(ch.sp) + sp;

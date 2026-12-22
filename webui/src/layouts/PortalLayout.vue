@@ -33,6 +33,7 @@ async function logout() {
         </RLink>
         <nav class="p-nav" :class="{ 'is-open': menuOpen }">
           <RLink to="/" exact>首页</RLink>
+          <a href="/webplay/" class="p-nav__sub">网页版试玩</a>
           <RLink to="/download">下载</RLink>
           <RLink to="/docs">文档</RLink>
           <RLink to="/rank">排行榜</RLink>
@@ -66,6 +67,7 @@ async function logout() {
           <div class="muted small">本服务器仅供学习交流，请支持正版游戏。游戏客户端版权归原权利人所有。</div>
         </div>
         <div class="p-footer__links">
+          <a href="/webplay/">网页版试玩</a>
           <RLink to="/download">下载</RLink>
           <RLink to="/docs">文档</RLink>
           <RLink to="/rank">排行榜</RLink>

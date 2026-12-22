@@ -67,12 +67,20 @@ public class WebConfig implements WebMvcConfigurer {
     @Override
     public void addViewControllers(org.springframework.web.servlet.config.annotation.ViewControllerRegistry registry) {
         registry.addViewController("/").setViewName("forward:/index.html");
+        registry.addViewController("/webplay").setViewName("redirect:/webplay/");
+        registry.addViewController("/webplay/").setViewName("forward:/webplay/index.html");
     }
 
     /** 前端：优先使用 ./webui/dist（开发构建），否则 classpath:static；未知路径回退 index.html（前端路由）。
+     *  /webplay/** 提供 WebGL2 + Wasm 网页端客户端；
      *  /api、/download、/mcp、/.well-known 下的未知路径不回退（返回 404），避免 MCP 客户端的 OAuth 探测拿到 HTML。 */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        Path webplay = Path.of("web-client", "dist").toAbsolutePath();
+        if (Files.isDirectory(webplay)) {
+            registry.addResourceHandler("/webplay/**")
+                    .addResourceLocations(webplay.toUri().toString());
+        }
         Path dist = Path.of("webui", "dist").toAbsolutePath();
         String location = Files.isDirectory(dist) ? dist.toUri().toString() : "classpath:/static/";
         registry.addResourceHandler("/**")
@@ -83,8 +91,8 @@ public class WebConfig implements WebMvcConfigurer {
                     protected Resource getResource(String resourcePath, Resource loc) throws IOException {
                         Resource r = loc.createRelative(resourcePath);
                         if (r.exists() && r.isReadable()) return r;
-                        if (resourcePath.startsWith("api/") || resourcePath.startsWith("download/") || resourcePath.startsWith(".well-known/")
-                                || resourcePath.equals("mcp") || resourcePath.startsWith("mcp/")) return null;
+                        if (resourcePath.startsWith("api/") || resourcePath.startsWith("download/") || resourcePath.startsWith("webplay/")
+                                || resourcePath.startsWith(".well-known/") || resourcePath.equals("mcp") || resourcePath.startsWith("mcp/")) return null;
                         Resource index = loc.createRelative("index.html");
                         if (index.exists()) return index;
                         Path p = dist.resolve("index.html");

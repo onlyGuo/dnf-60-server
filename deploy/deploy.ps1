@@ -26,9 +26,10 @@ if (-not $SkipBuild) {
 
 Step "Stage build context"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-New-Item -ItemType Directory -Force "$stage\webui", "$stage\launcher" | Out-Null
+New-Item -ItemType Directory -Force "$stage\webui", "$stage\web-client", "$stage\launcher" | Out-Null
 Copy-Item (Join-Path $root "target\dnf-cn-server-$Version.jar") "$stage\app.jar"
 Copy-Item (Join-Path $root "webui\dist") "$stage\webui\dist" -Recurse
+Copy-Item (Join-Path $root "web-client\dist") "$stage\web-client\dist" -Recurse
 Copy-Item (Join-Path $root "launcher\dist") "$stage\launcher\dist" -Recurse
 Copy-Item (Join-Path $root "client-patch") "$stage\client-patch" -Recurse
 Remove-Item "$stage\client-patch\make-manifest.ps1" -Force -ErrorAction SilentlyContinue

@@ -320,10 +320,16 @@ function completeCore(s, questId, selectIdx, repeatCount) {
   const ch = s.ch;
   const inv = require('inventory');
   const q = pvf.quests.get(questId);
+  const repeatable = !!(q && q.isRepeatable());
+  const row = ch.quests.get(questId);
+  // 防止重复交付/交付未接取任务：非重复任务已完成，或当前不在进行中，一律拒绝（返回错误码 0x13）
+  if ((!repeatable && row && row.state === CLEARED) || !row || row.state !== ACTIVE) {
+    return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, levels: 0 };
+  }
   let rep = Math.max(1, Math.min(100, Math.floor(repeatCount || 1)));
-  if (!q || !q.isRepeatable()) rep = 1;
+  if (!repeatable) rep = 1;
   const sel = selectIdx == null ? -1 : selectIdx;
-  if (!q || !q.isRepeatable()) ch.quests.put([questId], { state: CLEARED, progress: 0 });
+  if (!repeatable) ch.quests.put([questId], { state: CLEARED, progress: 0 });
   else ch.quests.remove(questId);
 
   const consumed = [], changed = [], rewards = [];
@@ -367,7 +373,7 @@ function completeCore(s, questId, selectIdx, repeatCount) {
   }
   if (gold > 0) inv.addGold(s, gold);
   const levels = require('exp').addExp(s, expReward, { silent: true });
-  return { questId, exp: expReward, gold, consumed, changed, rewards, growTypeChanged, levels };
+  return { ok: true, questId, exp: expReward, gold, consumed, changed, rewards, growTypeChanged, levels };
 }
 
 /**
@@ -383,6 +389,11 @@ function completeCore(s, questId, selectIdx, repeatCount) {
  */
 function complete(s, questId, selectIdx, repeatCount) {
   const r = completeCore(s, questId, selectIdx, repeatCount);
+  if (!r.ok) {
+    s.reply(P.C2S.FINISH_QUEST, writer().u8(0).u8(r.error || 0x13));
+    sendQuestList(s, true);
+    return r;
+  }
   const inv = require('inventory');
   const w = writer().u8(1).u16(questId).u8(0).u32(r.exp);
   const consumed = r.consumed.slice(0, 250);

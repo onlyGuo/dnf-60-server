@@ -36,13 +36,13 @@ export const ROLE_TYPES = ['default', 'warning', 'danger']
 export const roleName = (r) => ROLES[r] ?? '未知'
 export const ACCOUNT_STATUS = ['正常', '封禁']
 
-/** 物品空间（由脚本约定，见 V1__init.sql） */
+/** 物品空间（与脚本 lib/inventory.js 一致：0 背包 / 1 个人仓库 / 2 账号金库 / 3 穿戴栏 / 4 时装栏） */
 export const ITEM_SPACES = {
   0: '背包',
   1: '个人仓库',
   2: '账号金库',
-  3: '时装',
-  4: '宠物',
+  3: '穿戴栏',
+  4: '时装栏',
 }
 export const spaceName = (s) => ITEM_SPACES[s] ?? '空间 ' + s
 

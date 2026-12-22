@@ -314,14 +314,51 @@ function abandon(s, questId) {
  * @param {number} [repeatCount=1] 重复次数（仅可重复任务，1..100）
  * @returns {Object} {questId, exp, gold, consumed:[{slot,count}], rewards:[row], changed:[row], growTypeChanged, levels}
  */
+/**
+ * A12 已完成任务位图分组基址（DNF.exe dword_147631C，14 组 × 512 位；A5 仅 10 组且缺少 idx=1 的 22016）。
+ */
+const A12_BUCKET_BASES = [0, 22016, 512, 1024, 1536, 2048, 2560, 3072, 20480, 3584, 20992, 4096, 21504, 22528];
+
+/**
+ * 按 A12 客户端 dword_147631C 构造已完成任务位图分组。
+ * @param {number[]} cleared 已完成任务编号数组
+ * @returns {Array<{index:number, mask:number[]}>}
+ */
+function clearedBucketsA12(cleared) {
+  if (!cleared || cleared.length === 0) return [];
+  const buckets = new Map();
+  for (const id of cleared) {
+    if (id == null) continue;
+    const bit = pvf.quests.mapping(Number(id));
+    if (bit < 0) continue;
+    for (let b = 0; b < A12_BUCKET_BASES.length; b++) {
+      const rel = bit - A12_BUCKET_BASES[b];
+      if (rel >= 0 && rel < 512) {
+        let mask = buckets.get(b);
+        if (!mask) { mask = new Array(64).fill(0); buckets.set(b, mask); }
+        mask[rel >> 3] |= (1 << (rel & 7));
+        break;
+      }
+    }
+  }
+  const indices = Array.from(buckets.keys()).sort((a, b) => a - b);
+  return indices.map(index => ({ index, mask: buckets.get(index) }));
+}
+
 function completeCore(s, questId, selectIdx, repeatCount) {
   const ch = s.ch;
   const inv = require('inventory');
   const q = pvf.quests.get(questId);
+  const repeatable = !!(q && q.isRepeatable());
+  const row = ch.quests.get(questId);
+  // 防止重复交付/交付未接取任务：非重复任务已完成，或当前不在进行中，一律拒绝（返回错误码 0x13）
+  if ((!repeatable && row && row.state === CLEARED) || !row || row.state !== ACTIVE) {
+    return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, levels: 0 };
+  }
   let rep = Math.max(1, Math.min(100, Math.floor(repeatCount || 1)));
-  if (!q || !q.isRepeatable()) rep = 1;
+  if (!repeatable) rep = 1;
   const sel = selectIdx == null ? -1 : selectIdx;
-  if (!q || !q.isRepeatable()) ch.quests.put([questId], { state: CLEARED, progress: 0 });
+  if (!repeatable) ch.quests.put([questId], { state: CLEARED, progress: 0 });
   else ch.quests.remove(questId);
 
   const consumed = [], changed = [], rewards = [];
@@ -365,7 +402,7 @@ function completeCore(s, questId, selectIdx, repeatCount) {
   }
   if (gold > 0) inv.addGold(s, gold);
   const levels = require('exp').addExp(s, expReward, { silent: true });
-  return { questId, exp: expReward, gold, consumed, changed, rewards, growTypeChanged, levels };
+  return { ok: true, questId, exp: expReward, gold, consumed, changed, rewards, growTypeChanged, levels };
 }
 
 /**
@@ -381,6 +418,11 @@ function completeCore(s, questId, selectIdx, repeatCount) {
  */
 function complete(s, questId, selectIdx, repeatCount) {
   const r = completeCore(s, questId, selectIdx, repeatCount);
+  if (!r.ok) {
+    s.reply(P.C2S.FINISH_QUEST, writer().u8(0).u8(r.error || 0x13));
+    sendQuestList(s, true);
+    return r;
+  }
   const inv = require('inventory');
   const w = writer().u8(1).u16(questId).u8(0).u32(r.exp);
   const consumed = r.consumed.slice(0, 250);
@@ -419,7 +461,7 @@ function completeAll(s) {
 }
 
 module.exports = {
-  ACTIVE, CLEARED, TUTORIAL_QUEST, activeRows, activeIds, clearedIds, availableIds, sendQuestList, sendEmptyList,
+  ACTIVE, CLEARED, TUTORIAL_QUEST, activeRows, activeIds, clearedIds, clearedBucketsA12, availableIds, sendQuestList, sendEmptyList,
   linkedDungeon, unlockDungeon, sendDungeonList, normalize, selectSlots, accept, progress, abandon, completeCore,
   complete, completeAll, huntKill, clearDungeon,
 };

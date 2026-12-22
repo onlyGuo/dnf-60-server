@@ -21,6 +21,9 @@ const BACKSTEP = 169;
 const QUICK_SLOTS = 6;
 /** 面板格子上限（不含）。 */
 const SLOT_LIMIT = 204;
+/** A12 第二快捷栏格子区间 [216, 222)（DNF.exe sub_5C3420）。 */
+const QUICK2_START = 216;
+const QUICK2_END = 222;
 
 /**
  * 为技能分配格子（A12 AllocateSkillSlot）：主动技能（后跳除外）优先快捷栏 0~5，否则进 [skill class] 对应面板。
@@ -39,9 +42,9 @@ function allocSlot(ch, skillId, taken) {
   return pvf.jobs.paletteSlot(cls, Array.from(used));
 }
 
-/** 格子号是否有效（客户端会接受）。 */
+/** 格子号是否有效（客户端会接受：0~203 以及第二快捷栏 216~221）。 */
 function validSlot(v) {
-  return v >= 0 && v < SLOT_LIMIT;
+  return (v >= 0 && v < SLOT_LIMIT) || (v >= QUICK2_START && v < QUICK2_END);
 }
 
 function slotOf(row) {

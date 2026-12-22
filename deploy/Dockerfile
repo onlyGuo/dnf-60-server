@@ -18,6 +18,7 @@ WORKDIR /app
 
 COPY app.jar /app/app.jar
 COPY webui/dist /app/webui/dist
+COPY web-client/dist /app/web-client/dist
 COPY launcher/dist /app/launcher/dist
 # 客户端补丁文件集：client-patch/ 为 A5（ch5），client-patch-ch12/ 为 A12（ch12）
 COPY client-patch /app/client-patch

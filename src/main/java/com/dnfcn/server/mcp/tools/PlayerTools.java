@@ -107,7 +107,7 @@ public class PlayerTools implements McpToolProvider {
                         a.bool("deleted", false), a.integer("page", 1), a.integer("size", 20)));
 
         r.tool("get_character").title("角色完整存档")
-                .desc("角色完整存档：characters 行（camelCase 字段）、物品 items（space/slot/itemId/count/upgrade…，space 0 主背包 3 穿戴栏）、"
+                .desc("角色完整存档：characters 行（camelCase 字段）、物品 items（space/slot/itemId/count/upgrade…，space 0 主背包 1 个人仓库 2 账号金库 3 穿戴栏 4 时装栏）、"
                         + "技能 skills、任务 quests（state 1 进行中 2 已完成）、副本 dungeons、flags、kv 扩展存储、账号点券、最近 50 封邮件、是否在线与会话 id。"
                         + "在线时读取内存中的最新数据。")
                 .schema(Schema.obj().integer("id", "角色 id", true))
@@ -116,6 +116,7 @@ public class PlayerTools implements McpToolProvider {
         String editable = String.join(", ", new TreeSet<>(CharacterAdminController.EDITABLE));
         r.tool("update_character").title("修改角色字段")
                 .desc("修改角色主表字段（fields 中只放要改的）。可改字段：" + editable + "。角色名 1~12 字且不能重名。"
+                        + "单独修改 level 时会自动把 exp 同步为该等级起始经验，单独修改 exp 时会自动同步 level，同时修改时会校验区间防止经验条出现负数。"
                         + "在线时在会话线程改内存存档并落库，再调用 gm.syncCharacter 推送客户端；离线直接改库。物品/任务请用 give_item / complete_quest。")
                 .schema(Schema.obj()
                         .integer("id", "角色 id", true)
@@ -138,10 +139,10 @@ public class PlayerTools implements McpToolProvider {
                 .write().handler((a, c) -> characters.giveItem(a.reqLong("characterId"), a.pick("itemId", "count", "upgrade", "grade"), c.req()));
 
         r.tool("remove_item").title("删除物品")
-                .desc("删除角色某个格子的物品（调用 gm.removeItem）。space/slot 来自 get_character 的 items：space 0 主背包、3 穿戴栏。")
+                .desc("删除角色某个格子的物品（调用 gm.removeItem）。space/slot 来自 get_character 的 items：space 0 主背包、1 个人仓库、2 账号金库、3 穿戴栏、4 时装栏。")
                 .schema(Schema.obj()
                         .integer("characterId", "角色 id", true)
-                        .integer("space", "空间：0 主背包 1 个人仓库 2 账号金库 3 穿戴栏", true, 0, 255)
+                        .integer("space", "空间：0 主背包 1 个人仓库 2 账号金库 3 穿戴栏 4 时装栏", true, 0, 255)
                         .integer("slot", "槽位", true, 0, 65535))
                 .destructive().handler((a, c) -> characters.removeItem(a.reqLong("characterId"), a.reqInt("space"), a.reqInt("slot"), c.req()));
 

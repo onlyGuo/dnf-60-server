@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>地下城与勇士 · 60 A12 网页端</title>
+  <script type="module" crossorigin src="./assets/index-CHWzD4bw.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-yvN6efbg.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">地下城与勇士 · 60 A12 网页端</div>
+      <div class="top-status" id="top-status">初始化中…</div>
+      <div class="controls">
+        <button id="btn-audio" class="btn">音效：待激活</button>
+        <button id="btn-hitbox" class="btn">判定框：关</button>
+        <button id="btn-diff" class="btn">Wasm 对拍</button>
+        <button id="btn-to-town" class="btn hidden">回赛利亚房间</button>
+        <button id="btn-to-char" class="btn hidden">切换角色</button>
+        <button id="btn-logout" class="btn hidden">退出登录</button>
+      </div>
+    </header>
+
+    <div class="stage-wrap">
+      <canvas id="game-canvas" width="960" height="540" tabindex="0"></canvas>
+
+      <!-- Loading Overlay -->
+      <div id="loading-overlay" class="overlay">
+        <div class="panel">
+          <div class="logo">DNF · A12</div>
+          <div class="title">正在流式加载游戏核心资源…</div>
+          <div class="bar"><div id="load-bar" class="bar-fill"></div></div>
+          <div id="load-text" class="muted">初始化 Go/Wasm 内核与 OPFS 缓存…</div>
+        </div>
+      </div>
+
+      <!-- Login & Channel Select Screen -->
+      <div id="login-screen" class="overlay hidden">
+        <div class="panel login-panel">
+          <div class="logo">地下城与勇士</div>
+          <div class="subtitle">2011 国服 A12 · 浏览器直连服务器版</div>
+          <div class="field">
+            <label>账号</label>
+            <input id="login-user" type="text" placeholder="请输入游戏账号" autocomplete="username" value="admin" />
+          </div>
+          <div class="field">
+            <label>密码</label>
+            <input id="login-pass" type="password" placeholder="请输入密码" autocomplete="current-password" />
+          </div>
+          <div class="field">
+            <label>选择频道（实时读取 Bridge 0x11）</label>
+            <div class="row">
+              <select id="login-channel"></select>
+              <button id="btn-refresh-ch" class="btn" type="button">刷新</button>
+            </div>
+          </div>
+          <div id="login-error" class="err hidden"></div>
+          <div class="btn-row">
+            <button id="btn-login" class="btn primary wide">登录游戏</button>
+            <button id="btn-register" class="btn">注册账号</button>
+          </div>
+          <div class="muted tiny" id="login-hint">通过本地 WS↔TCP 网关直连真实游戏服务端（TCP_NODELAY）</div>
+        </div>
+      </div>
+
+      <!-- Character Select & Create Screen -->
+      <div id="charselect-screen" class="overlay hidden">
+        <div class="panel char-panel">
+          <div class="char-header">
+            <div>
+              <div class="title" style="margin:0">选择角色</div>
+              <div class="muted tiny" id="char-account-info">已连接频道</div>
+            </div>
+            <div class="btn-row">
+              <button id="btn-open-create" class="btn primary">+ 创建角色</button>
+              <button id="btn-delete-char" class="btn danger">删除选中</button>
+              <button id="btn-enter-game" class="btn gold">开始游戏</button>
+            </div>
+          </div>
+          <div id="char-grid" class="char-grid"></div>
+          <div id="char-error" class="err hidden"></div>
+        </div>
+      </div>
+
+      <!-- Create Character Modal -->
+      <div id="create-modal" class="overlay hidden" style="z-index:20">
+        <div class="panel">
+          <div class="title">创建新角色</div>
+          <div class="field">
+            <label>选择职业</label>
+            <select id="create-job">
+              <option value="0">鬼剑士（Swordman）</option>
+              <option value="2">神枪手（Gunner）</option>
+              <option value="1">格斗家（Fighter）</option>
+              <option value="3">魔法师（Mage）</option>
+              <option value="4">圣职者（Priest）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>角色名（1–12 个字符，建议英文/数字以便 GBK 兼容）</label>
+            <input id="create-name" type="text" maxlength="12" placeholder="例如 Hero01" />
+          </div>
+          <div id="create-error" class="err hidden"></div>
+          <div class="btn-row">
+            <button id="btn-create-confirm" class="btn primary wide">确认创建</button>
+            <button id="btn-create-cancel" class="btn">取消</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dungeon Select Modal -->
+      <div id="dungeon-modal" class="overlay hidden" style="z-index:18">
+        <div class="panel dungeon-panel">
+          <div class="title">格兰之森 · 选择地下城</div>
+          <div class="dungeon-list">
+            <button class="dg-card active" data-dg="1">
+              <div class="dg-name">洛兰（Lorien）</div>
+              <div class="dg-meta">推荐 Lv.1–5 · 哥布林森林 · 多房间清图</div>
+            </button>
+            <button class="dg-card" data-dg="10000">
+              <div class="dg-name">营救赛利亚（新手引导）</div>
+              <div class="dg-meta">教程副本 ID 10000 · 7 个房间 · 不消耗疲劳</div>
+            </button>
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label>难度</label>
+            <select id="dg-diff">
+              <option value="0">普通（Normal）</option>
+              <option value="1">冒险（Expert）</option>
+              <option value="2">勇士（Master）</option>
+              <option value="3">王者（King）</option>
+            </select>
+          </div>
+          <div id="dg-error" class="err hidden"></div>
+          <div class="btn-row">
+            <button id="btn-dg-enter" class="btn gold wide">进入地下城</button>
+            <button id="btn-dg-cancel" class="btn">返回城镇</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- NPC Dialog -->
+      <div id="npc-dialog" class="npc-dialog hidden">
+        <div class="npc-name" id="npc-name">赛利亚</div>
+        <div class="npc-text" id="npc-text">欢迎回来，冒险家！</div>
+        <div class="btn-row" id="npc-actions"></div>
+      </div>
+
+      <!-- In-Game Minimal Corner HUD -->
+      <div id="hud-left" class="hud hidden"></div>
+      <div id="hud-right" class="hud hidden"></div>
+
+      <!-- Minimap -->
+      <div id="minimap" class="minimap hidden">
+        <div class="minimap-title" id="minimap-title">赛利亚房间</div>
+        <div class="minimap-grid" id="minimap-grid"></div>
+      </div>
+
+      <!-- Chat Panel -->
+      <div id="chat-box" class="chat-box hidden">
+        <div class="chat-log" id="chat-log"></div>
+        <div class="chat-input-row">
+          <input id="chat-input" type="text" placeholder="按 Enter 发送聊天…" maxlength="120" />
+          <button id="btn-chat-send" class="btn">发送</button>
+        </div>
+      </div>
+
+      <!-- Classic DNF Bottom HUD Bar -->
+      <div id="dnf-hud" class="dnf-hud hidden">
+        <div class="globe hp"><div class="globe-fill" id="hp-fill"></div><span id="hp-text">HP</span></div>
+        <div class="hud-center">
+          <div class="hud-meta">
+            <span class="lv-badge" id="hud-lv">Lv.1</span>
+            <span class="char-name" id="hud-name">冒险家</span>
+            <span class="job-tag" id="hud-job">鬼剑士</span>
+            <span class="area-tag" id="hud-area">赛利亚房间</span>
+            <span class="gold-tag" id="hud-gold">0 G</span>
+          </div>
+          <div class="xp-bar"><div class="xp-fill" id="xp-fill"></div><span id="xp-text">EXP 0</span></div>
+          <div class="fatigue-bar"><div class="fatigue-fill" id="fatigue-fill"></div><span id="fatigue-text">疲劳 0 / 156</span></div>
+          <div class="skill-row">
+            <div class="slot"><kbd>X</kbd><span>普攻</span></div>
+            <div class="slot"><kbd>C</kbd><span>跳跃</span></div>
+            <div class="slot"><kbd>Z</kbd><span>上挑</span></div>
+            <div class="slot"><kbd>Shift</kbd><span>冲刺</span></div>
+            <div class="slot" id="slot-portal"><kbd>Space</kbd><span>交互</span></div>
+          </div>
+        </div>
+        <div class="globe mp"><div class="globe-fill" id="mp-fill"></div><span id="mp-text">MP</span></div>
+      </div>
+
+      <div id="diff-banner" class="banner hidden"></div>
+    </div>
+
+    <footer class="help">
+      <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 移动 ｜ 双击方向键/按住 <kbd>Shift</kbd> 奔跑 ｜ <kbd>C</kbd> 跳跃 ｜ <kbd>X</kbd> 三连击 ｜ <kbd>Space</kbd> 对话/传送/开图 ｜ <kbd>Enter</kbd> 聊天
+    </footer>
+  </div>
+</body>
+</html>

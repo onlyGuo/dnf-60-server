@@ -24,8 +24,10 @@ import java.util.TreeMap;
 @ScriptExposed
 public final class QuestCatalog {
 
-    /** 已完成任务位图分组基址（客户端 0x00FA0EF4，10 组，每组 512 位）。 */
+    /** 已完成任务位图分组基址（A5 客户端 0x00FA0EF4，10 组，每组 512 位）。 */
     private static final int[] BUCKET_BASES = {0, 512, 1024, 1536, 2048, 2560, 3072, 20480, 3584, 4096};
+    /** 已完成任务位图分组基址（2011 国服 A12 客户端 dword_147631C，14 组，每组 512 位）。 */
+    private static final int[] BUCKET_BASES_A12 = {0, 22016, 512, 1024, 1536, 2048, 2560, 3072, 20480, 3584, 20992, 4096, 21504, 22528};
     private static final String[] JOB_TOKENS = {"[swordman]", "[fighter]", "[gunner]", "[mage]", "[priest]", "[at gunner]", "[thief]"};
 
     private final PvfService pvf;
@@ -596,6 +598,17 @@ public final class QuestCatalog {
      * 返回非空分组（按分组号升序），每组 mask 为 64 字节。
      */
     public List<QuestBucket> clearedBuckets(List<Number> cleared) {
+        return buildClearedBuckets(cleared, BUCKET_BASES);
+    }
+
+    /**
+     * 选角包里的已完成任务位图（2011 国服 A12 客户端 dword_147631C，14 组 × 512 位）。
+     */
+    public List<QuestBucket> clearedBucketsA12(List<Number> cleared) {
+        return buildClearedBuckets(cleared, BUCKET_BASES_A12);
+    }
+
+    private List<QuestBucket> buildClearedBuckets(List<Number> cleared, int[] bases) {
         List<QuestBucket> out = new ArrayList<>();
         if (cleared == null || cleared.isEmpty()) return out;
         Map<Integer, Integer> mapping = data().mapping;
@@ -605,8 +618,8 @@ public final class QuestCatalog {
             if (n == null) continue;
             Integer bit = mapping.get(n.intValue());
             if (bit == null) continue;
-            for (int b = 0; b < BUCKET_BASES.length; b++) {
-                int rel = bit - BUCKET_BASES[b];
+            for (int b = 0; b < bases.length; b++) {
+                int rel = bit - bases[b];
                 if (rel >= 0 && rel < 512) {
                     byte[] mask = buckets.computeIfAbsent(b, k -> new byte[64]);
                     mask[rel >> 3] |= (byte) (1 << (rel & 7));

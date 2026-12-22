@@ -102,19 +102,33 @@ function sendClear(s) {
   require('quests').sendQuestList(s);
   const clearMs = Math.max(5000, server.now - (d.startMs || server.now));
 
-  const w = writer().u8(rank).u32(score).u32(baseExp).u32(rankExp).u32(0).u8(rank);
-  for (let i = 0; i < 7; i++) w.u32(0);
-  w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(0);
+  // 0:35 CLEAR_REWARD (DNF.exe sub_43B5D0, 2011 CN A12):
+  //   无前导 u8（sub_36C464A 是 isInDungeon 判断，不读包；cls=0 分发器也不剥字节）！
+  //   u32 baseExp(v49) + u32 rankExp(v48) + u32 partyExp(v59=0) + u32 avatarExp(v58=0) + u8 eventType(v69=0)
+  //   + 9×u32 (v62, v61, v57, v47, v60, v56, v55, v54, v50)
+  //   + u8 itemCount + N×(u16 slot, u32 itemId, u32 count, u16 dur, u8 upg, u16 sealed)
+  //   + 4×freeCard + u32 goldCardCost + 4×goldCard + 4×pcroomCard + u32 clearMs + u8 v66(0)
+  const w = writer().u32(baseExp).u32(rankExp).u32(0).u32(0).u8(0);
+  for (let i = 0; i < 9; i++) w.u32(0);
+  if (free.itemId > 0) {
+    w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(0);
+  } else {
+    w.u8(0);
+  }
   const freeBonusGold = 80 + 40 * basisLv;
   inv.addGold(s, freeBonusGold);
   for (let i = 0; i < 4; i++) {
-    if (i === 0) w.u8(2).u32(0).u32(freeBonusGold).u32(free.itemId).u32(free.count);
-    else w.u8(0);
+    if (i === 0) {
+      if (free.itemId > 0) w.u8(2).u32(0).u32(freeBonusGold).u32(free.itemId).u32(free.count);
+      else w.u8(1).u32(0).u32(freeBonusGold);
+    } else {
+      w.u8(0);
+    }
   }
   w.u32(cost);
   for (let i = 0; i < 4; i++) w.u8(0);
   for (let i = 0; i < 4; i++) w.u8(0);
-  w.u32(clearMs);
+  w.u32(clearMs).u8(0);
   s.notify(dungeon.N.CLEAR_REWARD, w);
   log.info('通关结算 评分', rank, '分数', score, '经验', baseExp, '+', rankExp, '免费卡', free.itemId, 'x', free.count, '黄金卡', gold.itemId, '费用', cost);
 
@@ -204,8 +218,8 @@ function startEplpWait(s, captured) {
 }
 
 /**
- * 1:74 翻牌状态（C# SendRewardCardState）：u8 1 + 4×(u8 免费卡归属 0/0xFF + u8 黄金卡归属 0/0xFF +
- * 选中的黄金卡：u8 2 + [u32 0, u32 金币] + [u32 物品, u32 数量]；否则 u8 0)。
+ * 1:74 翻牌状态（DNF.exe sub_4188B0, 2011 CN A12）：u8 1 + 4×(u8 免费卡归属 0/0xFF + u8 黄金卡归属 0/0xFF +
+ * 选中的黄金卡：u8 2 + [u32 0, u32 金币] + [u32 物品, u32 数量]；否则 u8 0 + u8 extraFlag(0，sub_CE6320))。
  * @param {Session} s
  * @param {number} bonusGold
  */
@@ -215,8 +229,13 @@ function sendCardState(s, bonusGold) {
   const w = writer().u8(1);
   for (let i = 0; i < 4; i++) {
     w.u8(i === c.freeIdx ? 0 : 0xFF).u8(i === c.goldIdx ? 0 : 0xFF);
-    if (i === c.goldIdx && c.gold) w.u8(2).u32(0).u32(bonusGold).u32(c.gold.itemId).u32(c.gold.count);
-    else w.u8(0);
+    if (i === c.goldIdx && c.gold) {
+      if (c.gold.itemId > 0) w.u8(2).u32(0).u32(bonusGold).u32(c.gold.itemId).u32(c.gold.count);
+      else w.u8(1).u32(0).u32(bonusGold);
+    } else {
+      w.u8(0);
+    }
+    w.u8(0); // A12 sub_4188B0: sub_E7EB20(&v15) -> sub_CE6320(i, v15 != 0)
   }
   s.reply(P.C2S.SELECT_CARD, w);
 }

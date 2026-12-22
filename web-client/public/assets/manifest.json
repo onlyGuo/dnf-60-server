@@ -1,0 +1,257 @@
+{
+  "schema": 2,
+  "version": "a12-web-playable-1",
+  "source": "DNF 2011 CN A12",
+  "totalBytes": 9179506,
+  "preloadBytes": 689087,
+  "packs": [
+    {
+      "id": "core",
+      "priority": 0,
+      "preload": true,
+      "files": [
+        {
+          "path": "packs/core.json",
+          "size": 53822,
+          "sha256": "0e9ee70fc5871b7244c42ceb4075e104b87eb2e4015bee396861f3339bcb6d06"
+        }
+      ]
+    },
+    {
+      "id": "swordman",
+      "priority": 1,
+      "preload": true,
+      "files": [
+        {
+          "path": "packs/swordman_atlas.webp",
+          "size": 311348,
+          "sha256": "cbb0ec482c9b86e7d77f375fe82d6b5382fb55ddf78b49a8af4e7f2dcf2d2c33"
+        },
+        {
+          "path": "packs/swordman_atlas.json",
+          "size": 28856,
+          "sha256": "4b7b5152c8f5852854b8c0120d9732b175b22bba721eeff5045bda385b020af1"
+        }
+      ]
+    },
+    {
+      "id": "goblin",
+      "priority": 2,
+      "preload": true,
+      "files": [
+        {
+          "path": "packs/goblin_atlas.webp",
+          "size": 28804,
+          "sha256": "273fd1da958c94fce3a20a36eec1c8237738e0eea9886f7c5612606e3ec8b73f"
+        },
+        {
+          "path": "packs/goblin_atlas.json",
+          "size": 1281,
+          "sha256": "72cad9f6bf6e7ccb4a9a0d58d9aa0a3b75bc5ed2241cd49e2d372871b7c549db"
+        }
+      ]
+    },
+    {
+      "id": "npc_town",
+      "priority": 3,
+      "preload": true,
+      "files": [
+        {
+          "path": "packs/npc_town_atlas.webp",
+          "size": 50280,
+          "sha256": "10402caf47d6d14b8ca08dcd1aa71c44ee372776a40f30a38ab5b8286578ffbb"
+        },
+        {
+          "path": "packs/npc_town_atlas.json",
+          "size": 1583,
+          "sha256": "90f37e0338cf7b84411fd3d0c0f401dd7141f72cbf76f0985174191a9b4f44a7"
+        }
+      ]
+    },
+    {
+      "id": "map_seria",
+      "priority": 4,
+      "preload": true,
+      "files": [
+        {
+          "path": "packs/map_seria_atlas.webp",
+          "size": 212308,
+          "sha256": "26030024b983b978d0cb95965d2f6bd261bfe631777986e0fcaca42dc64e5003"
+        },
+        {
+          "path": "packs/map_seria_atlas.json",
+          "size": 805,
+          "sha256": "01eafcee4951d21de4a25e892784e6bffcd1faaa1f99a423a2be5b239da2002c"
+        }
+      ]
+    },
+    {
+      "id": "gunner",
+      "priority": 5,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/gunner_atlas.webp",
+          "size": 253424,
+          "sha256": "44381457921a9c585987836605ec997186afd4f06806f33aa4431f467994996c"
+        },
+        {
+          "path": "packs/gunner_atlas.json",
+          "size": 21059,
+          "sha256": "fc865039f5337c6aae91eeaf48ae61dc3e7b0c379e58380549eb644acd221b51"
+        }
+      ]
+    },
+    {
+      "id": "map_elvengard",
+      "priority": 6,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/map_elvengard_atlas.webp",
+          "size": 473560,
+          "sha256": "64388f4b62c6d06fe565bf85b5247250d8ebfe551c25e34522311b84638595d5"
+        },
+        {
+          "path": "packs/map_elvengard_atlas.json",
+          "size": 2329,
+          "sha256": "94e30695013af4e99696cde339428aa05b2d54ee8344d79a2e51417b7d6aaabb"
+        }
+      ]
+    },
+    {
+      "id": "map_hendon",
+      "priority": 7,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/map_hendon_atlas.webp",
+          "size": 329692,
+          "sha256": "5332c5b8ba4533aac109b091434a27c455bdbd9913480e3e47d78bd65e745e30"
+        },
+        {
+          "path": "packs/map_hendon_atlas.json",
+          "size": 1582,
+          "sha256": "b275945cb7d582e369d8e4719d96f24b682a135360b0708a2fb61700928063ca"
+        }
+      ]
+    },
+    {
+      "id": "sfx_swordman",
+      "priority": 8,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/sfx/kata_01.wav",
+          "size": 10142,
+          "sha256": "71b43c80fa14f41da530ce7df22a0964d4f98cafb97bf268622bd65f8c32aed3"
+        },
+        {
+          "path": "packs/sfx/kata_02.wav",
+          "size": 14590,
+          "sha256": "0c870e9de96a9dadc9390fe8c8772cd65952124956a95e3a8ee9538f6c7a949c"
+        },
+        {
+          "path": "packs/sfx/kata_03.wav",
+          "size": 17356,
+          "sha256": "2b4988496cbf43c29cc453a2291a5a2d2df6da7dd605219064712d5bf78bab56"
+        },
+        {
+          "path": "packs/sfx/kata_hit_01.wav",
+          "size": 9988,
+          "sha256": "1592f928a74f3481f271bc0713a96b288bffa7d9048e9e401ddfe652b2e0d83e"
+        },
+        {
+          "path": "packs/sfx/kata_hit_02.wav",
+          "size": 12128,
+          "sha256": "84e8a46ad18cfd72c29168803ca2602ce0c9f328754cbde5e8102dc4f8b3d103"
+        },
+        {
+          "path": "packs/sfx/sm_atk_01.wav",
+          "size": 12632,
+          "sha256": "1796a44aaee70487fb3fe50734ee5eb5f48a038eec5f83ad81b43aa074b320fd"
+        },
+        {
+          "path": "packs/sfx/sm_atk_02.wav",
+          "size": 11224,
+          "sha256": "4d779100c74d97be5d43975f1def1de588ad006d3639e6dd39342be16515b517"
+        },
+        {
+          "path": "packs/sfx/sm_atk_03.wav",
+          "size": 21720,
+          "sha256": "6373aebedef180b441151dec49be5d911602a4e9196e3642725097180b875874"
+        },
+        {
+          "path": "packs/sfx/sm_dmg_01.wav",
+          "size": 14936,
+          "sha256": "2be07b7d1b14e137d07d20f00024611de3449fd246794e9ca679a78c4edfc519"
+        },
+        {
+          "path": "packs/sfx/sm_jump.wav",
+          "size": 6300,
+          "sha256": "2ffabbf8f221de72fd3f4d1c181db14a137c979c9f33bb660e877d46ace628a2"
+        }
+      ]
+    },
+    {
+      "id": "bgm_select",
+      "priority": 10,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/bgm/characterSelectStage_new.ogg",
+          "size": 1505146,
+          "sha256": "f2aaa9f4d5969fd778258c608c8a0b3698d76d1d656e24de8cd79ccd0d02f39e"
+        }
+      ]
+    },
+    {
+      "id": "bgm_seria",
+      "priority": 11,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/bgm/gate_new.ogg",
+          "size": 1665759,
+          "sha256": "acf4ad26473305c30445f6777bff8d80d7408ec2df93f700dba84c871b01733f"
+        }
+      ]
+    },
+    {
+      "id": "bgm_elvengard",
+      "priority": 12,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/bgm/forest_town.ogg",
+          "size": 1415766,
+          "sha256": "a35d68704bce6835963ebc4105a02374aadac4a350ba89dbc5b2ae3b8b1572d6"
+        }
+      ]
+    },
+    {
+      "id": "bgm_lorien",
+      "priority": 13,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/bgm/forest01_new.ogg",
+          "size": 1489579,
+          "sha256": "6db49694cec166d31f11f1121c86e2fdd47f55f6e5cb39bf576b81c9cece0475"
+        }
+      ]
+    },
+    {
+      "id": "bgm_hendon",
+      "priority": 14,
+      "preload": false,
+      "files": [
+        {
+          "path": "packs/bgm/hendonmyre.ogg",
+          "size": 1201507,
+          "sha256": "c395f4dc0df3dea4a140656d852082d38d153dbf8a73651065e8c4553a327ee5"
+        }
+      ]
+    }
+  ]
+}
