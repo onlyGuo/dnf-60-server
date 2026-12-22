@@ -56,7 +56,9 @@ try {
     & $Crane digest "index.docker.io/$Repo`:$Version"
 } finally {
     # crane stores the credential in ~/.docker/config.json; remove it again
+    $oldEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     & $Crane auth logout index.docker.io 2>$null | Out-Null
+    $ErrorActionPreference = $oldEap
     Remove-Item $tar -Force -ErrorAction SilentlyContinue
 }
 Step "Done. Pull with: docker pull $Repo`:$Version"
