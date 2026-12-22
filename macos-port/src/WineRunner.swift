@@ -281,7 +281,7 @@ final class WineRunner {
         }
 
         let stampURL = gameDir.appendingPathComponent(".dnf_mac_stamp")
-        let expectedStamp = "v6|\(exeName)|\(srcSize)|\(Int64(srcMod.timeIntervalSince1970))"
+        let expectedStamp = "v7|\(exeName)|\(srcSize)|\(Int64(srcMod.timeIntervalSince1970))"
         if fm.fileExists(atPath: dstURL.path),
            let savedStamp = try? String(contentsOf: stampURL, encoding: .utf8),
            savedStamp == expectedStamp {
@@ -453,6 +453,29 @@ final class WineRunner {
             var cpatch: [UInt8] = [0xE9] + withUnsafeBytes(of: &cjmpRel) { Array($0) }
             cpatch.append(contentsOf: Array(repeating: 0x90, count: origChatPres.count - 5))
             data.replaceSubrange(chatPresOff..<(chatPresOff + origChatPres.count), with: cpatch)
+            applied += 1
+        }
+
+        // Fix #7: Strip FSOUND_INIT_STREAM_FROM_MAIN_THREAD (0x0200) in _FSOUND_Init@12 thunk
+        // (VA 0x00F6D942, file off 0x00B6D942) so FMOD 3.75 decodes Music/*.ogg streams on its
+        // own background thread instead of inside main-thread FSOUND_Update(), eliminating the
+        // periodic screen/cursor freeze whenever background music is enabled.
+        let fmodInitThunkVA: Int32 = 0x00F6D942
+        let fmodInitThunkOff = 0x00B6D942
+        let fmodInitIAT: UInt32 = 0x010A5798
+        let origFmodInit: [UInt8] = [0xFF, 0x25] + withUnsafeBytes(of: fmodInitIAT.littleEndian) { Array($0) }
+        let fstubVA: Int32 = 0x010A4A20
+        let fstubOff = 0x00CA4A20
+        if data.count > fstubOff + 16,
+           Array(data[fmodInitThunkOff..<(fmodInitThunkOff + origFmodInit.count)]) == origFmodInit,
+           data[fstubOff..<(fstubOff + 16)].allSatisfy({ $0 == 0 }) {
+            let fstub: [UInt8] = [
+                0x81, 0x64, 0x24, 0x0C, 0xFF, 0xFD, 0xFF, 0xFF, // and dword ptr [esp+12], ~0x0200
+            ] + origFmodInit                                     // jmp [_FSOUND_Init@12]
+            data.replaceSubrange(fstubOff..<(fstubOff + fstub.count), with: fstub)
+            var fjmpRel = (fstubVA - (fmodInitThunkVA + 5)).littleEndian
+            let fpatch: [UInt8] = [0xE9] + withUnsafeBytes(of: &fjmpRel) { Array($0) } + [0x90]
+            data.replaceSubrange(fmodInitThunkOff..<(fmodInitThunkOff + 6), with: fpatch)
             applied += 1
         }
 

@@ -109,15 +109,16 @@ if [ -d "$APP_DIR/Contents/Resources/Wine/lib/GStreamer.framework" ]; then
         "$APP_DIR/Contents/Resources/Wine/lib/GStreamer.framework" 2>/dev/null || true
 fi
 
-# Sign Wine bin executables (wine, wineserver)
-for bin in "$APP_DIR/Contents/Resources/Wine/bin/wine" "$APP_DIR/Contents/Resources/Wine/bin/wineserver"; do
-    if [ -f "$bin" ] && [ ! -L "$bin" ]; then
-        codesign --force --sign "$SIGN_ID" --options runtime --entitlements "$ENTITLEMENTS" "$bin"
-    fi
-done
+# Sign all Mach-O executables in Wine bin (wine, wineserver, wine-preloader, cxntlm_auth, ps2pdf_gs, etc.)
+find "$APP_DIR/Contents/Resources/Wine/bin" -maxdepth 1 -type f -print0 | \
+    while IFS= read -r -d '' bin; do
+        if file -b "$bin" | grep -q "Mach-O"; then
+            codesign --force --sign "$SIGN_ID" --timestamp --options runtime --entitlements "$ENTITLEMENTS" "$bin"
+        fi
+    done
 
 echo "=== 5. Signing main app bundle ==="
-codesign --force --sign "$SIGN_ID" --options runtime --entitlements "$ENTITLEMENTS" "$APP_DIR"
+codesign --force --sign "$SIGN_ID" --timestamp --options runtime --entitlements "$ENTITLEMENTS" "$APP_DIR"
 codesign --verify --verbose=2 "$APP_DIR"
 
 echo "=== 6. Creating signed DMG ==="

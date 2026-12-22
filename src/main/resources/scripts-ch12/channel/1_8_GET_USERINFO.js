@@ -15,8 +15,7 @@ function handle(s, pkt) {
   if (!s.account) return;
   if (!s.ch || mode === 2) {
     require('charlist').send(s, 2);
-    const opt = require('settings').DEFAULT_OPTIONS;
-    s.notify(P.S2C.GAME_OPTION, writer().u32(84).bytes(opt).u32(0).u32(0).u32(0));
+    require('settings').sendGameOptions(s);
     log.info('A12 sent 0:2(plain) THEN 0:187(4 blobs)');
     return;
   }

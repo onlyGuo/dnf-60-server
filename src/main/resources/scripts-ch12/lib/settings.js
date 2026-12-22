@@ -7,14 +7,15 @@
 
 const P = require('proto');
 
+// Act15 / ch12 客户端（0x014515b0）游戏设置结构：48 字节 = 24 × int16 LE
+// [0]SHADOW=1 [1]ZOOM=0 [2]LATENCY=1 [3]EFFECT=3 [4]SOUND=100 [5]MUSIC=100
+// [6..10]DENY/AUTOCHANGE=0 [11]SHOW_LEVEL=1 [12]DUNGEON_PROC=1 [13]CUTSCENE=1
+// [14]EXT_SKILL=0 [15]AMPLIFY=2 [16]RSV=0 [17]SHOW_ALL_QUEST=1 [18..23]=0
 const DEFAULT_OPTIONS = [
-  0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
-  0x03,0x00,0x00,0x00,0x64,0x00,0x00,0x00,0x64,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
-  0x01,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
-  0x02,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,
-  0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+  0x01,0x00, 0x00,0x00, 0x01,0x00, 0x03,0x00, 0x64,0x00, 0x64,0x00,
+  0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00, 0x01,0x00,
+  0x01,0x00, 0x01,0x00, 0x00,0x00, 0x02,0x00, 0x00,0x00, 0x01,0x00,
+  0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00, 0x00,0x00,
 ];
 
 const DEFAULT_KEYMAP = [
@@ -29,42 +30,43 @@ const DEFAULT_KEYMAP = [
   0x0086,0x0086,
 ];
 
-const OPTIONS_LEN = 84;
+const OPTIONS_LEN = 48;
+const KEYS_MIN_LEN = 132; // ch12 客户端为 160 字节（80×u16），旧 A5 客户端为 92/100 字节
 const KEYS_MAX = 512;
 
 function sendGameOptions(s) {
   const st = (s.account && s.account.settings) || {};
   const opt = st.gameOptions;
   const keys = st.keyBindings;
-  const w = writer().u32(OPTIONS_LEN).bytes(opt && opt.length === OPTIONS_LEN ? opt : DEFAULT_OPTIONS);
-  if (keys && keys.length === 154) {
+  const hasCh12Opt = !!(opt && opt.length === OPTIONS_LEN);
+  const hasCh12Keys = !!(hasCh12Opt && keys && keys.length >= KEYS_MIN_LEN && keys.length <= KEYS_MAX && keys.length % 2 === 0);
+  const w = writer().u32(OPTIONS_LEN).bytes(hasCh12Opt ? opt : DEFAULT_OPTIONS);
+  if (hasCh12Keys) {
     w.u32(keys.length).bytes(keys);
   } else {
-    w.u32(DEFAULT_KEYMAP.length * 2);
-    for (const k of DEFAULT_KEYMAP) w.u16(k);
+    w.u32(0);
   }
   w.u32(0).u32(0);
   s.notify(P.S2C.GAME_OPTION, w);
-  log.info('A12 GAME_OPTION sent');
+  log.info('A12 GAME_OPTION sent (opt=' + (hasCh12Opt ? 'saved' : 'default') + ', len=' + OPTIONS_LEN + ', keys=' + (hasCh12Keys ? keys.length : 0) + ')');
   return true;
 }
 
+/** 注意：调用方（1_210 / 1_211 / 1_235）已完成 a12Decrypt，此处不再重复解密。 */
 function saveOptions(s, pkt) {
-  const P2 = require('proto');
-  const r = pkt.remaining() >= 16 && pkt.remaining() % 16 === 0 ? P2.a12Decrypt(pkt) : pkt;
-  if (!s.account || r.remaining() < 88) return false;
-  if (r.u32() !== OPTIONS_LEN) return false;
-  s.account.settings.gameOptions = r.bytes(OPTIONS_LEN);
+  if (!s.account || !pkt || pkt.remaining() < 4 + OPTIONS_LEN) return false;
+  const len = pkt.u32();
+  if (len !== OPTIONS_LEN || pkt.remaining() < len) return false;
+  s.account.settings.gameOptions = pkt.bytes(OPTIONS_LEN);
   return true;
 }
 
+/** 注意：调用方已完成 a12Decrypt，此处不再重复解密。 */
 function saveKeys(s, pkt) {
-  const P2 = require('proto');
-  const r = pkt.remaining() >= 16 && pkt.remaining() % 16 === 0 ? P2.a12Decrypt(pkt) : pkt;
-  if (!s.account || r.remaining() < 4) return false;
-  const n = r.u32();
-  if (n === 0 || n > KEYS_MAX || r.remaining() < n) return false;
-  s.account.settings.keyBindings = r.bytes(n);
+  if (!s.account || !pkt || pkt.remaining() < 4) return false;
+  const n = pkt.u32();
+  if (n === 0 || n > KEYS_MAX || pkt.remaining() < n) return false;
+  s.account.settings.keyBindings = pkt.bytes(n);
   return true;
 }
 
