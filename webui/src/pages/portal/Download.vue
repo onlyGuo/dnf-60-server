@@ -9,6 +9,7 @@ import UiIcon from '../../components/UiIcon.vue'
 import UiSpinner from '../../components/UiSpinner.vue'
 
 const info = ref(null)
+const macInfo = ref(null)
 const loading = ref(true)
 const error = ref('')
 const showAll = ref(false)
@@ -19,10 +20,16 @@ const files = computed(() => {
   return showAll.value ? list : list.slice(0, 12)
 })
 const fullAvailable = computed(() => serverStatus.value?.fullPatchAvailable ?? (!!info.value?.launcherAvailable || !!info.value?.files?.length))
-const hashes = computed(() => [
-  { name: 'DNFPatchInstaller.exe', alias: 'patch.zip 内的「DNF60怀旧服补丁安装器.exe」与单独下载的 installer.exe 是同一个文件', v: info.value?.installer?.sha256, size: info.value?.installer?.size },
-  { name: 'DNFLauncher.exe', alias: '登录器 launcher.exe，也包含在离线完整补丁中', v: info.value?.launcher?.sha256, size: info.value?.launcher?.size },
-])
+const hashes = computed(() => {
+  const list = [
+    { name: 'DNFPatchInstaller.exe', alias: 'patch.zip 内的「DNF60怀旧服补丁安装器.exe」与单独下载的 installer.exe 是同一个文件', v: info.value?.installer?.sha256, size: info.value?.installer?.size },
+    { name: 'DNFLauncher.exe', alias: '登录器 launcher.exe，也包含在离线完整补丁中', v: info.value?.launcher?.sha256, size: info.value?.launcher?.size },
+  ]
+  if (macInfo.value?.available && macInfo.value?.sha256) {
+    list.push({ name: macInfo.value?.filename || 'DNF60-macOS.dmg', alias: 'macOS 客户端安装包（含登录器、A12 补丁与 Wine 环境）', v: macInfo.value.sha256, size: macInfo.value.size })
+  }
+  return list
+})
 async function copy(v, msg = '已复制') {
   if (v && (await copyText(v))) toast.success(msg)
 }
@@ -44,6 +51,10 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  try {
+    const r = await fetch('/api/patch/mac')
+    if (r.ok) macInfo.value = await r.json()
+  } catch {}
 })
 </script>
 
@@ -129,6 +140,19 @@ onMounted(async () => {
           </div>
         </div>
 
+        <div v-if="macInfo?.available" class="p-dl-mini mt-16" style="border-color: rgba(224, 168, 74, .35); background: linear-gradient(180deg, rgba(40, 32, 36, .95), rgba(22, 18, 22, .95));">
+          <div class="p-dl-mini__icon" style="width: 52px; height: 52px;"><UiIcon name="monitor" :size="26" :stroke="1.6" /></div>
+          <div class="p-dl-mini__main">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <b style="font-size:17px;">macOS 客户端（Apple Silicon / Intel）</b>
+              <span style="font-size:11px;padding:1px 8px;border-radius:10px;background:rgba(224,168,74,.18);color:var(--primary);font-weight:700;">DMG</span>
+            </div>
+            <span>内置 macOS 原生登录器、A12 客户端补丁与 CrossOver 24.0.7 Wine 运行环境，无需另装 Wine 或 Homebrew。拖入「应用程序」打开后，登录器会自动从服务器下载全部剩余游戏资源（约 {{ serverStatus?.totalSize ? fmtBytes(serverStatus.totalSize) : '2.7 GB' }}，支持断点续传与 SHA-256 校验）。</span>
+            <small>{{ macInfo.filename || 'DNF60-macOS.dmg' }} · {{ macInfo.size ? fmtBytes(macInfo.size) : '—' }} · macOS 13+（Apple Silicon 需已安装 Rosetta 2）</small>
+          </div>
+          <a class="p-btn p-btn--primary" href="/download/mac.dmg"><UiIcon name="download" :size="16" /> 下载 macOS 版</a>
+        </div>
+
         <div class="p-section__head mt-24"><h2 class="p-section__title">安装步骤</h2><span class="p-section__sub">全程约 3~5 分钟（已有原版客户端时）</span></div>
         <ol class="p-dl-steps">
           <li><span>1</span><div><b>下载并解压</b><p>下载 <code>patch.zip</code>，把里面的全部文件解压到<b>同一个文件夹</b>。不要在压缩包里直接双击运行：安装器要从旁边的 <code>server.ini</code> 读取服务器地址。</p></div></li>
@@ -172,6 +196,10 @@ onMounted(async () => {
                 <span class="muted small">在文件所在目录打开 PowerShell 执行，结果应与上面一致（不区分大小写）：</span>
                 <pre class="mono">Get-FileHash .\DNF60怀旧服补丁安装器.exe -Algorithm SHA256
 certutil -hashfile DNFLauncher.exe SHA256</pre>
+                <template v-if="macInfo?.available">
+                  <span class="muted small" style="display:block;margin-top:8px;">macOS 在终端执行：</span>
+                  <pre class="mono">shasum -a 256 ~/Downloads/{{ macInfo.filename || 'DNF60-macOS.dmg' }}</pre>
+                </template>
               </div>
             </div>
           </div>
