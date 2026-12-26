@@ -11,7 +11,7 @@
 #   $env:DOCKERHUB_PASSWORD = '...'
 #   powershell -ExecutionPolicy Bypass -File deploy\publish.ps1 [-Version 1.1.1] [-Repo guoshengkai/dnf60-server] [-Target root@192.168.1.25]
 param(
-    [string]$Version = "1.2.2",
+    [string]$Version = "1.2.3",
     [string]$Repo = "guoshengkai/dnf60-server",
     [string]$Target = "root@192.168.1.25",
     [string]$Username = "guoshengkai",

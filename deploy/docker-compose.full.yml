@@ -26,7 +26,7 @@ services:
       retries: 20
 
   dnf60-server:
-    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.2-full}
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.3-full}
     container_name: dnf60-server
     restart: unless-stopped
     depends_on:
