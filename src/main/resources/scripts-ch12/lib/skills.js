@@ -141,39 +141,103 @@ function normalize(ch) {
   grantDefaultSkills(ch);
 }
 
+const _sklExtraCache = new Map();
+
+function pvfSkillExtra(def) {
+  let ex = _sklExtraCache.get(def.path);
+  if (ex) return ex;
+  ex = { secondGrowMax: null, costs: null };
+  if (typeof pvf.text === 'function' && def.path) {
+    const raw = String(pvf.text(def.path) || '').replace(/\/\/[^\r\n]*/g, '');
+    const m2 = raw.match(/\[second growtype maximum level\]([^\[]*)/i);
+    if (m2) {
+      const nums = (m2[1].match(/-?\d+/g) || []).map(Number);
+      if (nums.length >= 10) ex.secondGrowMax = nums.slice(0, 10);
+    }
+    const mc = raw.match(/\[purchase cost\]([^\[]*)/i);
+    if (mc) {
+      const nums = (mc[1].match(/-?\d+/g) || []).map(Number).filter(n => n >= 0);
+      if (nums.length > 0) ex.costs = nums;
+    }
+  }
+  _sklExtraCache.set(def.path, ex);
+  return ex;
+}
+
 /**
- * 学习/升级技能核心逻辑（C# HandleLearnSkillEnhanced）：校验职业技能表、转职最大等级、前置技能、需求等级与 SP，
- * 新学技能按 pvf.jobs.assignLearnSlot 分配槽位（主动技能先 0..5，再按 [skill class] 调色板），升级不动槽位。
+ * 学习/升级技能核心逻辑（2011 国服 A12 DNF.exe 0x005B7B70 / 0x0042A100）：
+ * 支持一次学习 count 级（>=1），校验技能树、职业技能表、转职/觉醒最大等级、前置技能、逐级需求等级与累计 SP。
+ * 注意：A12 客户端 0x0042A26D 中 slot=0xFF 仅代表公会技能（204..215），普通技能（<200）无论新学还是升级都必须返回实际槽位。
  * @param {Session} s
  * @param {number} skillId
- * @returns {{ok:boolean, error?:number, sp?:number, slot?:number, level?:number}} error：2 条件不满足、0x12 缺前置技能
+ * @param {number} [count=1] 连续学习的级数
+ * @param {number} [tree=0] 技能树编号
+ * @returns {{ok:boolean, error?:number, tree?:number, sp?:number, slot?:number, level?:number, cost?:number}}
  */
-function learn(s, skillId) {
+function learn(s, skillId, count, tree) {
   const ch = s.ch;
+  const t = tree === undefined ? TREE : Number(tree);
+  const steps = count !== undefined && Number(count) > 0 ? Math.floor(Number(count)) : 1;
+  if (t !== TREE || steps < 1 || steps > 255) return { ok: false, error: 0x15 };
   const def = pvf.jobs.skill(ch.job, skillId);
-  if (!def) return { ok: false, error: 2 };
-  const maxLv = def.maxLevelFor(ch.growType);
-  const cost = def.spCost(ch.growType);
+  if (!def) return { ok: false, error: 0x15 };
+  const awk = Number(ch.awakening || 0);
+  let maxLv;
+  if (typeof def.secondGrowTypeMaxLevels !== 'undefined') {
+    maxLv = def.maxLevelFor(ch.growType, awk);
+  } else {
+    maxLv = def.hasGrowTypeMaxLevel ? def.maxLevelFor(ch.growType) : Math.max(0, def.maxLevel);
+    if (awk >= 1 && awk <= 2 && ch.growType >= 0 && ch.growType < 5) {
+      const ex = pvfSkillExtra(def);
+      if (ex.secondGrowMax) maxLv = Math.max(maxLv, ex.secondGrowMax[ch.growType * 2 + awk - 1] || 0);
+    }
+  }
   for (const pre of def.preRequired) {
     const have = ch.skills.get(TREE, pre.skillId);
     if (!have || have.level < pre.level) return { ok: false, error: 0x12 };
   }
   const row = ch.skills.get(TREE, skillId);
   const cur = row ? row.level : 0;
-  if (maxLv <= 0 || cur >= maxLv || ch.sp < cost || ch.level < def.requiredLevelAt(cur)) return { ok: false, error: 2 };
-  let slot = P.NO_SLOT;
-  let level;
-  if (!row) {
-    slot = allocSlot(ch, skillId);
-    ch.skills.put([TREE, skillId], { level: 1, slot });
-    level = 1;
-  } else {
-    row.level = cur + 1;
-    level = cur + 1;
-    slot = P.NO_SLOT; // 升级回 0xFF：客户端 0x415FA9 原地改等级，不重复入栏
+  const targetLv = cur + steps;
+  if (maxLv <= 0 || targetLv > maxLv || targetLv > 255) return { ok: false, error: 0x12 };
+  let totalCost = 0;
+  for (let lv = cur; lv < targetLv; lv++) {
+    const reqLv = def.requiredLevel + lv * Math.max(0, def.levelStep);
+    if (ch.level < reqLv) return { ok: false, error: 0x12 };
+    let stepCost;
+    if (typeof def.purchaseCosts !== 'undefined') {
+      stepCost = def.spCostAt(ch.growType, lv);
+    } else {
+      const ex = pvfSkillExtra(def);
+      if (ex.costs && ex.costs.length > 1) {
+        const base = ex.costs[Math.min(lv, ex.costs.length - 1)];
+        const fit = ch.growType >= 0 && ch.growType < def.growTypeFitness.length ? def.growTypeFitness[ch.growType] : 0;
+        const g = fit >= 0 && fit < 100 ? fit : 0;
+        stepCost = base > 0 ? Math.max(0, Math.floor(base * (100 - g) / 100)) : def.consumeSp;
+      } else {
+        stepCost = def.spCost(ch.growType);
+      }
+    }
+    totalCost += stepCost;
   }
-  ch.sp = ch.sp - cost;
-  return { ok: true, sp: ch.sp, slot, level, cost };
+  if (ch.sp < totalCost) return { ok: false, error: 0x16 };
+  let slot;
+  if (!row || cur <= 0) {
+    slot = skillId >= 200 ? P.NO_SLOT : allocSlot(ch, skillId);
+    if (skillId < 200 && !validSlot(slot)) return { ok: false, error: 0x15 };
+    ch.skills.put([TREE, skillId], { level: targetLv, slot });
+  } else {
+    let curSlot = slotOf(row);
+    if (skillId < 200 && !validSlot(curSlot)) {
+      curSlot = allocSlot(ch, skillId);
+      if (!validSlot(curSlot)) return { ok: false, error: 0x15 };
+      row.slot = curSlot;
+    }
+    row.level = targetLv;
+    slot = skillId >= 200 ? P.NO_SLOT : curSlot;
+  }
+  ch.sp = ch.sp - totalCost;
+  return { ok: true, tree: TREE, sp: ch.sp, slot, level: targetLv, cost: totalCost };
 }
 
 /**

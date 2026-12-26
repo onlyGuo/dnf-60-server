@@ -57,6 +57,39 @@ function isAvatarItem(itemId) {
 }
 
 /**
+ * 是否为塔内临时道具（6500..6999：如 (塔) 无色小晶块 #6515、(塔) 药剂 #6516..#6524 等）。
+ * 仅可在死亡之塔/迷妄之塔中使用，离开塔或选角时自动清空。
+ * @param {number} itemId
+ * @returns {boolean}
+ */
+function isTowerItem(itemId) {
+  const id = Number(itemId);
+  return id >= 6500 && id < 7000;
+}
+
+/**
+ * 清理背包与穿戴栏里的全部塔内临时道具（6500..6999）。
+ * @param {Session} s
+ * @param {boolean} [notify=false] 是否有删除时立即下发 0:13 同步
+ * @returns {number} 删除的格子数
+ */
+function clearTowerItems(s, notify) {
+  if (!s || !s.ch) return 0;
+  const ch = s.ch;
+  const removed = [];
+  for (const space of [SPACE.BAG, SPACE.WORN]) {
+    for (const r of Array.from(ch.items.where(space))) {
+      if (isTowerItem(r.itemId)) removed.push({ space, slot: r.slot, itemId: r.itemId });
+    }
+  }
+  if (removed.length === 0) return 0;
+  for (const r of removed) ch.items.remove(r.space, r.slot);
+  if (notify) sendFull(s);
+  log.info('清理塔内临时道具', removed.length, '格', 'char=' + ch.id);
+  return removed.length;
+}
+
+/**
  * 物品放入时的归属空间：时装 → space 4（时装栏），其余 → space 0（主背包）。
  * @param {number} itemId
  * @returns {number}
@@ -782,7 +815,7 @@ function purgeExpiredAndSync(s) {
 
 module.exports = {
   SPACE, SLOTS, COIN_ITEM, COIN_DEFAULT,
-  isEquipment, isAvatarItem, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
+  isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
   normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,
   addItem, addItems, removeItem, removeCount, countOf, addGold, gold, sendLockList,
   // 追加

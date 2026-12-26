@@ -229,7 +229,7 @@ function pokeMails(characterId) {
 // ============================================================================
 
 function chatBody(type, err, name, text) {
-  return writer().u8(type).u8(err).lenStr(name || '').lenStr(text || '');
+  return writer().u8(type).u8(err).lenStr(name || '').u8(1).lenStr(text || '');
 }
 
 /**

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 用 curl 调用 DNF 60 私服的 MCP 服务（没有 MCP 客户端时调试用）。
+# 用 curl 调用 DNF 60 服务器的 MCP 服务（没有 MCP 客户端时调试用）。
 #
 # 环境变量：
 #   MCP_URL    MCP 端点，如 http://dnf.example.com:8080/mcp

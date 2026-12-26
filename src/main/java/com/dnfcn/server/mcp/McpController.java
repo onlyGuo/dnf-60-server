@@ -48,7 +48,7 @@ public class McpController {
     public static final String VERSION_HEADER = "MCP-Protocol-Version";
 
     static final String INSTRUCTIONS = """
-            这是 DNF 国服 60 版本私服（Java 服务端）的管理接口。可以：查看服务器状态、在线会话与实时日志；管理服务器设置（对外地址 / DDNS）与频道启停；\
+            这是 DNF 国服 60 版本服务器（Java 服务端）的管理接口。可以：查看服务器状态、在线会话与实时日志；管理服务器设置（对外地址 / DDNS）与频道启停；\
             管理账号（封禁、点券、密码）与角色（存档、发物品、完成任务、邮件、GM 动作）；增删改 JS 协议脚本并热更新；查询与修改 MySQL 数据库；\
             管理客户端更新文件；编辑 Script.pvf 并一键应用；查询 PVF 物品/任务/副本/职业目录；管理门户公告与审计日志。
             安全守则：写操作前先读取当前状态；pvf_apply、pvf_restore_backup、stop/restart/delete_channel 会断开在线玩家，必须先告知用户并取得同意（参数 confirm=true），避开高峰期；\
@@ -229,7 +229,7 @@ public class McpController {
         caps.put("prompts", Map.of());
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("name", SERVER_NAME);
-        info.put("title", "DNF 60 私服管理（" + safeServerName() + "）");
+        info.put("title", "DNF 60 服务器管理（" + safeServerName() + "）");
         info.put("version", serverVersion());
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("protocolVersion", version);

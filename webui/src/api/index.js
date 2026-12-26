@@ -32,6 +32,14 @@ export const adminApi = {
   audit: (params) => http.get('/api/admin/audit', params),
 }
 
+// ---------------- 客户端崩溃与诊断日志 ----------------
+export const crashApi = {
+  list: (params) => http.get('/api/admin/crashes', params),
+  get: (id) => http.get(`/api/admin/crashes/${id}`),
+  remove: (id) => http.del(`/api/admin/crashes/${id}`),
+  clear: () => http.post('/api/admin/crashes/clear'),
+}
+
 // ---------------- 账号 ----------------
 export const accountApi = {
   list: (params) => http.get('/api/admin/accounts', params),

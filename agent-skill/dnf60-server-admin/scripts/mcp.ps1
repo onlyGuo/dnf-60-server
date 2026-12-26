@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  用 PowerShell 调用 DNF 60 私服的 MCP 服务（没有 MCP 客户端时调试用，兼容 Windows PowerShell 5.1）。
+  用 PowerShell 调用 DNF 60 服务器的 MCP 服务（没有 MCP 客户端时调试用，兼容 Windows PowerShell 5.1）。
 
 .EXAMPLE
   $env:MCP_URL = 'http://127.0.0.1:8080/mcp'; $env:MCP_TOKEN = 'dnfmcp_xxxx'

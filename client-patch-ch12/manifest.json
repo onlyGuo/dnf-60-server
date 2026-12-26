@@ -33,14 +33,19 @@
                       "sha256":  "7562b59d4d35fe14c34fbf644429aabccf044767017f592ff4c342acfff698b4"
                   },
                   {
+                      "path":  "DNFLauncher.exe",
+                      "size":  124416,
+                      "sha256":  "b8db28000e6204b7ce0ee1d31145fa9400b3816d061f5c1767c894655845f8cf"
+                  },
+                  {
                       "path":  "msvcr71.dll",
                       "size":  348160,
                       "sha256":  "8094af5ee310714caebccaeee7769ffb08048503ba478b879edfef5f1a24fefe"
                   },
                   {
                       "path":  "plugins/core.dll",
-                      "size":  151040,
-                      "sha256":  "75dd76a5b96583c0d064052cd43e593234b7cbb33c2a2222028896f7c3b7b364"
+                      "size":  161792,
+                      "sha256":  "ca9ea4ca00c1351dec5a12d2846f58d3a8fc1958b6a6b887cc09db673e53e1c0"
                   },
                   {
                       "path":  "version.dll",

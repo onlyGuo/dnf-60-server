@@ -24,7 +24,9 @@ namespace Dnf60.Launcher
         private static int Main(string[] args)
         {
             Root = Path.GetDirectoryName(SelfUpdate.ExePath);
-            bool check = false, update = false, full = false;
+            bool check = false, update = false, full = false, uploadCrash = false;
+            int waitPid = 0;
+            string trigger = "veh";
             foreach (string a in args)
             {
                 string s = a.Trim();
@@ -32,9 +34,17 @@ namespace Dnf60.Launcher
                 else if (s.Equals("--update", StringComparison.OrdinalIgnoreCase)) update = true;
                 else if (s.Equals("--full", StringComparison.OrdinalIgnoreCase)) full = true;
                 else if (s.Equals("--updated", StringComparison.OrdinalIgnoreCase)) JustUpdated = true;
+                else if (s.Equals("--upload-crash", StringComparison.OrdinalIgnoreCase)) uploadCrash = true;
+                else if (s.StartsWith("--wait-pid=", StringComparison.OrdinalIgnoreCase)) int.TryParse(s.Substring(11), out waitPid);
+                else if (s.StartsWith("--trigger=", StringComparison.OrdinalIgnoreCase)) trigger = s.Substring(10);
                 else if (s.StartsWith("--server=", StringComparison.OrdinalIgnoreCase)) ServerOverride = Util.NormalizeUrl(s.Substring(9));
             }
             ApiClient.InitNetwork();
+            if (uploadCrash)
+            {
+                ConsoleOut.SetLogFile(Path.Combine(Root, "launcher.log"));
+                return CrashReporter.RunCliUpload(Root, ServerOverride, waitPid, trigger);
+            }
             if (check || update) return Headless(update, full);
 
             ConsoleOut.SetLogFile(Path.Combine(Root, "launcher.log"));

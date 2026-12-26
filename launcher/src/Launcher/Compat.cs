@@ -24,11 +24,11 @@ namespace Dnf60.Launcher
         public static readonly string[] RequiredFiles = { "d3d8.dll", "d3dx9_43.dll", "msvcr71.dll", "version.dll", "plugins\\core.dll" };
 
         /// <summary>
-        /// 写入 / 清除兼容标志。保留用户自己设置的其他标志（如兼容模式），只增删本登录器管理的两个标志。
-        /// enable=false 时只在注册表里确实有本登录器写过的标志时才打开写入（移除它们）；
-        /// 否则完全不写注册表（也不会创建 Layers 键）。返回最终的值（null 表示没有值）。
+        /// 写入 / 清除兼容标志（仅管理 HIGHDPIAWARE，并自动清除旧版可能残留的 DISABLEDXMAXIMIZEDWINDOWEDMODE，
+        /// 因为禁用全屏优化会导致 d3d8to9 在现代显卡/笔记本屏幕上无法创建 640×480 16 位色全屏设备或鼠标坐标错位）。
+        /// 保留用户自己设置的其他标志（如兼容模式）；enable=false 且注册表中无本登录器写过的标志时完全不写注册表。
         /// </summary>
-        public static string ApplyLayers(string exePath, bool enable, bool disableFso)
+        public static string ApplyLayers(string exePath, bool enable)
         {
             string full = Path.GetFullPath(exePath);
             if (!enable)
@@ -50,7 +50,6 @@ namespace Dnf60.Launcher
                 if (enable)
                 {
                     flags.Add(FlagDpi);
-                    if (disableFso) flags.Add(FlagFso);
                 }
                 if (flags.Count == 0)
                 {
@@ -60,6 +59,23 @@ namespace Dnf60.Launcher
                 string v = "~ " + string.Join(" ", flags.ToArray());
                 if (v != cur) k.SetValue(full, v, RegistryValueKind.String);
                 return v;
+            }
+        }
+
+        /// <summary>首次下载客户端尚无 DNF_CHINA.cfg 时默认写入窗口化模式（已有配置绝不覆盖，玩家可在游戏内自由切回全屏）。</summary>
+        public static bool EnsureDefaultWindowMode(string root)
+        {
+            try
+            {
+                string cfgPath = Path.Combine(root, "DNF_CHINA.cfg");
+                if (File.Exists(cfgPath)) return false;
+                byte[] bytes = Encoding.ASCII.GetBytes("[DNF COMMON]\r\nCONFIG VERSION=1\r\nWINDOW_MODE=1\r\n");
+                File.WriteAllBytes(cfgPath, bytes);
+                return true;
+            }
+            catch
+            {
+                return false;
             }
         }
 

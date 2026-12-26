@@ -8,7 +8,7 @@ export const routes = [
   // ---------------- 前台门户 ----------------
   { path: '/', component: () => import('../pages/portal/Home.vue'), meta: P('首页') },
   { path: '/download', component: () => import('../pages/portal/Download.vue'), meta: P('下载') },
-  { path: '/docs/:slug?', component: () => import('../pages/portal/Docs.vue'), meta: P('文档中心', { keepAlive: true }) },
+  { path: '/docs/:slug?', component: () => import('../pages/portal/Docs.vue'), meta: P('私有部署', { keepAlive: true }) },
   { path: '/letter', component: () => import('../pages/portal/Letter.vue'), meta: P('写给勇士的一封信') },
   { path: '/rank', component: () => import('../pages/portal/Rank.vue'), meta: P('排行榜') },
   { path: '/news/:id', component: () => import('../pages/portal/NewsDetail.vue'), meta: P('公告') },
@@ -28,6 +28,7 @@ export const routes = [
   { path: '/admin/files', component: () => import('../pages/admin/versions/ScopedFiles.vue'), meta: A('文件管理', 2, { full: true }) },
   { path: '/admin/scripts', component: () => import('../pages/admin/versions/ScopedScripts.vue'), meta: A('协议管理', 2, { full: true }) },
   { path: '/admin/logs', component: () => import('../pages/admin/Logs.vue'), meta: A('实时日志', 1, { full: true }) },
+  { path: '/admin/crashes', component: () => import('../pages/admin/Crashes.vue'), meta: A('崩溃日志') },
   { path: '/admin/news', component: () => import('../pages/admin/News.vue'), meta: A('公告管理') },
   { path: '/admin/audit', component: () => import('../pages/admin/Audit.vue'), meta: A('审计日志') },
   { path: '/admin/pvf', component: () => import('../pages/admin/versions/ScopedPvf.vue'), meta: A('PVF 管理', 1, { full: true }) },

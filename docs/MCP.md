@@ -1,6 +1,6 @@
 # MCP 服务（AI Agent 管理接口）
 
-服务端内置一个 [MCP（Model Context Protocol）](https://modelcontextprotocol.io/specification/2025-06-18) 服务，Claude Code、Cursor 等 AI Agent 接入后可以用自然语言管理整个服务器：状态与日志、服务器设置与频道、账号与角色、协议脚本、数据库、客户端文件、PVF、门户公告。
+服务端内置一个 [MCP（Model Context Protocol）](https://modelcontextprotocol.io/specification/2025-06-18) 服务，**豆包**、**Workbuddy**、**Claude Code**、**Cursor** 等 AI Agent 接入后可以用自然语言管理整个服务器：发装备与邮件、改角色等级与点券、状态与崩溃日志排查、服务器设置与频道、协议脚本热更新、数据库、客户端文件、PVF、门户公告。
 
 配套的 Agent Skill（操作守则与标准工作流）在 `agent-skill/dnf60-server-admin/`，服务端公开提供打包下载 `GET /download/agent-skill.zip`。
 
@@ -81,7 +81,7 @@
   "endpoint": "http://dnf.example.com:8080/mcp",
   "protocolVersion": "2025-06-18",
   "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
-  "serverName": "dnf60-server", "serverVersion": "1.1.1", "transport": "streamable-http",
+  "serverName": "dnf60-server", "serverVersion": "1.2.2", "transport": "streamable-http",
   "tools": [ { "name": "server_status", "title": "服务器状态", "description": "…", "readOnly": true, "destructive": false } ],
   "resources": [ { "uri": "dnf://scripts/dnf-api.d.ts", "name": "…", "title": "…", "description": "…", "mimeType": "text/plain" } ],
   "resourceTemplates": [ … ],
@@ -116,7 +116,7 @@ claude mcp add --transport http dnf60 http://dnf.example.com:8080/mcp --header "
 }
 ```
 
-### 通用（支持 Streamable HTTP 的客户端，如 VS Code、Claude Desktop 的远程服务器配置）
+### 豆包 / Workbuddy / 通用（支持 Streamable HTTP 的客户端，如豆包桌面端、Workbuddy、VS Code、Claude Desktop）
 
 ```json
 {
@@ -172,7 +172,7 @@ docs 与 agent-skill 在构建时由 `pom.xml` 的 `copy-mcp-content` 复制进 
 
 ## 7. 工具清单
 
-共 87 个。「写」需要 full 令牌；「⚠」表示 `destructiveHint=true`（踢人、删除、任意代码/SQL）；「✔」表示需要 `confirm: true`。参数与返回的详细说明见 `agent-skill/dnf60-server-admin/references/mcp-tools.md`。
+共 **89** 个。「写」需要 full 令牌；「⚠」表示 `destructiveHint=true`（踢人、删除、任意代码/SQL）；「✔」表示需要 `confirm: true`。参数与返回的详细说明见 `agent-skill/dnf60-server-admin/references/mcp-tools.md`。
 
 ### 状态与审计
 
@@ -184,6 +184,8 @@ docs 与 agent-skill 在构建时由 `pom.xml` 的 `copy-mcp-content` 复制进 
 | `broadcast_message` | 全服公告（gm.broadcast） | 写 |
 | `get_logs` | 内存实时日志，after/limit/level/category/keyword 过滤 | 只读 |
 | `get_audit_log` | 审计日志分页查询 | 只读 |
+| `list_crash_reports` | 客户端自动上传的崩溃与诊断报告分页查询（触发方式、账号、角色、版本、异常摘要） | 只读 |
+| `get_crash_report` | 查看单条崩溃报告详情（`plugins.log` 堆栈、自动解码 `DNF.trc`、`launcher.log`、关键文件 SHA-256） | 只读 |
 
 ### 服务器设置与频道
 

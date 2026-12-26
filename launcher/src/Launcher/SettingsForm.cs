@@ -11,12 +11,13 @@ namespace Dnf60.Launcher
         private readonly LauncherConfig cfg;
         private readonly UserSettings settings;
         private readonly GTextBox txtServer, txtExe;
-        private readonly GCheckBox optMin, optClose, optNone, chkCompat, chkFso, chkHint, chkAuto;
+        private readonly GCheckBox optMin, optClose, optNone, chkCompat, chkHint, chkAuto;
 
         public string ServerUrl;
         public string Exe;
         public bool FullVerifyRequested;
         public bool CleanPartsRequested;
+        public bool UploadDiagRequested;
 
         public SettingsForm(LauncherConfig cfg, UserSettings settings, string serverOverride)
         {
@@ -68,13 +69,8 @@ namespace Dnf60.Launcher
             y += Theme.S(34);
 
             y = Section("兼容与更新", y);
-            chkCompat = Check("现代 Windows 兼容（高 DPI 屏幕画面模糊时再开启，默认关闭）", L, y);
+            chkCompat = Check("现代 Windows 高分屏防模糊（HIGHDPIAWARE，仅窗口模式画面模糊时开启）", L, y);
             chkCompat.Checked = settings.CompatLayers;
-            y += Theme.S(28);
-            chkFso = Check("同时禁用全屏优化（DISABLEDXMAXIMIZEDWINDOWEDMODE）", L + Theme.S(24), y);
-            chkFso.Checked = settings.DisableFullscreenOpt;
-            chkFso.Enabled = chkCompat.Checked;
-            chkCompat.CheckedChanged += delegate { chkFso.Enabled = chkCompat.Checked; };
             y += Theme.S(28);
             chkHint = Check("启动游戏前显示窗口化运行提示", L, y);
             chkHint.Checked = settings.WindowHint;
@@ -83,14 +79,14 @@ namespace Dnf60.Launcher
             chkAuto.Checked = settings.AutoUpdate;
             y += Theme.S(30);
             string cur = System.IO.File.Exists(cfg.ExePath) ? Compat.ReadLayers(cfg.ExePath) : null;
-            y = Hint("开启后，启动游戏前会在当前用户注册表 AppCompatFlags\\Layers 中为游戏写入 HIGHDPIAWARE，让系统不拉伸老客户端的画面；" +
-                     "关闭后会移除这些标志。只写当前用户，不需要管理员权限。部分安全软件会对修改该位置给出提示，不需要时请保持关闭。" +
+            y = Hint("开启后，启动游戏前会在当前用户注册表 AppCompatFlags\\Layers 中写入 HIGHDPIAWARE（自动保留系统全屏优化以兼容现代显卡）；" +
+                     "关闭后会移除该标志。只写当前用户，不需要管理员权限。无高分屏模糊问题时请保持关闭。" +
                      "\r\n当前兼容标志：" + (string.IsNullOrEmpty(cur) ? "（无）" : cur), y);
 
-            y = Section("修复", y + Theme.S(6));
+            y = Section("修复与诊断", y + Theme.S(6));
             GButton btnVerify = new GButton();
             btnVerify.Text = "全量校验并修复";
-            btnVerify.SetBounds(L, y, Theme.S(150), Theme.S(34));
+            btnVerify.SetBounds(L, y, Theme.S(146), Theme.S(34));
             btnVerify.Click += delegate
             {
                 if (!Commit()) return;
@@ -99,17 +95,27 @@ namespace Dnf60.Launcher
             };
             GButton btnParts = new GButton();
             btnParts.Text = "清除未完成的下载";
-            btnParts.SetBounds(L + Theme.S(162), y, Theme.S(160), Theme.S(34));
+            btnParts.SetBounds(L + Theme.S(156), y, Theme.S(154), Theme.S(34));
             btnParts.Click += delegate
             {
                 if (!Commit()) return;
                 CleanPartsRequested = true;
                 DialogResult = DialogResult.OK;
             };
+            GButton btnDiag = new GButton();
+            btnDiag.Text = "上传诊断日志";
+            btnDiag.SetBounds(L + Theme.S(320), y, Theme.S(152), Theme.S(34));
+            btnDiag.Click += delegate
+            {
+                if (!Commit()) return;
+                UploadDiagRequested = true;
+                DialogResult = DialogResult.OK;
+            };
             Controls.Add(btnVerify);
             Controls.Add(btnParts);
+            Controls.Add(btnDiag);
             y += Theme.S(40);
-            y = Hint("全量校验会忽略本地哈希缓存（launcher.cache），重新计算所有文件并下载损坏或缺失的文件。", y);
+            y = Hint("全量校验会忽略本地哈希缓存重新校验所有文件；游戏崩溃时日志会自动上传，如遇卡死或异常也可点击「上传诊断日志」手动发送。", y);
 
             GButton ok = new GButton();
             ok.Kind = ButtonKind.Primary;
@@ -179,7 +185,7 @@ namespace Dnf60.Launcher
             Exe = exe;
             settings.AfterLaunch = optClose.Checked ? "close" : (optNone.Checked ? "none" : "minimize");
             settings.CompatLayers = chkCompat.Checked;
-            settings.DisableFullscreenOpt = chkFso.Checked;
+            settings.DisableFullscreenOpt = false;
             settings.WindowHint = chkHint.Checked;
             settings.AutoUpdate = chkAuto.Checked;
             return true;

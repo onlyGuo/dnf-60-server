@@ -1,6 +1,9 @@
 # MCP 与 Agent Skill
 
-服务端内置一个 [MCP（Model Context Protocol）](https://modelcontextprotocol.io/specification/2025-06-18) 服务。Claude Code、Cursor 等 AI Agent 接入后，可以用自然语言管理整个服务器：状态与日志、服务器设置与频道、账号与角色、协议脚本、数据库、客户端文件、PVF、门户公告。配套的 Agent Skill `dnf60-server-admin` 提供操作守则与标准工作流。
+服务端内置一个 [MCP（Model Context Protocol）](https://modelcontextprotocol.io/specification/2025-06-18) 服务。**豆包**、**Workbuddy**、**Claude Code**、**Cursor** 等 AI Agent 接入后，可以用自然语言管理整个服务器：发装备与邮件、改角色等级与点券、状态与崩溃日志排查、服务器设置与频道、协议脚本热更新、数据库查询、客户端文件与 PVF 在线编辑、门户公告。配套的 Agent Skill `dnf60-server-admin` 提供操作守则与标准工作流。
+
+> [!TIP]
+> 想看最直观的**豆包 / Workbuddy 图文接入步骤与常用 GM 话术**？请先阅读 **[私有部署与 GM 指南 → 配置 MCP 用豆包直接管理 GM](/docs/deploy#配置-mcp-用豆包直接管理-gm)**，或直接前往控制台 **[MCP / Agent (`/admin/mcp`)](/admin/mcp)** 创建令牌。
 
 ## 端点与协议
 
@@ -29,8 +32,8 @@
 
 | 权限 | 可调用 | 在控制器中的身份 |
 |---|---|---|
-| `readonly` 只读 | 只读工具（包括只读 SQL `db_query`），`tools/list` 也只列出只读工具 | 等同 GM（role 1） |
-| `full` 完全 | 全部 87 个工具 | 等同超级管理员（role 2） |
+| `readonly` 只读 | 只读工具（包括只读 SQL `db_query` 与崩溃日志查询），`tools/list` 也只列出只读工具 | 等同 GM（role 1） |
+| `full` 完全 | 全部 **89** 个工具 | 等同超级管理员（role 2） |
 
 - 名称 1~28 个字符（字母、数字、汉字、`_ . -`，唯一），有效期 1~3650 天或永不过期。
 - 每个请求都按哈希查库校验：**停用、删除、过期立即生效**（下一个请求返回 401）。最后使用时间与 IP 约每分钟更新一次。
@@ -38,10 +41,28 @@
 
 ## 客户端配置
 
+### 豆包 / Workbuddy / 通用 Streamable HTTP 客户端
+
+在 **豆包（桌面端 / 智能体 MCP 插件）**、**Workbuddy**、**VS Code**、**Claude Desktop** 等支持 Streamable HTTP 的客户端中添加自定义 MCP 服务：
+
+```json
+{
+  "mcpServers": {
+    "dnf60": {
+      "type": "http",
+      "url": "http://你的服务器IP:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer dnfmcp_xxxxxxxx"
+      }
+    }
+  }
+}
+```
+
 ### Claude Code
 
 ```bash
-claude mcp add --transport http dnf60 http://dnf.example.com:8080/mcp --header "Authorization: Bearer dnfmcp_xxxxxxxx"
+claude mcp add --transport http dnf60 http://你的服务器IP:8080/mcp --header "Authorization: Bearer dnfmcp_xxxxxxxx"
 ```
 
 添加后在 Claude Code 里输入 `/mcp` 查看连接状态。
@@ -54,28 +75,14 @@ claude mcp add --transport http dnf60 http://dnf.example.com:8080/mcp --header "
 {
   "mcpServers": {
     "dnf60": {
-      "url": "http://dnf.example.com:8080/mcp",
+      "url": "http://你的服务器IP:8080/mcp",
       "headers": { "Authorization": "Bearer dnfmcp_xxxxxxxx" }
     }
   }
 }
 ```
 
-### 通用（VS Code、Claude Desktop 远程服务器等支持 Streamable HTTP 的客户端）
-
-```json
-{
-  "mcpServers": {
-    "dnf60": {
-      "type": "http",
-      "url": "http://dnf.example.com:8080/mcp",
-      "headers": { "Authorization": "Bearer dnfmcp_xxxxxxxx" }
-    }
-  }
-}
-```
-
-只支持 stdio 的客户端可以使用 `npx mcp-remote http://…/mcp --header "Authorization: Bearer …"` 之类的桥接工具。控制台「MCP / Agent → 客户端配置」会自动填入当前端点，可粘贴令牌生成完整配置并一键复制。
+只支持 stdio 的客户端可以使用 `npx mcp-remote http://…/mcp --header "Authorization: Bearer …"` 之类的桥接工具。控制台 **[MCP / Agent (`/admin/mcp`)](/admin/mcp)** 会自动填入当前端点，可粘贴令牌生成完整配置并一键复制。
 
 ### 用 curl 测试
 
@@ -98,7 +105,7 @@ curl -s $URL -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: $SID" -H "Con
 
 ## 工具清单
 
-共 87 个：只读 40 个、写 30 个、危险 17 个（`destructiveHint=true`：踢人、删除、任意代码 / SQL）。标 ✔confirm 的 9 个高风险工具要求参数 `confirm: true`（JSON Schema `const: true`），Agent 不能省略。
+共 **89** 个：只读 42 个、写 30 个、危险 17 个（`destructiveHint=true`：踢人、删除、任意代码 / SQL）。标 ✔confirm 的 9 个高风险工具要求参数 `confirm: true`（JSON Schema `const: true`），Agent 不能省略。
 
 > [!NOTE]
 > 每个工具的参数与返回值以 `tools/list` 的 `inputSchema` 为准，技能包 `references/mcp-tools.md` 有逐个说明。下表的「说明」截取自工具描述的第一句。
@@ -113,6 +120,8 @@ curl -s $URL -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: $SID" -H "Con
 | `broadcast_message` | 全服公告 | 写 | 向所有在线角色发送系统公告（调用公共库 gm.broadcast(null, message)），返回脚本结果。 |
 | `get_logs` | 实时日志 | 只读 | 读取内存中的运行日志（最近 5000 条）：协议收发 packet、脚本输出与错误 script、系统 system、GM/MCP 操作 gm。 |
 | `get_audit_log` | 审计日志 | 只读 | 后台操作审计（控制台与 MCP 的写操作都会记录，MCP 操作人为 mcp:<令牌名>）。 |
+| `list_crash_reports` | 崩溃与诊断报告列表 | 只读 | 分页查询客户端自动上传的崩溃与诊断报告（触发方式 VEH / 异常退出 / 启动补传 / 手动上传、账号、角色、版本、异常摘要、时间）。 |
+| `get_crash_report` | 崩溃报告详情 | 只读 | 按 id 查看完整崩溃堆栈（`plugins.log`）、自动解码后的 `DNF.trc` 跟踪日志、`launcher.log` 与关键客户端文件 SHA-256 校验结果。 |
 
 ### 服务器设置与频道
 
@@ -295,7 +304,7 @@ curl -fsSLo /tmp/agent-skill.zip http://dnf.example.com:8080/download/agent-skil
 mkdir -p ~/.claude/skills && unzip -o /tmp/agent-skill.zip -d ~/.claude/skills
 ```
 
-解压后应为 `~/.claude/skills/dnf60-server-admin/SKILL.md`。重启 Claude Code，当你提到这台 DNF 私服的运维任务时技能会自动启用。
+解压后应为 `~/.claude/skills/dnf60-server-admin/SKILL.md`。重启 Claude Code，当你提到这台 DNF 服务器的运维任务时技能会自动启用。
 
 ### 使用示例
 

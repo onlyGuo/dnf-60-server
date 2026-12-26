@@ -36,6 +36,15 @@ function dieMonster(s, pkt, memberSid) {
   }
   pkt.seek(0);
   const rawId = pkt.u16();
+  if (d.altar) {
+    ack();
+    const altar = require('altar');
+    if (altar.killUid(s, rawId)) {
+      dungeon.sendToRun(s, N.DIE_MONSTER, dungeon.deathNoDropBody(rawId));
+      altar.tick(s);
+    }
+    return;
+  }
   let killed = null;
   if (room) {
     killed = room.monster(rawId);
@@ -54,15 +63,25 @@ function dieMonster(s, pkt, memberSid) {
     return;
   }
 
-  // ---- 掉落（教程副本不掉落） ----
+  // ---- 掉落（教程副本不掉落；死亡之塔按 [death tower item]） ----
   const drops = require('drops');
   const roll = d.tutorial ? { ground: [], direct: [] } : drops.rollForKill(s, killed);
   const w = writer().u16(killed.objId);
   const ground = roll.ground.slice(0, 32);
   w.u8(ground.length);
   for (const g of ground) drops.writeDrop(w, g);
-  w.u8(0).u8(0xFF).u8(0);
+  let mark = 0xFF;
+  if (killed.role === 1 && !d.tower) {
+    d.championMarks = Math.min(127, (d.championMarks || 0) + 1);
+    mark = d.championMarks;
+  } else if (killed.role > 0 && killed.role <= 3 && !d.tower) {
+    mark = d.championMarks || 0;
+  }
+  w.u8(0).u8(mark).u8(0);
   dungeon.sendToRun(s, N.DIE_MONSTER, w);
+  if (killed.role === 1 && !d.tower) {
+    dungeon.sendToRun(s, 50, writer().u8(d.championMarks || 0));
+  }
   if (roll.direct.length) {
     require('inventory').sendDelta(s, roll.direct);
     require('quests').sendQuestList(s);
@@ -74,6 +93,7 @@ function dieMonster(s, pkt, memberSid) {
   inst.totalScore = inst.totalScore + (killed.isBoss() ? 1500 : 320);
   const kill = {
     monsterId: killed.monsterId, level: Math.max(1, killed.level), role: killed.role,
+    enemyType: (killed.kind | 0) >= 5 ? 2 : 1,
     dungeonId: d.dungeonId, difficulty: d.difficulty, expMult: inst.expIncreasingPoint, tutorial: !!d.tutorial,
   };
   grantKill(s, kill);
@@ -105,6 +125,10 @@ function checkRoomCleared(s, room) {
   if (d.roomDone[key]) return;
   d.roomDone[key] = true;
   room.cleared = true;
+  if (d.tower) {
+    log.info('死亡之塔楼层清空 floor=' + d.towerFloor + '/' + d.towerTotal);
+    return;
+  }
   if (d.tutorial && !room.isBossRoom) {
     log.info('教程普通房清空', room.x, room.y);
     return;
@@ -141,7 +165,7 @@ function grantKill(s, k) {
   const cof = Number(ch.kv.get('cofPoints', 0)) || 0;
   if (cof > 0 && n > 0) n = Number(pvf.rules.applyCofPenalty(n, cof));
   const quests = require('quests');
-  quests.huntKill(s, k.monsterId, k.dungeonId, k.difficulty, 1);
+  quests.huntKill(s, k.monsterId, k.dungeonId, k.difficulty, k.enemyType || 1);
   if (n > 0) require('exp').addExp(s, n);
   quests.sendQuestList(s);
 }
@@ -157,6 +181,12 @@ function dieCharacter(s) {
   dungeon.sendToRun(s, dungeon.N.CHANGE_CHARAC_LIVE, writer().u16(actor).u8(0));
   const d = dungeon.state(s);
   if (d) d.dead = true;
+  if (d && d.tower && !d.clearSent) {
+    dungeon.setNamedTimer(s, 'towerSettle', () => require('tower').settle(s, false), 5000);
+  }
+  if (d && d.altar && !d.clearSent) {
+    dungeon.setNamedTimer(s, 'altarDeath', () => require('altar').settle(s, false), 10000);
+  }
   if (d && d.leaderSid) server.post(d.leaderSid, 'dungeon', 'relayExcept', s.id, dungeon.N.CHANGE_CHARAC_LIVE, [actor & 0xFF, actor >> 8, 0]);
 }
 
@@ -182,6 +212,7 @@ function useCoin(s, targetActor) {
   }
   row.count = row.count - 1; // 数量为 0 时保留行，避免 ensureCoins 重新补到 10
   d.dead = false;
+  if (d.altar) dungeon.clearNamedTimer(s, 'altarDeath');
   d.revivals = (d.revivals || 0) + 1;
   const actor = P.actorId(ch.id);
   s.reply(P.C2S.USE_COIN, writer().u8(1).u16(actor));

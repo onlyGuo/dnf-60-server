@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 390" width="860" height="390" font-family="-apple-system,BlinkMacSystemFont,'Microsoft YaHei','PingFang SC',sans-serif">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b161d"/>
+      <stop offset="100%" stop-color="#100d12"/>
+    </linearGradient>
+    <linearGradient id="gold4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd889"/>
+      <stop offset="100%" stop-color="#b9741f"/>
+    </linearGradient>
+  </defs>
+  <rect width="860" height="390" rx="14" fill="url(#bg4)" stroke="#382d24" stroke-width="1.5"/>
+
+  <!-- Left Panel: Admin MCP Token -->
+  <rect x="24" y="24" width="366" height="342" rx="12" fill="#16131a" stroke="#2f2733"/>
+  <text x="44" y="54" fill="#ffd889" font-size="15" font-weight="800">① 后台「MCP / Agent」生成令牌</text>
+  <text x="44" y="76" fill="#9ca3af" font-size="12">路径：/admin/mcp → 新建访问令牌（选 full 完全权限）</text>
+
+  <rect x="44" y="94" width="326" height="58" rx="8" fill="#0e0c10" stroke="#2c2530"/>
+  <text x="58" y="114" fill="#9ca3af" font-size="11">MCP 服务端点（Streamable HTTP）</text>
+  <text x="58" y="136" fill="#7cc7ff" font-size="12.5" font-family="Consolas,monospace">http://你的IP:8080/mcp</text>
+
+  <rect x="44" y="164" width="326" height="58" rx="8" fill="#0e0c10" stroke="#e0a84a" stroke-opacity="0.4"/>
+  <text x="58" y="184" fill="#ffd889" font-size="11">Authorization 请求头（完全权限 = 超级管理员）</text>
+  <text x="58" y="206" fill="#a8cc8c" font-size="12.5" font-family="Consolas,monospace">Bearer dnfmcp_8f3a9c12e4b0...</text>
+
+  <rect x="44" y="236" width="326" height="110" rx="8" fill="#0e0c10" stroke="#2c2530"/>
+  <text x="58" y="256" fill="#9ca3af" font-size="11">一键复制 JSON 填入豆包 / Workbuddy / Cursor：</text>
+  <text x="58" y="276" fill="#ddd5c8" font-size="11.5" font-family="Consolas,monospace">{ "mcpServers": { "dnf60": {</text>
+  <text x="58" y="294" fill="#a8cc8c" font-size="11.5" font-family="Consolas,monospace">    "url": "http://你的IP:8080/mcp",</text>
+  <text x="58" y="312" fill="#f0a868" font-size="11.5" font-family="Consolas,monospace">    "headers": {"Authorization":"Bearer ..."}</text>
+  <text x="58" y="330" fill="#ddd5c8" font-size="11.5" font-family="Consolas,monospace">} } }</text>
+
+  <!-- Arrow -->
+  <path d="M398 195 L424 195" stroke="#e0a84a" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M417 188 L425 195 L417 202" fill="none" stroke="#e0a84a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right Panel: Doubao / Workbuddy Natural Language GM -->
+  <rect x="434" y="24" width="402" height="342" rx="12" fill="#16131a" stroke="#e0a84a" stroke-opacity="0.45"/>
+  <text x="454" y="54" fill="#ffd889" font-size="15" font-weight="800">② 在豆包 / Workbuddy 直接说话当 GM</text>
+  <text x="454" y="76" fill="#9ca3af" font-size="12">内置 89 个 MCP 运维工具 · 在线热操作 · 全程写审计日志</text>
+
+  <!-- Chat 1 -->
+  <rect x="462" y="94" width="356" height="36" rx="8" fill="#332515" stroke="#e0a84a" stroke-opacity="0.4"/>
+  <text x="476" y="117" fill="#ffffff" font-size="12">“给角色『大枪』发一把 +13 尼克尔激光手炮和 500 万金币”</text>
+
+  <rect x="454" y="138" width="356" height="52" rx="8" fill="#1e1924" stroke="#322a3a"/>
+  <text x="468" y="158" fill="#86efac" font-size="11.5" font-weight="700">AI 调用 pvf_search_items → give_item → update_character</text>
+  <text x="468" y="178" fill="#d6cec2" font-size="11.5">已发放 +13 最上级「尼克尔激光手炮」(#32264)，已实时入包！</text>
+
+  <!-- Chat 2 -->
+  <rect x="462" y="202" width="356" height="36" rx="8" fill="#332515" stroke="#e0a84a" stroke-opacity="0.4"/>
+  <text x="476" y="225" fill="#ffffff" font-size="12">“把大枪升到 50 级，顺便给他账号充 10 万点券”</text>
+
+  <rect x="454" y="246" width="356" height="46" rx="8" fill="#1e1924" stroke="#322a3a"/>
+  <text x="468" y="265" fill="#86efac" font-size="11.5" font-weight="700">AI 调用 update_character(level=50) → update_account</text>
+  <text x="468" y="283" fill="#d6cec2" font-size="11.5">等级与经验已同步至 Lv.50，点券已增加 100,000。</text>
+
+  <!-- Chat 3 -->
+  <rect x="462" y="302" width="356" height="46" rx="8" fill="#211c27" stroke="#3a3045"/>
+  <text x="476" y="322" fill="#ffd889" font-size="11.5" font-weight="700">还能一句话完成：</text>
+  <text x="476" y="339" fill="#bfb6aa" font-size="11.5">全服公告 · 增开 PVP 频道 · 查崩溃日志 · 热修协议与 PVF</text>
+</svg>

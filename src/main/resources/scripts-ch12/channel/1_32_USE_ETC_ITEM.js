@@ -51,6 +51,6 @@ function handle(s, pkt) {
   } else if (type === 11) {
     ch.kv.set('guildExp', Number(ch.kv.get('guildExp', 0)) + amount);
   }
-  s.reply(P.C2S.USE_ETC_ITEM, writer().u8(1).u16(slot).u8(type).u32(amount).u16(bonusSp));
+  s.reply(P.C2S.USE_ETC_ITEM, writer().u8(1).u16(slot).u8(type).u32(amount).u16(bonusSp).u16(0));
   if (ups > 0) require('quests').sendQuestList(s);
 }

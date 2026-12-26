@@ -1,5 +1,6 @@
 package com.dnfcn.server.mcp.tools;
 
+import com.dnfcn.server.log.CrashReportService;
 import com.dnfcn.server.log.LogHub;
 import com.dnfcn.server.mcp.McpToolProvider;
 import com.dnfcn.server.mcp.McpToolRegistry;
@@ -24,11 +25,13 @@ public class ServerTools implements McpToolProvider {
     private final DashboardController dashboard;
     private final ServerAdminController server;
     private final LogHub logs;
+    private final CrashReportService crashes;
 
-    public ServerTools(DashboardController dashboard, ServerAdminController server, LogHub logs) {
+    public ServerTools(DashboardController dashboard, ServerAdminController server, LogHub logs, CrashReportService crashes) {
         this.dashboard = dashboard;
         this.server = server;
         this.logs = logs;
+        this.crashes = crashes;
     }
 
     @Override
@@ -211,6 +214,20 @@ public class ServerTools implements McpToolProvider {
                 .desc("停止后重新监听频道（断开该频道所有玩家，先落库）。用于端口变更未生效（restartPending）或频道异常时。")
                 .schema(Schema.obj().integer("id", "频道号", true, 1, 255).confirm("会断开该频道所有在线玩家"))
                 .destructive().handler((a, c) -> server.restart(a.reqInt("id"), c.req()));
+
+        // ------------------------------------------------------------ 客户端崩溃日志
+        r.tool("list_crash_reports").title("客户端崩溃日志列表")
+                .desc("查询玩家客户端自动或手动上报的崩溃/诊断日志列表（不含大文本正文）：id、版本、触发方式、账号、IP、退出码、崩溃模块偏移、系统、游戏目录、摘要、上报时间。")
+                .schema(Schema.obj()
+                        .str("q", "关键字过滤（匹配账号、IP、崩溃位置、退出码、摘要、目录）", false)
+                        .integer("page", "页码（从 1 开始）", 1, 100000, 1)
+                        .integer("size", "每页条数", 1, 200, 50))
+                .read().handler((a, c) -> crashes.list(a.integer("page", 1), a.integer("size", 50), a.str("q")));
+
+        r.tool("get_crash_report").title("客户端崩溃日志详情")
+                .desc("按 id 获取单条客户端崩溃/诊断日志完整内容，包括关键补丁文件完整性校验、plugins/plugins.log、解码后的 DNF.trc、launcher.log 与补充堆栈信息。")
+                .schema(Schema.obj().integer("id", "崩溃日志 id", true))
+                .read().handler((a, c) -> crashes.get(a.reqLong("id")));
     }
 
     private static ServerAdminController.ChannelReq channelReq(com.dnfcn.server.mcp.McpArgs a, Integer id) {

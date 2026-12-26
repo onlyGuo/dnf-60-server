@@ -22,7 +22,7 @@ const outline = computed(() => (doc.value?.headings || []).filter((h) => h.depth
 const index = computed(() => DOC_LIST.findIndex((d) => d.slug === slug.value))
 const prev = computed(() => (index.value > 0 ? DOC_LIST[index.value - 1] : null))
 const next = computed(() => (index.value >= 0 && index.value < DOC_LIST.length - 1 ? DOC_LIST[index.value + 1] : null))
-watch(meta, (m) => { document.title = (m ? m.title + ' · ' : '') + '文档中心 · DNF 60 怀旧服' }, { immediate: true })
+watch(meta, (m) => { document.title = (m ? m.title + ' · ' : '') + '私有部署 · DNF 60 怀旧服' }, { immediate: true })
 
 // ---------------- 搜索 ----------------
 const q = ref('')
@@ -116,7 +116,7 @@ async function onArticleClick(e) {
     e.preventDefault()
     scrollToHash(decodeURIComponent(href.slice(1)))
     history.replaceState(null, '', route.path + href)
-  } else if (href.startsWith('/') && !href.startsWith('/download/') && !href.startsWith('/api/')) {
+  } else if (href.startsWith('/') && !href.startsWith('/download/') && !href.startsWith('/api/') && !href.startsWith('/webplay/') && !href.startsWith('/docs-img/')) {
     e.preventDefault()
     router.push(href)
   }
@@ -147,7 +147,7 @@ function onScroll() {
     active.value = cur || outline.value[0]?.id || ''
   })
 }
-watch(slug, async () => {
+watch([slug, () => route.hash], async () => {
   navOpen.value = false
   await nextTick()
   if (route.hash) setTimeout(() => scrollToHash(decodeURIComponent(route.hash.slice(1))), 30)
@@ -171,9 +171,22 @@ onBeforeUnmount(() => {
     <div class="docs__wrap">
       <aside class="docs-side" :class="{ 'is-open': navOpen }">
         <div class="docs-side__inner">
+          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="docs-gh">
+            <UiIcon name="github" :size="18" />
+            <div class="docs-gh__text">
+              <b>onlyGuo/dnf-60-server</b>
+              <small>DNF 60 服务器 · GitHub 开源仓库</small>
+            </div>
+            <UiIcon name="external" :size="13" />
+          </a>
+          <div class="docs-quick-btns">
+            <RLink to="/admin" class="docs-quick-btn" active-class=""><UiIcon name="settings" :size="13" /> 管理后台</RLink>
+            <RLink to="/admin/mcp" class="docs-quick-btn" active-class=""><UiIcon name="bot" :size="13" /> MCP 令牌</RLink>
+            <RLink to="/download" class="docs-quick-btn" active-class=""><UiIcon name="download" :size="13" /> 下载页</RLink>
+          </div>
           <div class="docs-search">
             <UiIcon name="search" :size="15" />
-            <input ref="searchEl" v-model="q" type="search" placeholder="搜索文档" spellcheck="false" aria-label="搜索文档" @keydown.escape="q = ''" />
+            <input ref="searchEl" v-model="q" type="search" placeholder="搜索部署教程 / GM / 协议" spellcheck="false" aria-label="搜索文档" @keydown.escape="q = ''" />
             <kbd v-if="!q">Ctrl K</kbd>
             <button v-else type="button" class="docs-search__x" title="清空" @click="q = ''"><UiIcon name="x" :size="13" /></button>
           </div>
@@ -194,10 +207,10 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="docs-main">
-        <button type="button" class="docs-menu" @click="navOpen = !navOpen"><UiIcon name="menu" :size="16" /> 文档目录</button>
+        <button type="button" class="docs-menu" @click="navOpen = !navOpen"><UiIcon name="menu" :size="16" /> 私有部署与文档目录</button>
         <template v-if="doc">
           <div class="docs-crumb">
-            <RLink to="/docs" active-class="">文档中心</RLink><UiIcon name="chevronRight" :size="12" /><span>{{ meta?.group }}</span><UiIcon name="chevronRight" :size="12" /><b>{{ meta?.title }}</b>
+            <RLink to="/docs" active-class="">私有部署</RLink><UiIcon name="chevronRight" :size="12" /><span>{{ meta?.group }}</span><UiIcon name="chevronRight" :size="12" /><b>{{ meta?.title }}</b>
           </div>
           <article ref="article" class="md" @click="onArticleClick" v-html="doc.html"></article>
           <nav class="docs-pager">
@@ -209,7 +222,7 @@ onBeforeUnmount(() => {
         <div v-else class="docs-404">
           <div class="p-404__code" style="font-size: 72px">404</div>
           <p>没有这篇文档。</p>
-          <RLink to="/docs" class="p-btn" active-class="">返回文档首页</RLink>
+          <RLink to="/docs" class="p-btn" active-class="">返回私有部署首页</RLink>
         </div>
       </main>
 

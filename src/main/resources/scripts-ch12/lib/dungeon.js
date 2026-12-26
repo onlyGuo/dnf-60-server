@@ -173,12 +173,17 @@ function sendPartyInfo(s) {
     party.publish(p, 0, s.id);
     return;
   }
-  const w = writer().u16(1).u16(1).u8(0).u8(0).u8(0);
+  // 2011 CN A12 0:9 PARTY_INFO (IDA sub_441EB0):
+  //   u16 count(1) + u16 partyId(1) + u8 infoType(0)
+  //   + u8 titleIdx(0) + u32 titleLen(0) + u8 maxMembers(4) + u8 flag(0) + u16 dungeonIdx(0xFFFF) + u8 dungeonDiff(0)
+  //   + 4×(u16 actorId, u8 sex/state) + u8 leaderSeat(0) + u8 flag2(0)  = 29 bytes
+  const w = writer().u16(1).u16(1).u8(0)
+    .u8(0).u32(0).u8(4).u8(0).u16(0xFFFF).u8(0);
   for (let i = 0; i < 4; i++) {
-    if (i === 0) w.u16(P.actorId(s.ch.id)).u8(0);
-    else w.u16(0xFFFF).u8(0);
+    if (i === 0) w.u16(P.actorId(s.ch.id)).u8(1);
+    else w.u16(0xFFFF).u8(0xFF);
   }
-  w.u8(0);
+  w.u8(0).u8(0);
   s.notify(N.PARTY_INFO, w);
 }
 
@@ -276,11 +281,19 @@ function clearNamedTimer(s, name) {
   t[name] = 0;
 }
 
-/** C# StopDungeonRewardTimers：翻牌 3950ms、60s 自动回城、回城 1s。 */
+/** C# StopDungeonRewardTimers：翻牌 3950ms、60s 自动回城、回城 1s、死亡之塔结算。 */
 function stopRewardTimers(s) {
   clearNamedTimer(s, 'card');
   clearNamedTimer(s, 'eplpWait');
   clearNamedTimer(s, 'eplpReturn');
+  clearNamedTimer(s, 'towerSettle');
+  clearNamedTimer(s, 'towerReward');
+  clearNamedTimer(s, 'towerEplp');
+  clearNamedTimer(s, 'altarTick');
+  clearNamedTimer(s, 'altarDeath');
+  clearNamedTimer(s, 'altarItems');
+  clearNamedTimer(s, 'altarAward');
+  clearNamedTimer(s, 'altarReturn');
 }
 
 // ============================================================================
@@ -522,6 +535,44 @@ function buildA12TutorialInstance(def) {
   };
 }
 
+/** 2011 CN A12 地下城精英怪晋升（DNF60A12-Server data/map_entities.cpp ApplyDungeonChampions）。
+ *  读取 .dgn 的 [champion] 各难度数量（如 3 6 9 12 15），按公式 weighted = count * scale / 100、
+ *  threshold = weighted * 100 / (w * h) 将房间内普通怪物随机晋升为精英（role=1），
+ *  使 炉岩炭（#3171，[common champion drop item] 70%）正常掉落。 */
+function applyDungeonChampions(inst, def, diff) {
+  if (!inst || !def || !def.path) return;
+  try {
+    const raw = String(pvf.text(def.path) || '').replace(/\/\/[^\r\n]*/g, '');
+    const m = raw.match(/\[champion\]([\s\S]*?)(?:\r?\n\[|$)/i);
+    if (!m) return;
+    const counts = m[1].trim().split(/\s+/).map(Number).filter(n => isFinite(n) && n >= 0);
+    if (!counts.length) return;
+    const dIdx = Math.max(0, Math.min(counts.length - 1, diff | 0));
+    const configured = counts[dIdx];
+    if (!(configured > 0)) return;
+    const area = Math.max(1, (inst.gridWidth || 1) * (inst.gridHeight || 1));
+    const scale = [100, 150, 250, 500][Math.max(0, Math.min(3, diff | 0))];
+    const weighted = Math.floor(configured * scale / 100);
+    const threshold = Math.floor(weighted * 100 / area);
+    let promoted = 0;
+    for (const room of Array.from(inst.rooms || [])) {
+      if (room.isBossRoom || room.isStartRoom) continue;
+      if (util.random(0, 99) >= threshold) continue;
+      const cands = [];
+      for (const mob of Array.from(room.aliveMonsters || [])) {
+        if ((mob.role | 0) === 0 && !mob.isBoss()) cands.push(mob);
+      }
+      if (!cands.length) continue;
+      const pick = cands[util.random(0, cands.length - 1)];
+      pick.role = 1;
+      promoted++;
+    }
+    log.info('A12 champion promotion dungeon=' + def.id + ' diff=' + diff + ' cfg=' + configured + ' thr=' + threshold + '% promoted=' + promoted);
+  } catch (e) {
+    log.warn('A12 champion promotion failed:', String(e));
+  }
+}
+
 function enter(s, dungeonId, difficulty, mode) {
   const ch = s.ch;
   if (!ch || !dungeonId) return false;
@@ -541,6 +592,8 @@ function enter(s, dungeonId, difficulty, mode) {
     }
   }
   const def = pvf.dungeons.get(dungeonId);
+  const isTower = !!(def && def.isTower);
+  const isAltar = !!(def && def.isAltar);
   if (!tutorial) {
     const bad = entryCheck(s, def, diff, mode | 0);
     if (bad) {
@@ -550,17 +603,35 @@ function enter(s, dungeonId, difficulty, mode) {
       return false;
     }
   }
-  const inst = tutorial ? buildA12TutorialInstance(def) : pvf.dungeons.buildInstance(dungeonId, diff);
+  const tower = isTower ? require('tower') : null;
+  const inst = tutorial ? buildA12TutorialInstance(def)
+    : (isTower ? tower.buildRunInstance(dungeonId, def) : pvf.dungeons.buildInstance(dungeonId, diff));
   if (!inst) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(0x08));
     log.warn('未知副本', dungeonId);
     return false;
   }
+  if (!tutorial && !isTower && !isAltar) applyDungeonChampions(inst, def, diff);
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
 
   s.reply(P.C2S.SELECT_DUNGEON, writer().u8(1));
   stopRewardTimers(s);
   const d = newRun(s, inst, def, dungeonId, diff, mode | 0, tutorial);
+  if (isTower) {
+    d.usesFatigue = false;
+    d.towerFloor = 1;
+    d.towerTotal = inst.towerTotal;
+    d.towerMaps = inst.towerMaps;
+    d.towerStage = 0;
+  }
+  if (isAltar) {
+    d.usesFatigue = false;
+    d.altar = true;
+    d.altarMaxRounds = 15;
+    d.altarCompletedRounds = 0;
+    d.altarTotalMs = 0;
+    d.altarNextObjId = 100;
+  }
   s.data.dg = d;
   s.data.inDungeon = true;
   s.data.inSelect = false;
@@ -575,18 +646,36 @@ function enter(s, dungeonId, difficulty, mode) {
   s.notify(P.S2C.USER_STATE, writer().u8(1).u16(P.actorId(ch.id)).u8(1));
   sendPartyInfo(s);
   s.notify(N.HOST_INFO, writer().u8(d.hostSlot));
+  if (isTower) {
+    // 2011 CN A12 死亡之塔/迷妄之塔入场序列：0:3 → 0:9 → 0:26 → 0:154 (7字节) → 0:155 (第1层，无 0:27/0:28/0:29)
+    if (ticketRows.length) require('inventory').sendDelta(s, ticketRows);
+    s.notify(tower.N_TOWER_INFO, tower.buildTowerInfoBody(dungeonId, d.towerTotal));
+    const floor1 = inst.startRoom();
+    const seed = (d.startMs + 7919) >>> 0;
+    s.notify(tower.N_TOWER_FLOOR, tower.buildStartMapBody(1, seed, floor1));
+    sendStatsHideWeakness(s);
+    log.info('A12 进入塔副本', dungeonId, '总层数', d.towerTotal, '第1层地图', floor1 ? floor1.mapId : 0, '实体数', floor1 ? floor1.aliveMonsters.length : 0);
+    return true;
+  }
   const actors = p && party.memberCount(p) > 1 ? party.actors(p) : null;
   s.notify(N.SELECTION_INFO, selectionBody(s, actors));
-  const info = dungeonInfoBody(d);
-  s.notify(N.DUNGEON_INFO, info);
+  const info = isAltar ? require('altar').dungeonInfoBody(d) : dungeonInfoBody(d);
+  s.notify(isAltar ? require('altar').N_ALTAR_DUNGEON_INFO : N.DUNGEON_INFO, info);
   if (ticketRows.length) require('inventory').sendDelta(s, ticketRows);
 
   const start = inst.startRoom();
-  consumeRoomFatigue(s, start);
+  if (!isAltar) consumeRoomFatigue(s, start);
   if (start) {
     inst.currentX = start.x;
     inst.currentY = start.y;
-    s.notify(N.START_MAP, enterRoomBody(start));
+    if (isAltar) {
+      const altar = require('altar');
+      altar.loadRoom(s, start);
+      const seed = (d.startMs + start.mapId * 31) >>> 0;
+      s.notify(altar.N_ALTAR_START_MAP, altar.startMapBody(start, seed));
+    } else {
+      s.notify(N.START_MAP, enterRoomBody(start));
+    }
   }
   if (!tutorial && dungeonId > 0 && dungeonId < 10000 && !ch.dungeons.has(dungeonId)) {
     ch.dungeons.put([dungeonId], { maxDifficulty: 0 });
@@ -794,6 +883,10 @@ function moveRoom(s, x, y, fromSid) {
     s.reply(P.C2S.MOVE_MAP, writer().u8(0).u8(19));
     return;
   }
+  if (d.tower) {
+    require('tower').moveNextFloor(s);
+    return;
+  }
   const inst = d.inst;
   const room = inst.room(x, y);
   const cur = inst.currentRoom();
@@ -806,10 +899,18 @@ function moveRoom(s, x, y, fromSid) {
   d.drops = {};
   inst.currentX = room.x;
   inst.currentY = room.y;
-  consumeRoomFatigue(s, room);
+  if (!d.altar) consumeRoomFatigue(s, room);
   const host = hostSlot(s);
   s.notify(N.HOST_INFO, writer().u8(host));
   s.reply(P.C2S.MOVE_MAP, writer().u8(1));
+  if (d.altar) {
+    const altar = require('altar');
+    altar.loadRoom(s, room);
+    const seed = (d.startMs + room.x * 7919 + room.mapId * 31) >>> 0;
+    s.notify(altar.N_ALTAR_START_MAP, altar.startMapBody(room, seed));
+    log.info('A12 祭坛换房 ->', room.x, room.y, 'mapId', room.mapId);
+    return;
+  }
   const body = enterRoomBody(room);
   s.notify(N.START_MAP, body);
   log.info('A12 MOVE_MAP ->', room.x, room.y, 'mapId', room.mapId, 'mobs', room.aliveMonsters.length);
@@ -874,6 +975,7 @@ function endRun(s) {
   s.data.inSelect = false;
   if (d) d.active = false;
   s.data.dg = null;
+  try { return require('inventory').clearTowerItems(s, false); } catch (e) { return 0; }
 }
 
 /**
@@ -977,7 +1079,8 @@ function afterClear(s, action, cmd) {
     for (const sid of d.followers) server.post(sid, 'dungeon', 'leaderLeft');
   }
   if (cmd === 0 || cmd === 1) {
-    endRun(s);
+    const clearedTower = endRun(s);
+    if (clearedTower > 0) require('inventory').sendFull(s);
     if (cmd === 1) {
       s.data.afterClearSelectOpened = false;
       setNamedTimer(s, 'afterClear', () => {

@@ -73,7 +73,7 @@ const skillUrl = computed(() => {
 const KINDS = { read: { label: '只读', type: 'success' }, write: { label: '写', type: 'warning' }, danger: { label: '危险', type: 'danger' } }
 const PERM_OPTIONS = [
   { value: 'readonly', label: '只读 readonly', icon: 'eye', desc: '只能调用只读工具（含只读 SQL），在控制器中等同 GM。适合日常巡检与排查' },
-  { value: 'full', label: '完全 full', icon: 'zap', tone: 'danger', desc: '可调用全部 87 个工具，等同超级管理员。建议设置有效期' },
+  { value: 'full', label: '完全 full', icon: 'zap', tone: 'danger', desc: '可调用全部 89 个工具，等同超级管理员。建议设置有效期' },
 ]
 const EXPIRE_PRESETS = [{ label: '7 天', v: 7 }, { label: '30 天', v: 30 }, { label: '90 天', v: 90 }, { label: '1 年', v: 365 }, { label: '永不过期', v: null }]
 const NAME_RE = /^[\p{L}\p{N}_.-]{1,28}$/u
@@ -160,6 +160,7 @@ curl -s $URL -H "Authorization: Bearer $TOKEN" -H "Mcp-Session-Id: $SID" -H "Con
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"server_status","arguments":{}}}'`
 })
 const revealClaude = computed(() => String(ex.value.claudeCode || '').replaceAll('<token>', reveal.token))
+const revealGeneric = computed(() => String(ex.value.generic || '').replaceAll('<token>', reveal.token))
 
 // ---------------- 工具清单 ----------------
 const toolQ = ref('')
@@ -180,7 +181,7 @@ const openTool = ref('')
   <div class="page-head">
     <div class="page-head__main">
       <div class="page-title">MCP / Agent</div>
-      <div class="page-desc">内置 MCP（Model Context Protocol）服务，Claude Code、Cursor 等 AI Agent 用令牌接入后即可管理整个服务器。所有写操作以 <code>mcp:</code>+令牌名 记入审计日志。</div>
+      <div class="page-desc">内置 MCP（Model Context Protocol）服务，豆包、Workbuddy、Claude Code、Cursor 等 AI Agent 用令牌接入后即可直接用自然语言管理整个服务器与 GM 操作。所有写操作以 <code>mcp:</code>+令牌名 记入审计日志。</div>
     </div>
     <div class="page-actions">
       <UiButton icon="book" @click="router.push('/docs/mcp')">接入文档</UiButton>
@@ -257,7 +258,7 @@ const openTool = ref('')
       <UiCard title="Cursor" icon="code" desc="~/.cursor/mcp.json 或项目 .cursor/mcp.json">
         <CodeBlock :code="fill(ex.cursor)" label="mcp.json" />
       </UiCard>
-      <UiCard title="通用（Streamable HTTP）" icon="plug" desc="VS Code、Claude Desktop 远程服务器等">
+      <UiCard title="豆包 / Workbuddy / 通用（Streamable HTTP）" icon="plug" desc="豆包桌面端、Workbuddy、VS Code、Claude Desktop 等">
         <CodeBlock :code="fill(ex.generic)" label="json" />
         <div class="muted small mt-8">只支持 stdio 的客户端可以用 <code>npx mcp-remote {{ info?.endpoint || '…/mcp' }} --header "Authorization: Bearer …"</code> 之类的桥接工具。</div>
       </UiCard>
@@ -342,7 +343,7 @@ const openTool = ref('')
         <ol class="mcp-steps">
           <li>下载并解压 <code>agent-skill.zip</code>，得到 <code>dnf60-server-admin/</code> 目录（含 <code>SKILL.md</code>、<code>references/</code>、<code>scripts/</code>）。</li>
           <li>放到个人技能目录 <code>~/.claude/skills/</code>（所有项目可用），或项目的 <code>.claude/skills/</code>（随仓库共享）。</li>
-          <li>按「客户端配置」添加 MCP 服务 <code>dnf60</code>，重启 Claude Code。技能在你提到这台 DNF 私服的运维任务时自动启用。</li>
+          <li>按「客户端配置」添加 MCP 服务 <code>dnf60</code>，重启 Claude Code。技能在你提到这台 DNF 服务器的运维任务时自动启用。</li>
         </ol>
         <CodeBlock label="Windows PowerShell" :code="`Invoke-WebRequest ${skillUrl} -OutFile agent-skill.zip\nExpand-Archive agent-skill.zip -DestinationPath $env:USERPROFILE\\.claude\\skills -Force`" />
         <CodeBlock class="mt-8" label="macOS / Linux" :code="`curl -fsSLo /tmp/agent-skill.zip ${skillUrl}\nmkdir -p ~/.claude/skills && unzip -o /tmp/agent-skill.zip -d ~/.claude/skills`" />
@@ -404,7 +405,9 @@ const openTool = ref('')
         <code>{{ reveal.token }}</code>
         <UiButton :type="reveal.copied ? 'success' : 'primary'" :icon="reveal.copied ? 'check' : 'copy'" @click="copyToken">{{ reveal.copied ? '已复制' : '复制令牌' }}</UiButton>
       </div>
-      <div class="form-section mt-16">带令牌的 Claude Code 命令</div>
+      <div class="form-section mt-16">带令牌的豆包 / Workbuddy / 通用 JSON 配置</div>
+      <CodeBlock :code="revealGeneric" label="json" />
+      <div class="form-section mt-12">带令牌的 Claude Code 命令</div>
       <CodeBlock :code="revealClaude" label="bash / PowerShell" wrap />
     </div>
     <template #footer>

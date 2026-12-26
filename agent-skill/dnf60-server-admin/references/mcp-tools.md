@@ -1,6 +1,6 @@
 # MCP 工具参考
 
-由服务端 `tools/list` 生成后补充返回值与注意事项，共 87 个工具。工具名是英文 snake_case，参数按 JSON Schema 校验：
+由服务端 `tools/list` 生成后补充返回值与注意事项，共 89 个工具。工具名是英文 snake_case，参数按 JSON Schema 校验：
 类型不符、缺少必填参数、出现未知参数都会返回 JSON-RPC 错误 -32602；业务失败返回 `isError: true` 与中文原因。
 
 标记：**只读**（readonly 令牌可用）、**写**（需要 full 令牌）、**⚠**（destructiveHint：踢人、删除、任意代码/SQL）、**✔**（必须传 `confirm: true`）。
@@ -99,6 +99,18 @@
 **返回**：{total, items[{id, operator, action, target, detail, ip, created_at}]}，按 id 倒序。
 
 **注意**：MCP 操作人为 mcp:<令牌名>。
+
+### `list_crash_reports` 崩溃与诊断报告列表（只读）
+
+**用途**：分页查询客户端自动回传或玩家手动上传的崩溃与诊断报告（触发类型 VEH / 异常退出 / 启动补传 / 手动上传、客户端版本、账号、角色、异常摘要、上传时间与 IP）。
+
+**参数**：`limit`（1~200，默认 50）、`offset`（默认 0）、`q`（关键字过滤账号/角色/摘要/IP）、`trigger`（`veh` / `abnormal_exit` / `startup_pending` / `manual`）。
+
+### `get_crash_report` 崩溃报告详情（只读）
+
+**用途**：按报告 `id` 读取完整的 `plugins.log`（含 VEH 崩溃地址、模块偏移与寄存器堆栈）、自动解码后的 `DNF.trc` 客户端跟踪日志、`launcher.log` 与关键客户端文件 SHA-256 校验表。
+
+**参数**：`id`（integer，必填）。
 
 ## 服务器设置与频道
 

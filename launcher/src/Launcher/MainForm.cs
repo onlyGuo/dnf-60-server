@@ -302,6 +302,7 @@ namespace Dnf60.Launcher
                 return;
             }
             RefreshServerInfo(true);
+            CrashReporter.UploadPendingOnStartupAsync(Program.Root, ServerUrl, Log);
             statusTimer.Start();
             if (txtUser.Text.Length == 0) txtUser.Box.Focus();
             else if (txtPass.Text.Length == 0) txtPass.Box.Focus();
@@ -661,24 +662,43 @@ namespace Dnf60.Launcher
         {
             List<string> missing = Compat.MissingFiles(Program.Root);
             if (missing.Count > 0)
-                Log("警告：仍缺少 " + string.Join("、", missing.ToArray()) + "，游戏可能无法正常运行（服务器未提供这些文件）。");
+            {
+                Log("警告：缺少核心补丁文件：" + string.Join("、", missing.ToArray()));
+                int act = DarkDialog.Show(this, "核心补丁文件缺失（可能被杀软拦截）",
+                    "检测到以下运行必需的补丁文件缺失：\r\n  · " + string.Join("\r\n  · ", missing.ToArray()) + "\r\n\r\n" +
+                    "这通常是因为 Windows 安全中心（Defender）、火绒、360 等杀毒软件误删或隔离了补丁文件。" +
+                    "缺少这些文件会导致进入频道后无法显示/创建角色、无法退出或直接闪退。\r\n\r\n" +
+                    "请先将本游戏目录加入杀毒软件的「排除项 / 信任区」，再点击「重新下载修复」。",
+                    "重新下载修复", "仍要启动", "取消");
+                if (act == 0)
+                {
+                    fullVerifyNext = true;
+                    RunUpdate(true, delegate(bool ok)
+                    {
+                        if (ok) LoginAndLaunch(user, pass);
+                    });
+                    return;
+                }
+                if (act != 1) return;
+            }
             if (!File.Exists(cfg.ExePath))
             {
                 DarkDialog.Show(this, "无法启动", "找不到游戏程序：" + cfg.ExePath + "\r\n请检查「设置」中的游戏程序名，或执行更新补齐客户端。");
                 return;
             }
-            if (settings.CompatLayers)
+            if (Compat.EnsureDefaultWindowMode(Program.Root))
             {
-                // 兼容标志默认关闭；只有在设置中手动开启后才写入当前用户注册表
-                try
-                {
-                    string v = Compat.ApplyLayers(cfg.ExePath, true, settings.DisableFullscreenOpt);
-                    if (v != null) Log("兼容设置：" + v);
-                }
-                catch (Exception ex)
-                {
-                    Log("写入兼容设置失败：" + ex.Message);
-                }
+                Log("首次启动：已默认生成窗口模式配置（DNF_CHINA.cfg，可在游戏内系统设置切换全屏）。");
+            }
+            try
+            {
+                // 开启时写入 HIGHDPIAWARE；关闭时若无本登录器写过的旧标志（含残留的 DISABLEDXMAXIMIZEDWINDOWEDMODE）则不写注册表，有则自动清理
+                string v = Compat.ApplyLayers(cfg.ExePath, settings.CompatLayers);
+                if (settings.CompatLayers && v != null) Log("兼容设置：" + v);
+            }
+            catch (Exception ex)
+            {
+                Log("写入兼容设置失败：" + ex.Message);
             }
             if (settings.WindowHint)
             {
@@ -715,7 +735,7 @@ namespace Dnf60.Launcher
                     return;
                 }
                 Log("登录成功：" + Json.Str(r, "username", user) + "，连接 " + Json.Str(r, "host", "") + ":" + Json.Str(r, "port", ""));
-                Launch(args);
+                Launch(args, Json.Str(r, "username", user));
             }, delegate(Exception ex)
             {
                 SetBusy(false);
@@ -726,14 +746,17 @@ namespace Dnf60.Launcher
             });
         }
 
-        private void Launch(string args)
+        private void Launch(string args, string username)
         {
+            DateTime launchUtc = DateTime.UtcNow;
+            CrashReporter.RecordLaunch(Program.Root, cfg.Exe, username, ServerUrl, launchUtc);
+            Process proc = null;
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo(cfg.ExePath, args);
                 psi.WorkingDirectory = Program.Root;
                 psi.UseShellExecute = true;
-                Process.Start(psi);
+                proc = Process.Start(psi);
                 lblStage.Text = "游戏已启动";
                 Log("已启动 " + cfg.Exe);
             }
@@ -743,8 +766,16 @@ namespace Dnf60.Launcher
                 DarkDialog.Show(this, "启动失败", "无法启动游戏：" + ex.Message);
                 return;
             }
-            if (settings.AfterLaunch == "close") Close();
-            else if (settings.AfterLaunch == "minimize") WindowState = FormWindowState.Minimized;
+            if (settings.AfterLaunch == "close")
+            {
+                if (proc != null) { try { proc.Dispose(); } catch { } }
+                Close();
+            }
+            else
+            {
+                CrashReporter.WatchGameExitAsync(Program.Root, cfg.ExePath, proc, launchUtc, username, ServerUrl, Log);
+                if (settings.AfterLaunch == "minimize") WindowState = FormWindowState.Minimized;
+            }
         }
 
         // ------------------------------------------------------------------ 其他按钮
@@ -773,7 +804,7 @@ namespace Dnf60.Launcher
                 try
                 {
                     // 开启时写入；关闭时仅移除本登录器以前写入的标志（没有则不访问注册表写入）
-                    if (File.Exists(cfg.ExePath)) Compat.ApplyLayers(cfg.ExePath, settings.CompatLayers, settings.DisableFullscreenOpt);
+                    if (File.Exists(cfg.ExePath)) Compat.ApplyLayers(cfg.ExePath, settings.CompatLayers);
                 }
                 catch (Exception ex) { Log("写入兼容设置失败：" + ex.Message); }
                 if (serverChanged)
@@ -783,12 +814,48 @@ namespace Dnf60.Launcher
                     RefreshServerInfo(false);
                 }
                 if (f.CleanPartsRequested) CleanParts();
+                else if (f.UploadDiagRequested) UploadDiagnostics();
                 else if (f.FullVerifyRequested)
                 {
                     fullVerifyNext = true;
                     RunUpdate(true, null);
                 }
             }
+        }
+
+        private void UploadDiagnostics()
+        {
+            if (ServerUrl.Length == 0 && !AskServerUrl()) return;
+            SetBusy(true);
+            lblStage.Text = "正在收集并上传诊断日志…";
+            bar.Indeterminate = true;
+            string user = txtUser.Text.Trim();
+            if (user.Length == 0) user = settings.Username;
+            string server = ServerUrl;
+            string exe = cfg.Exe;
+            RunTask(delegate
+            {
+                long id;
+                string err;
+                if (!CrashReporter.UploadManual(Program.Root, server, user, exe, out id, out err))
+                    throw new IOException(err ?? "上传失败");
+                return id;
+            }, delegate(object o)
+            {
+                SetBusy(false);
+                bar.Indeterminate = false;
+                long id = (long)o;
+                lblStage.Text = "诊断日志已上传（#" + id + "）";
+                Log("诊断日志已上传到服务器，编号 #" + id);
+                DarkDialog.Show(this, "上传成功", "客户端诊断日志（含 plugins.log、DNF.trc、launcher.log 与核心文件校验）已上传到服务器。\r\n\r\n报告编号：#" + id + "\r\n可将该编号告知管理员进行排查。");
+            }, delegate(Exception ex)
+            {
+                SetBusy(false);
+                bar.Indeterminate = false;
+                lblStage.Text = "上传诊断日志失败：" + ex.Message;
+                Log("上传诊断日志失败：" + ex.Message);
+                DarkDialog.Show(this, "上传失败", "无法上传诊断日志：" + ex.Message);
+            });
         }
 
         private void CleanParts()

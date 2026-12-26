@@ -84,6 +84,11 @@ function use(s, slot, wire) {
   if (!r.valid || Number(s.ch.level) < r.minLevel) return { ok: false };
   const dungeon = P.inDungeon(s);
   if (r.townEffect ? dungeon : !dungeon) return { ok: false };
+  // 塔内临时消耗品（6500..6999）只能在死亡之塔/迷妄之塔中使用
+  if (I.isTowerItem && I.isTowerItem(row.itemId)) {
+    const dg = s.data && s.data.dg;
+    if (!(dungeon && dg && dg.tower)) return { ok: false };
+  }
   const key = r.hasCoolGroup ? 'g' + r.coolGroup : 'i' + row.itemId;
   const cool = s.data.itemCool || (s.data.itemCool = {});
   const now = server.now;

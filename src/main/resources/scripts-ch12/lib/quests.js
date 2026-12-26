@@ -238,27 +238,33 @@ function consumeKillCredit(s, questId, flag, cur) {
 function huntKill(s, monsterId, dungeonId, difficulty, enemyType) {
   const ch = s.ch;
   const out = [];
-  if (!ch || (enemyType != null && enemyType !== 1)) return out;
+  const et = enemyType == null ? 1 : (enemyType | 0);
+  if (!ch || (et !== 1 && et !== 2)) return out;
   for (const r of activeRows(ch)) {
     const q = pvf.quests.get(r.questId);
     if (!q) continue;
     const t = String(q.questType || '').toLowerCase();
-    if (t.indexOf('hunt monster') < 0) continue;
+    const isHuntMonster = t.indexOf('hunt monster') >= 0;
+    const isHuntEnemy = t.indexOf('hunt enemy') >= 0;
+    if (!isHuntMonster && !isHuntEnemy) continue;
+    if (isHuntMonster && et !== 1) continue;
+    const width = isHuntEnemy ? 5 : 4;
     const data = Array.from(q.intData);
     let progressNow = Number(r.progress) >>> 0;
     if (!progressNow) continue;
     let changed = false;
-    for (let i = 0; i + 3 < data.length && i / 4 < 3; i += 4) {
+    for (let i = 0; i + width - 1 < data.length && i / width < 3; i += width) {
       if (data[i] !== -1 && data[i] !== dungeonId) continue;
       if (data[i + 1] !== -1 && difficulty < data[i + 1]) continue;
       if (data[i + 2] !== monsterId) continue;
-      const shift = 9 * (i / 4);
+      if (isHuntEnemy && data[i + 3] !== et) continue;
+      const shift = 9 * (i / width);
       if (((progressNow >>> shift) & 0x1FF) > 0) {
         progressNow -= (1 << shift);
         changed = true;
         if (!s.data.questKillCredit) s.data.questKillCredit = {};
         const c = s.data.questKillCredit[r.questId] || (s.data.questKillCredit[r.questId] = [0, 0, 0]);
-        c[i / 4]++;
+        c[i / width]++;
       }
     }
     if (changed) {

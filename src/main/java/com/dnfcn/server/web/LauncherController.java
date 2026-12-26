@@ -2,6 +2,7 @@ package com.dnfcn.server.web;
 
 import com.dnfcn.server.auth.AuthService;
 import com.dnfcn.server.config.ServerConfigService;
+import com.dnfcn.server.log.CrashReportService;
 import com.dnfcn.server.script.ScriptStore;
 import com.dnfcn.server.update.GameFileService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,12 +36,15 @@ public class LauncherController {
     private final ServerConfigService config;
     private final GameFileService files;
     private final ScriptStore store;
+    private final CrashReportService crashes;
 
-    public LauncherController(AuthService auth, ServerConfigService config, GameFileService files, ScriptStore store) {
+    public LauncherController(AuthService auth, ServerConfigService config, GameFileService files, ScriptStore store,
+                              CrashReportService crashes) {
         this.auth = auth;
         this.config = config;
         this.files = files;
         this.store = store;
+        this.crashes = crashes;
     }
 
     public record LoginReq(String username, String password) {}
@@ -113,6 +117,12 @@ public class LauncherController {
             total += d.size();
         }
         return Map.of("version", files.manifestVersion(), "count", out.size(), "totalSize", total, "files", out);
+    }
+
+    /** 客户端崩溃或诊断日志上报（无需登录，按 IP 限流）。 */
+    @PostMapping("/api/launcher/crash-report")
+    public Map<String, Object> crashReport(@RequestBody CrashReportService.SubmitReq r, HttpServletRequest req) {
+        return crashes.submit(r, ApiSupport.clientIp(req));
     }
 
     @GetMapping("/api/update/file")

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ClientPatchServiceTest {
 
     private static final Path REPO_PATCH = Path.of(System.getProperty("user.dir"), "client-patch");
+    private static final Path REPO_PATCH_CH12 = Path.of(System.getProperty("user.dir"), "client-patch-ch12");
 
     private static void writeManifest(Path dir, String... pathsAndContents) throws Exception {
         StringBuilder files = new StringBuilder();
@@ -126,6 +127,20 @@ class ClientPatchServiceTest {
         boolean hasNetfix = false;
         for (JsonNode f : root.path("files")) if (f.path("path").asString().contains("netfix")) hasNetfix = true;
         assertFalse(hasNetfix, "netfix.dll 已废弃，不应在补丁清单里");
+    }
+
+    @Test
+    void repositoryCh12PatchDirectoryIsConsistent() throws Exception {
+        Path mf = REPO_PATCH_CH12.resolve("manifest.json");
+        assertTrue(Files.isRegularFile(mf), "缺少 client-patch-ch12/manifest.json");
+        JsonNode root = JsonMapper.builder().build().readTree(Files.readString(mf));
+        assertTrue(root.path("files").size() >= 9, "ch12 补丁文件数量不对");
+        for (JsonNode f : root.path("files")) {
+            Path p = REPO_PATCH_CH12.resolve(f.path("path").asString());
+            assertTrue(Files.isRegularFile(p), "缺少 " + p);
+            assertEquals(f.path("size").asLong(), Files.size(p), p + " 大小与清单不符");
+            assertEquals(f.path("sha256").asString(), GameFileService.sha256(p), p + " 哈希与清单不符，请运行 client-patch-ch12/make-manifest.ps1");
+        }
     }
 
     /** DNF_test.exe 必须去掉「强制 connect 到 127.0.0.1」的调试补丁，否则服务端不在本机时客户端连不上。 */

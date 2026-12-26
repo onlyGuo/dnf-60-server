@@ -136,12 +136,12 @@ function syncAccount(s) {
 }
 
 /**
- * 构造系统公告 0:12（C# SC_CHAT 格式：u8 类型 + u16 发送者 + u32 长度 + GBK 文本；类型 0、发送者 0 表示系统，取自 A12 sendChat）。
+ * 构造系统公告 0:12（2011 国服 A12 DNF.exe sub_4436A0：u8 类型 + u16 发送者 + u8 服务器组 + u32 长度 + GBK 文本；类型 0、发送者 0 表示系统）。
  * @param {string} message
  * @returns {PacketWriter}
  */
 function noticeBody(message) {
-  return writer().u8(0).u16(0).lenStr(String(message || ''));
+  return writer().u8(0).u16(0).u8(1).lenStr(String(message || ''));
 }
 
 /**

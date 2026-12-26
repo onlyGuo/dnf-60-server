@@ -213,6 +213,7 @@ public class PatchService {
     public void writeFullZip(OutputStream out) throws IOException {
         try (ZipOutputStream zos = new ZipOutputStream(nonClosing(out), StandardCharsets.UTF_8)) {
             for (GameFileService.FileEntry e : patchFiles()) {
+                if (LAUNCHER.equalsIgnoreCase(e.path())) continue;
                 Path f = files.resolve(e.path());
                 if (!Files.isRegularFile(f)) continue;
                 zos.putNextEntry(new ZipEntry(e.path()));

@@ -3,7 +3,7 @@
 // 这里按 docs/MCP.md 第 7 节的分组整理；不在表中的工具归入「其他」。
 
 export const TOOL_GROUPS = [
-  { key: 'status', label: '状态与审计', icon: 'activity', tools: ['server_status', 'list_sessions', 'kick_session', 'broadcast_message', 'get_logs', 'get_audit_log'] },
+  { key: 'status', label: '状态与审计', icon: 'activity', tools: ['server_status', 'list_sessions', 'kick_session', 'broadcast_message', 'get_logs', 'get_audit_log', 'list_crash_reports', 'get_crash_report'] },
   { key: 'server', label: '服务器设置与频道', icon: 'radio', tools: ['get_server_settings', 'update_server_settings', 'resolve_ddns', 'list_channels', 'create_channel', 'update_channel', 'delete_channel', 'start_channel', 'stop_channel', 'restart_channel'] },
   { key: 'account', label: '账号', icon: 'users', tools: ['list_accounts', 'get_account', 'create_account', 'update_account', 'reset_account_password', 'kick_account', 'delete_account'] },
   { key: 'character', label: '角色', icon: 'sword', tools: ['list_characters', 'get_character', 'update_character', 'give_item', 'remove_item', 'complete_quest', 'send_mail', 'gm_action', 'kick_character', 'delete_character', 'restore_character'] },

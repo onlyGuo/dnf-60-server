@@ -1,17 +1,17 @@
 ---
 name: dnf60-server-admin
-description: 通过 MCP 服务（dnf60）管理 DNF 国服 60 版本私服（Java 服务端）。当用户要查看或处理这台 DNF 60 私服的运行状态、在线玩家、实时日志、服务器对外地址/DDNS、频道启停，管理账号（封禁、点券、密码）与角色（存档、补发物品、任务、邮件），编写或热更新 JS 协议脚本、补未实现协议，查询或修改 MySQL 数据库，管理客户端更新文件，编辑 Script.pvf（物品属性等）并一键应用，或排查玩家无法登录、掉线、物品异常等问题时使用本技能。
+description: 通过 MCP 服务（dnf60）管理 DNF 国服 60 版本服务器（Java 服务端）。当用户要查看或处理这台 DNF 60 服务器的运行状态、在线玩家、实时日志、服务器对外地址/DDNS、频道启停，管理账号（封禁、点券、密码）与角色（存档、补发物品、任务、邮件），编写或热更新 JS 协议脚本、补未实现协议，查询或修改 MySQL 数据库，管理客户端更新文件，编辑 Script.pvf（物品属性等）并一键应用，或排查玩家无法登录、掉线、物品异常等问题时使用本技能。
 ---
 
-# DNF 60 私服管理
+# DNF 60 服务器管理
 
-本技能指导你通过 `dnf60` MCP 服务管理一台 DNF 国服 60 版本私服。服务端用 Java 实现网络、存档、PVF 与 Web，**协议逻辑全部是可热更新的 JS 脚本**。所有 MCP 写操作都会以 `mcp:<令牌名>` 记入审计日志。
+本技能指导你通过 `dnf60` MCP 服务管理一台 DNF 国服 60 版本服务器。服务端用 Java 实现网络、存档、PVF 与 Web，**协议逻辑全部是可热更新的 JS 脚本**。所有 MCP 写操作都会以 `mcp:<令牌名>` 记入审计日志。
 
 ## 1. 连接
 
 - 端点：`<对外 Web 地址>/mcp`（如 `http://dnf.example.com:8080/mcp`），Streamable HTTP，JSON-RPC 2.0。
-- 鉴权：请求头 `Authorization: Bearer <MCP 令牌>`。令牌由超级管理员在控制台创建：`readonly` 只能调用只读工具，`full` 可调用全部工具。
-- Claude Code：`claude mcp add --transport http dnf60 <端点> --header "Authorization: Bearer <令牌>"`。
+- 鉴权：请求头 `Authorization: Bearer <MCP 令牌>`。令牌由超级管理员在控制台 `/admin/mcp` 创建：`readonly` 只能调用只读工具，`full` 可调用全部 89 个工具。
+- 支持客户端：**豆包**、**Workbuddy**、**Cursor**、**Claude Code**（`claude mcp add --transport http dnf60 <端点> --header "Authorization: Bearer <令牌>"`）等所有支持 Streamable HTTP MCP 的客户端。
 - 连接后先调用 `server_status` 确认连通；调用写工具返回「权限不足：当前 MCP 令牌是只读权限」时，告诉用户需要 full 令牌，不要尝试绕过。
 - 没有 MCP 客户端时，可以用 `scripts/mcp.sh` / `scripts/mcp.ps1`（curl / PowerShell）直接调用。
 
@@ -19,7 +19,7 @@ description: 通过 MCP 服务（dnf60）管理 DNF 国服 60 版本私服（Jav
 
 | 领域 | 主要工具 |
 |---|---|
-| 状态 | `server_status`、`list_sessions`、`get_logs`、`get_audit_log`、`kick_session`、`broadcast_message` |
+| 状态与崩溃诊断 | `server_status`、`list_sessions`、`get_logs`、`get_audit_log`、`list_crash_reports`、`get_crash_report`、`kick_session`、`broadcast_message` |
 | 服务器配置 | `get_server_settings`、`update_server_settings`、`resolve_ddns`、`list_channels`、`create_channel` / `update_channel` / `delete_channel`、`start_channel` / `stop_channel` / `restart_channel` |
 | 账号 | `list_accounts`、`get_account`、`create_account`、`update_account`、`reset_account_password`、`kick_account`、`delete_account` |
 | 角色 | `list_characters`、`get_character`、`update_character`、`give_item`、`remove_item`、`complete_quest`、`send_mail`、`gm_action`、`kick_character`、`delete_character`、`restore_character` |

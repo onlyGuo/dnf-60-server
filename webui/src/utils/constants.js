@@ -56,7 +56,7 @@ export const SCRIPT_KINDS = { PROTOCOL: '协议', LIBRARY: '公共库', EVENT: '
 export const SCRIPT_SCOPES = { CHANNEL: '频道', BRIDGE: '网关', UDP: 'UDP' }
 
 export const LOG_LEVELS = ['DEBUG', 'INFO', 'WARN', 'ERROR']
-export const LOG_CATEGORIES = { packet: '数据包', script: '脚本', system: '系统', gm: 'GM' }
+export const LOG_CATEGORIES = { packet: '数据包', script: '脚本', system: '系统', gm: 'GM', crash: '崩溃上报' }
 
 export const FILE_CATEGORIES = {
   resource: '普通资源',

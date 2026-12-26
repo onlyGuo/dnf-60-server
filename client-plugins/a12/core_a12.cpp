@@ -5,7 +5,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <string>
-#include "..\include\dnf_plugin_api.h"
+#include "..\..\地下城与勇士\client-plugins\include\dnf_plugin_api.h"
 #include "minhook\include\MinHook.h"
 
 // ============================================================================
@@ -21,7 +21,58 @@ static CRITICAL_SECTION g_cs;
 static HMODULE g_hSelf = NULL;
 static std::wstring g_pluginsDir;
 static HWND g_gameHwnd = NULL;
+static void __cdecl HostLog(const char* fmt, ...);
 static volatile LONG g_vehLogged = 0;
+static volatile LONG g_crashUploaderSpawned = 0;
+static volatile LONG g_hook1BBB5A0Logged = 0;
+
+static BOOL SafeReadDword(uintptr_t addr, DWORD* out) {
+    if (!out || addr < 0x10000 || addr > 0x7FFFFFF0) return FALSE;
+    __try {
+        *out = *(const DWORD*)addr;
+        return TRUE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return FALSE;
+    }
+}
+
+// Unpacked 2011 CN A12 DNF.exe calls the TVMP skill-check observer sub_1BBB5A0(a1)
+// (void __cdecl, 1 caller at 0x01B05878 -> sub_1BBDB88(v2, v6) -> sub_1B598BA ->
+// sub_38C4410 -> sub_1B69032(edx, out) -> 0x01B08900).
+// In the unpacked dump, TVMP globals (0x01BEC890/0x01BEC898/0x01BEB450/...) are zeroed
+// and sub_1B69032 receives an unmapped 0x88xxxxxx/0x8Cxxxxxx pointer (e.g. 0x8C04CE00),
+// crashing deterministically at DNF.exe+0x1708900 (0x01B08900) on skills like BBQ (14) and 39.
+// Bypassing this void TVMP observer avoids the crash without touching ordinary game code.
+static void (__cdecl *o_sub_1BBB5A0)(const BYTE*) = NULL;
+static void __cdecl h_sub_1BBB5A0(const BYTE* a1) {
+    if (InterlockedIncrement(&g_hook1BBB5A0Logged) <= 16 && a1) {
+        WORD v5 = 0, v3 = 0;
+        BYTE v2 = 0, v6 = 0;
+        __try {
+            v5 = *(const WORD*)(a1 + 7);
+            v3 = *(const WORD*)(a1 + 9);
+            v2 = *(const BYTE*)(a1 + 11);
+            v6 = *(const BYTE*)(a1 + 12);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        HostLog("[core-a12][tvmp] Bypassed sub_1BBB5A0(a1=%p) v5=%u v3=%u v2=%u v6=%u",
+            a1, (unsigned)v5, (unsigned)v3, (unsigned)v2, (unsigned)v6);
+    }
+    return;
+}
+
+static void InstallDiagHooks(HMODULE hExe) {
+    if ((uintptr_t)hExe != 0x00400000) return;
+    BYTE sig[6] = { 0 };
+    MEMORY_BASIC_INFORMATION mbi = { 0 };
+    if (!VirtualQuery((void*)0x01BBB5A0, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return;
+    memcpy(sig, (const void*)0x01BBB5A0, 6);
+    if (sig[0] == 0x55 && sig[1] == 0x8B && sig[2] == 0xEC && sig[3] == 0x83 && sig[4] == 0xEC && sig[5] == 0x18) {
+        if (MH_CreateHook((void*)0x01BBB5A0, (void*)h_sub_1BBB5A0, (void**)&o_sub_1BBB5A0) == MH_OK &&
+            MH_EnableHook((void*)0x01BBB5A0) == MH_OK) {
+            HostLog("[core-a12][tvmp] Installed bypass hook on unpacked TVMP observer sub_1BBB5A0");
+        }
+    }
+}
 
 static void InitPluginsDir(HMODULE hSelf) {
     wchar_t path[MAX_PATH] = { 0 };
@@ -356,6 +407,8 @@ static LONG CALLBACK A12VectoredLogger(EXCEPTION_POINTERS* ep) {
             (unsigned long)info0, (unsigned long)info1,
             (unsigned long)c->Eax, (unsigned long)c->Ebx, (unsigned long)c->Ecx, (unsigned long)c->Edx,
             (unsigned long)c->Esi, (unsigned long)c->Edi, (unsigned long)c->Ebp, (unsigned long)c->Esp);
+        char framesBuf[1024] = { 0 };
+        size_t framesPos = 0;
         uintptr_t ebp = (uintptr_t)c->Ebp;
         for (int f = 0; f < 8; ++f) {
             if (ebp < 0x10000 || ebp > 0x7FFF0000 || (ebp & 3)) break;
@@ -366,8 +419,109 @@ static LONG CALLBACK A12VectoredLogger(EXCEPTION_POINTERS* ep) {
             char floc[MAX_PATH + 32] = { 0 };
             FormatModuleOffset((const void*)retAddr, floc, sizeof(floc));
             HostLog("[core-a12][VEH]   frame[%d] ret=%s (0x%08lX)", f, floc, (unsigned long)retAddr);
+            int fn = _snprintf(framesBuf + framesPos, sizeof(framesBuf) - framesPos,
+                "frame[%d]=%s (0x%08lX)\r\n", f, floc, (unsigned long)retAddr);
+            if (fn > 0 && framesPos + (size_t)fn < sizeof(framesBuf)) framesPos += (size_t)fn;
             if (nextEbp <= ebp) break;
             ebp = nextEbp;
+        }
+        if (InterlockedCompareExchange(&g_crashUploaderSpawned, 1, 0) == 0) {
+            wchar_t gameRoot[MAX_PATH] = { 0 };
+            if (GetModuleFileNameW(NULL, gameRoot, MAX_PATH) > 0) {
+                wchar_t* slash = NULL;
+                for (wchar_t* p = gameRoot; *p; ++p) {
+                    if (*p == L'\\' || *p == L'/') slash = p;
+                }
+                if (slash) {
+                    *slash = L'\0';
+                    SYSTEMTIME st;
+                    GetLocalTime(&st);
+                    DWORD pid = GetCurrentProcessId();
+                    wchar_t pendingPath[MAX_PATH + 48] = { 0 };
+                    _snwprintf(pendingPath, MAX_PATH + 47, L"%s\\plugins\\crash_pending.log", gameRoot);
+                    char pendingBuf[2048] = { 0 };
+                    int pn = _snprintf(pendingBuf, sizeof(pendingBuf) - 1,
+                        "time=%04u-%02u-%02u %02u:%02u:%02u.%03u\r\n"
+                        "pid=%lu\r\n"
+                        "code=0x%08lX\r\n"
+                        "at=%s\r\n"
+                        "addr=0x%p\r\n"
+                        "info0=0x%lX info1=0x%lX\r\n"
+                        "regs=eax=%08lX ebx=%08lX ecx=%08lX edx=%08lX esi=%08lX edi=%08lX ebp=%08lX esp=%08lX\r\n"
+                        "%s",
+                        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+                        (unsigned long)pid, (unsigned long)code, loc, ep->ExceptionRecord->ExceptionAddress,
+                        (unsigned long)info0, (unsigned long)info1,
+                        (unsigned long)c->Eax, (unsigned long)c->Ebx, (unsigned long)c->Ecx, (unsigned long)c->Edx,
+                        (unsigned long)c->Esi, (unsigned long)c->Edi, (unsigned long)c->Ebp, (unsigned long)c->Esp,
+                        framesBuf);
+                    if (pn > 0) {
+                        HANDLE hf = CreateFileW(pendingPath, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                        if (hf != INVALID_HANDLE_VALUE) {
+                            DWORD written = 0;
+                            WriteFile(hf, pendingBuf, (DWORD)pn, &written, NULL);
+                            FlushFileBuffers(hf);
+                            CloseHandle(hf);
+                        }
+                    }
+                    wchar_t launcherPath[MAX_PATH + 48] = { 0 };
+                    _snwprintf(launcherPath, MAX_PATH + 47, L"%s\\DNFLauncher.exe", gameRoot);
+                    DWORD attr = o_GetFileAttributesW ? o_GetFileAttributesW(launcherPath) : GetFileAttributesW(launcherPath);
+                    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                        wchar_t cmdLine[MAX_PATH + 128] = { 0 };
+                        _snwprintf(cmdLine, MAX_PATH + 127,
+                            L"\"%s\" --upload-crash --wait-pid=%lu --trigger=veh",
+                            launcherPath, (unsigned long)pid);
+                        STARTUPINFOW si;
+                        PROCESS_INFORMATION pi;
+                        ZeroMemory(&si, sizeof(si));
+                        ZeroMemory(&pi, sizeof(pi));
+                        si.cb = sizeof(si);
+                        if (CreateProcessW(launcherPath, cmdLine, NULL, NULL, FALSE,
+                                CREATE_NO_WINDOW, NULL, gameRoot, &si, &pi)) {
+                            CloseHandle(pi.hThread);
+                            CloseHandle(pi.hProcess);
+                            HostLog("[core-a12][VEH] Spawned DNFLauncher.exe --upload-crash (wait-pid=%lu)", (unsigned long)pid);
+                        }
+                    }
+                }
+            }
+        }
+        if ((uintptr_t)ep->ExceptionRecord->ExceptionAddress == 0x01B08900) {
+            static const uintptr_t kGlobals[] = {
+                0x01BEC890, 0x01BEC898, 0x01BEB450, 0x01BEB3CC,
+                0x01BEB4A4, 0x01BEB404, 0x01BED748, 0x0187F25C,
+                0x01A73A0C, 0x01BEB368, 0x0181A930
+            };
+            char gbuf[512] = { 0 };
+            size_t pos = 0;
+            for (size_t i = 0; i < sizeof(kGlobals) / sizeof(kGlobals[0]); ++i) {
+                DWORD val = 0;
+                SafeReadDword(kGlobals[i], &val);
+                int n = _snprintf(gbuf + pos, sizeof(gbuf) - pos, "%08lX=%08lX ",
+                    (unsigned long)kGlobals[i], (unsigned long)val);
+                if (n > 0 && pos + (size_t)n < sizeof(gbuf)) pos += (size_t)n;
+            }
+            HostLog("[core-a12][diag] globals: %s", gbuf);
+            uintptr_t ebp0 = (uintptr_t)c->Ebp;
+            DWORD a8 = 0, aC = 0, a10 = 0, a14 = 0;
+            SafeReadDword(ebp0 + 0x08, &a8);
+            SafeReadDword(ebp0 + 0x0C, &aC);
+            SafeReadDword(ebp0 + 0x10, &a10);
+            SafeReadDword(ebp0 + 0x14, &a14);
+            HostLog("[core-a12][diag] 01B08900 args: [ebp+8]=%08lX [ebp+C]=%08lX [ebp+10]=%08lX [ebp+14]=%08lX",
+                (unsigned long)a8, (unsigned long)aC, (unsigned long)a10, (unsigned long)a14);
+            // Dump stack words from esp..esp+0x90
+            uintptr_t sp = (uintptr_t)c->Esp;
+            for (uintptr_t off = 0; off < 0xA0; off += 0x20) {
+                DWORD w[8] = { 0 };
+                for (int j = 0; j < 8; ++j) SafeReadDword(sp + off + j * 4, &w[j]);
+                HostLog("[core-a12][diag] esp+%02lX: %08lX %08lX %08lX %08lX %08lX %08lX %08lX %08lX",
+                    (unsigned long)off,
+                    (unsigned long)w[0], (unsigned long)w[1], (unsigned long)w[2], (unsigned long)w[3],
+                    (unsigned long)w[4], (unsigned long)w[5], (unsigned long)w[6], (unsigned long)w[7]);
+            }
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -491,6 +645,7 @@ extern "C" const DNFPluginHostApi* __cdecl DNFPluginCoreInit(void) {
 
         HMODULE hExe = GetModuleHandleW(NULL);
         InitUnpackedTvmpCriticalSections(hExe);
+        InstallDiagHooks(hExe);
         wchar_t exePath[MAX_PATH] = { 0 };
         GetModuleFileNameW(hExe, exePath, MAX_PATH);
         char utf8Exe[MAX_PATH * 2] = { 0 };

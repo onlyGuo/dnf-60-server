@@ -35,9 +35,10 @@ async function logout() {
           <RLink to="/" exact>首页</RLink>
           <a href="/webplay/" class="p-nav__sub">网页版试玩</a>
           <RLink to="/download">下载</RLink>
-          <RLink to="/docs">文档</RLink>
+          <RLink to="/docs" class="p-nav__icon"><UiIcon name="rocket" :size="14" />私有部署</RLink>
           <RLink to="/rank">排行榜</RLink>
           <RLink to="/letter" class="p-nav__letter"><UiIcon name="feather" :size="14" />写给勇士的一封信</RLink>
+          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="p-nav__gh" title="GitHub - onlyGuo/dnf-60-server: DNF 60 服务器"><UiIcon name="github" :size="15" />GitHub</a>
           <template v-if="auth.token">
             <RLink to="/me">个人中心</RLink>
             <RLink v-if="isGm" to="/admin">管理控制台</RLink>
@@ -69,7 +70,8 @@ async function logout() {
         <div class="p-footer__links">
           <a href="/webplay/">网页版试玩</a>
           <RLink to="/download">下载</RLink>
-          <RLink to="/docs">文档</RLink>
+          <RLink to="/docs">私有部署</RLink>
+          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源</a>
           <RLink to="/rank">排行榜</RLink>
           <RLink to="/letter">写给勇士的一封信</RLink>
           <RLink to="/register">注册</RLink>

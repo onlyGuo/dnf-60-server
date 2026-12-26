@@ -21,6 +21,7 @@ const MENU = [
     { to: '/admin', label: '仪表盘', icon: 'dashboard', exact: true },
     { to: '/admin/sessions', label: '在线会话', icon: 'wifi' },
     { to: '/admin/logs', label: '实时日志', icon: 'activity' },
+    { to: '/admin/crashes', label: '崩溃日志', icon: 'alert' },
   ] },
   { group: '游戏运营', items: [
     { to: '/admin/accounts', label: '账号管理', icon: 'users' },

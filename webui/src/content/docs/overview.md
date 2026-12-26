@@ -1,13 +1,13 @@
 # 服务说明
 
-本服务是一套用 Java 从头重写的 DNF 国服 60 版本服务端：Java 负责网络、加解密、会话、存档、PVF 与 Web，**协议逻辑全部是可热更新的 JS 脚本**（GraalJS）。它面向的客户端是原版 60 版本的 `DNF_test.exe`，字节格式以已在该客户端上逐包验证的 C# 服务端为第一依据，C# 没有的部分参考 A12 C++ 服务端（DNF60A12-Server）。
+本服务是一套用 Java 从头重写的开源 DNF 国服 60 版本服务端（[GitHub: onlyGuo/dnf-60-server](https://github.com/onlyGuo/dnf-60-server)）：Java 负责网络、加解密、会话、存档、PVF 与 Web，**协议逻辑全部是可热更新的 JS 脚本**（GraalJS）。它同时支持 **2011 国服 A12 版本客户端（`DNF.exe`，默认激活）** 与 **进化之光 A5 版本客户端（`DNF_test.exe`）**，协议脚本、PVF 与分发目录按版本完全隔离，并提供 Windows 登录器与 macOS 一体化客户端支持。
 
 这一页介绍整体架构、端口与组件、数据与持久化模型，以及玩家从下载补丁到进入游戏的完整流程。
 
 ## 架构总览
 
 ```text
-玩家电脑：安装器 / 登录器（HTTP 8080）、DNF_test.exe（TCP 7000~7004、频道端口、UDP 5063）
+玩家电脑：安装器 / 登录器 / macOS 客户端（HTTP 8080）、DNF.exe / DNF_test.exe（TCP 7000~7004、频道端口、UDP 5063）
    │
    ▼
 【Netty】网关 / 频道 / UDP：拆帧 → AES-128-ECB 解密 → Packet（来源, cls, 协议号, 载荷）
@@ -59,10 +59,11 @@
 | 存档 | `data/GameRepository`、`data/TrackedRow`、`data/RowSet` | 按需加载、脏字段跟踪、批量落库 |
 | PVF | `pvf/PvfArchive`、`pvf/PvfService`、`pvf/catalog/*` | Script.pvf 读取、脚本解析、物品 / 任务 / 副本等静态目录 |
 | PVF 编辑 | `pvf/PvfWriter`、`pvf/edit/*` | 待应用变更、一键应用、备份与恢复 |
-| 更新分发 | `update/GameFileService`、`update/PatchService` | 客户端文件清单与哈希、补丁包、安装器与登录器下发 |
-| 服务器配置 | `config/ServerConfigService` | 服务器名称、对外地址、DDNS、频道表 |
+| 更新分发 | `update/GameFileService`、`update/PatchService` | 多版本客户端文件清单与哈希、补丁包、Windows 登录器与 macOS DMG 下发 |
+| 崩溃诊断 | `log/CrashReportService`、`web/admin/CrashAdminController` | 客户端闪退 VEH 堆栈、解码后 `DNF.trc` 与文件完整性自动回传收集 |
+| 服务器配置 | `config/ServerConfigService` | 服务器名称、对外地址、DDNS、频道表、客户端激活版本切换 |
 | Web | `web/*`、`web/admin/*` | 门户与控制台接口，`@RequireRole` 鉴权，审计 |
-| MCP | `mcp/*` | AI Agent 管理接口（87 个工具） |
+| MCP | `mcp/*` | AI Agent 管理接口（支持豆包 / Workbuddy / Cursor / Claude，共 89 个工具） |
 
 技术栈：Java 27、Spring Boot 4.2、Netty、GraalJS（ECMAScript 最新版）、MySQL 8.4、Flyway；前端为 Vue 3.6 Vapor 模式 + Vite 8 + Monaco Editor；登录器与安装器为 .NET Framework 4.x WinForms。
 
@@ -76,6 +77,8 @@
 | `V4__social.sql` | `guilds`、`guild_members`、`auctions`、`mentor_relations`、`character_pvp`、`trade_escrow` |
 | `V5__server_config_pvf.sql` | `server_settings`、`server_channels`、`pvf_pending_edits` |
 | `V6__mcp.sql` | `mcp_tokens` |
+| `V7` ~ `V8` | `client_versions` 及多版本隔离字段（`ch12` 国服 A12 / `ch5` 进化之光 A5 脚本、PVF 与文件清单隔离） |
+| `V9__crash_reports.sql` | `client_crash_reports`（客户端崩溃与诊断日志自动上传存储） |
 
 ### 存档对象
 

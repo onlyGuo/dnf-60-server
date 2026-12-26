@@ -35,6 +35,7 @@ function handle(s, pkt) {
   quests.normalize(ch);
   require('skills').normalize(ch);
   inv.ensureCoins(ch);
+  inv.clearTowerItems(s, false);
   fatigue.dailyReset(s, false);
   if (!(ch.fatigueMax > 0)) ch.fatigueMax = pvf.rules.maxFatigue;
   fatigue.recoverByTime(ch);

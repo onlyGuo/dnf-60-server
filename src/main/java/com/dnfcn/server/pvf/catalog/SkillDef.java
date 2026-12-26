@@ -35,10 +35,16 @@ public final class SkillDef {
     public final boolean hasGrowTypeMaxLevel;
     /** [growtype maximum level] 各转职最大等级（5 项；缺省 1,1,1,1,1）。 */
     public final List<Integer> growTypeMaxLevels;
+    /** 是否存在 [second growtype maximum level]（一次/二次觉醒最大等级，10 项）。 */
+    public final boolean hasSecondGrowTypeMaxLevel;
+    /** [second growtype maximum level] 各转职觉醒最大等级（10 项；缺省全 0）。 */
+    public final List<Integer> secondGrowTypeMaxLevels;
     /** [growtype fitness] 各转职 SP 折扣百分比（5 项，缺省 0）。 */
     public final List<Integer> growTypeFitness;
     /** [purchase cost] 学习 SP 基础消耗（缺省 0）。 */
     public final int purchaseCost;
+    /** [purchase cost] 逐级 SP 基础消耗表（若 PVF 提供多项则按当前等级取值，超出取末项）。 */
+    public final List<Integer> purchaseCosts;
     /** C# SkillMeta.ConsumeSp：[consume SP] / [purchase cost] 后出现者为准，缺省 20（作为 spCost 的回退值）。 */
     public final int consumeSp;
     /** [pre required skill] 前置技能（技能编号 + 等级）。 */
@@ -54,6 +60,15 @@ public final class SkillDef {
     SkillDef(int id, int job, String name, String path, String type, int skillClass, int requiredLevel, int levelStep,
              int maxLevel, boolean hasGrowMax, List<Integer> growMax, List<Integer> fitness, int purchaseCost, int consumeSp,
              List<SkillLevel> pre, String iconImg, int iconFrame, boolean growMaxLast) {
+        this(id, job, name, path, type, skillClass, requiredLevel, levelStep, maxLevel, hasGrowMax, growMax,
+                false, List.of(0, 0, 0, 0, 0, 0, 0, 0, 0, 0), fitness, purchaseCost,
+                purchaseCost > 0 ? List.of(purchaseCost) : List.of(), consumeSp, pre, iconImg, iconFrame, growMaxLast);
+    }
+
+    SkillDef(int id, int job, String name, String path, String type, int skillClass, int requiredLevel, int levelStep,
+             int maxLevel, boolean hasGrowMax, List<Integer> growMax, boolean hasSecondGrowMax, List<Integer> secondGrowMax,
+             List<Integer> fitness, int purchaseCost, List<Integer> purchaseCosts, int consumeSp,
+             List<SkillLevel> pre, String iconImg, int iconFrame, boolean growMaxLast) {
         this.growMaxLast = growMaxLast;
         this.id = id;
         this.job = job;
@@ -67,8 +82,11 @@ public final class SkillDef {
         this.maxLevel = maxLevel;
         this.hasGrowTypeMaxLevel = hasGrowMax;
         this.growTypeMaxLevels = List.copyOf(growMax);
+        this.hasSecondGrowTypeMaxLevel = hasSecondGrowMax;
+        this.secondGrowTypeMaxLevels = List.copyOf(secondGrowMax);
         this.growTypeFitness = List.copyOf(fitness);
         this.purchaseCost = purchaseCost;
+        this.purchaseCosts = List.copyOf(purchaseCosts);
         this.consumeSp = consumeSp;
         this.preRequired = List.copyOf(pre);
         this.iconImg = iconImg;
@@ -81,11 +99,24 @@ public final class SkillDef {
      * 再与 SkillRules 的 GrowTypeMaxLevel（>0 时）取较小值。0 表示该转职不能学习。
      */
     public int maxLevelFor(int growType) {
+        return maxLevelFor(growType, 0);
+    }
+
+    /**
+     * 含觉醒阶段（awakening 1..2）的最大等级（A12 SkillLearningMaximum：[second growtype maximum level]）。
+     */
+    public int maxLevelFor(int growType, int awakening) {
         int m;
         if (hasGrowTypeMaxLevel && growMaxLast) m = growType >= 0 && growType < 5 && growType < growTypeMaxLevels.size() ? growTypeMaxLevels.get(growType) : 0;
         else m = maxLevel;
-        if (growType >= 0 && growType < growTypeMaxLevels.size() && growTypeMaxLevels.get(growType) > 0) {
+        if (hasGrowTypeMaxLevel && growType >= 0 && growType < growTypeMaxLevels.size() && growTypeMaxLevels.get(growType) > 0) {
             m = Math.min(m, growTypeMaxLevels.get(growType));
+        }
+        if (hasSecondGrowTypeMaxLevel && awakening >= 1 && awakening <= 2 && growType >= 0 && growType < 5) {
+            int idx = growType * 2 + awakening - 1;
+            if (idx < secondGrowTypeMaxLevels.size()) {
+                m = Math.max(m, secondGrowTypeMaxLevels.get(idx));
+            }
         }
         return Math.max(0, m);
     }
@@ -100,15 +131,32 @@ public final class SkillDef {
      * [purchase cost] × (100 - fitness[growType]) / 100；没有 [purchase cost] 时退回 consumeSp。
      */
     public int spCost(int growType) {
-        if (purchaseCost <= 0) return consumeSp;
+        return spCostAt(growType, 0);
+    }
+
+    /**
+     * 从 currentLevel 升到下一级消耗的 SP（A12 PrepareSkillLearning：支持多级 [purchase cost] 数组）。
+     */
+    public int spCostAt(int growType, int currentLevel) {
+        int base = purchaseCost;
+        if (!purchaseCosts.isEmpty()) {
+            int idx = Math.max(0, Math.min(currentLevel, purchaseCosts.size() - 1));
+            base = purchaseCosts.get(idx);
+        }
+        if (base <= 0) return consumeSp;
         int g = growType >= 0 && growType < growTypeFitness.size() ? growTypeFitness.get(growType) : 0;
         if (g < 0 || g >= 100) g = 0;
-        return Math.max(0, purchaseCost * (100 - g) / 100);
+        return Math.max(0, base * (100 - g) / 100);
     }
 
     /** 从 currentLevel 升到下一级所需角色等级：requiredLevel + currentLevel × max(1, levelStep)。 */
     public int requiredLevelAt(int currentLevel) {
         return requiredLevel + Math.max(0, currentLevel) * Math.max(1, levelStep);
+    }
+
+    /** A12 逐级需求角色等级：requiredLevel + currentLevel × max(0, levelStep)（允许 [required level range] 为 0）。 */
+    public int requiredLevelStep(int currentLevel) {
+        return requiredLevel + Math.max(0, currentLevel) * Math.max(0, levelStep);
     }
 
     /**

@@ -74,8 +74,8 @@ function sendClear(s) {
   const rank = normalizeRank(d.lastGrade, score);
   const cexp = pvf.dungeons.clearExp(basisLv, d.difficulty, d.expMult || 1, rank);
   const baseExp = Number(cexp.base), rankExp = Number(cexp.rank);
-  const free = pvf.monsters.rollClearCard(basisLv, d.difficulty, false);
-  const gold = pvf.monsters.rollClearCard(basisLv, d.difficulty, true);
+  const free = require('drops').rollClearCardA12(basisLv, d.difficulty, false);
+  const gold = require('drops').rollClearCardA12(basisLv, d.difficulty, true);
   const cost = Number(pvf.monsters.goldCardCost(basisLv));
   d.cards = {
     free: { itemId: free.itemId, count: free.count, durability: free.durability },

@@ -243,9 +243,11 @@ public final class JobCatalog {
         List<String> t = PvfText.tokenize(text);
         String name = "", type = "", iconImg = "";
         int skillClass = 0, reqLv = 1, step = 0, maxLv = 20, purchase = 0, consume = 20, iconFrame = -1;
-        boolean hasGrow = false, growLast = false;
+        boolean hasGrow = false, growLast = false, hasSecondGrow = false;
         List<Integer> growMax = new ArrayList<>(List.of(1, 1, 1, 1, 1));
+        List<Integer> secondGrowMax = new ArrayList<>(Collections.nCopies(10, 0));
         List<Integer> fitness = new ArrayList<>(List.of(0, 0, 0, 0, 0));
+        List<Integer> purchaseCosts = new ArrayList<>();
         List<SkillLevel> pre = new ArrayList<>();
         for (int i = 0; i < t.size(); i++) {
             String k = t.get(i).toLowerCase(Locale.ROOT);
@@ -258,7 +260,19 @@ public final class JobCatalog {
                 case "[skill class]" -> { if (v != null) skillClass = Math.max(0, Math.min(4, v)); }
                 case "[required level]" -> { if (v != null) reqLv = Math.max(1, v); }
                 case "[required level range]" -> { if (v != null) step = Math.max(0, v); }
-                case "[purchase cost]" -> { if (v != null && v >= 0) { purchase = v; consume = v; } }
+                case "[purchase cost]" -> {
+                    if (v != null && v >= 0) {
+                        purchase = v;
+                        consume = v;
+                        purchaseCosts.clear();
+                        for (int c = i + 1; c < t.size(); c++) {
+                            String cs = t.get(c);
+                            if (cs.startsWith("[")) break;
+                            Integer cv = PvfText.toInt(cs);
+                            if (cv != null && cv >= 0) purchaseCosts.add(cv);
+                        }
+                    }
+                }
                 case "[consume sp]" -> { if (v != null && v >= 0) consume = v; }
                 case "[maximum level]" -> { if (v != null && v >= 1) { maxLv = v; growLast = false; } }
                 case "[growtype maximum level]" -> {
@@ -269,6 +283,15 @@ public final class JobCatalog {
                         if (s.startsWith("[")) break;
                         Integer gv = PvfText.toInt(s);
                         growMax.set(g, gv == null ? 0 : gv);
+                    }
+                }
+                case "[second growtype maximum level]" -> {
+                    hasSecondGrow = true;
+                    for (int g = 0; g < 10 && i + 1 + g < t.size(); g++) {
+                        String s = t.get(i + 1 + g);
+                        if (s.startsWith("[")) break;
+                        Integer gv = PvfText.toInt(s);
+                        secondGrowMax.set(g, gv == null ? 0 : gv);
                     }
                 }
                 case "[growtype fitness]" -> {
@@ -295,8 +318,8 @@ public final class JobCatalog {
                 default -> { }
             }
         }
-        return new SkillDef(id, job, name, path, type, skillClass, reqLv, step, maxLv, hasGrow, growMax, fitness,
-                purchase, consume, pre, iconImg, iconFrame, growLast);
+        return new SkillDef(id, job, name, path, type, skillClass, reqLv, step, maxLv, hasGrow, growMax,
+                hasSecondGrow, secondGrowMax, fitness, purchase, purchaseCosts, consume, pre, iconImg, iconFrame, growLast);
     }
 
     /** C# SkillMeta.MaxLevel（GetSkillMeta 的转职最大等级，不含 SkillRules 的二次限制）。 */

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 360" width="860" height="360" font-family="-apple-system,BlinkMacSystemFont,'Microsoft YaHei','PingFang SC',sans-serif">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a161d"/>
+      <stop offset="100%" stop-color="#110e13"/>
+    </linearGradient>
+    <linearGradient id="gold2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd889"/>
+      <stop offset="100%" stop-color="#b9741f"/>
+    </linearGradient>
+  </defs>
+  <rect width="860" height="360" rx="14" fill="url(#bg2)" stroke="#382d24" stroke-width="1.5"/>
+  <!-- Sidebar -->
+  <rect x="1" y="1" width="186" height="358" rx="13" fill="#141117"/>
+  <text x="22" y="34" fill="#ffd889" font-size="15" font-weight="900">DNF 60 <tspan fill="#9ca3af" font-size="11.5" font-weight="500">管理控制台</tspan></text>
+  <text x="22" y="66" fill="#6b635b" font-size="11" font-weight="700">概览</text>
+  <text x="28" y="88" fill="#bfb6aa" font-size="13">仪表盘</text>
+  <text x="28" y="112" fill="#bfb6aa" font-size="13">在线会话 / 实时日志</text>
+  <text x="22" y="144" fill="#6b635b" font-size="11" font-weight="700">游戏运营</text>
+  <text x="28" y="166" fill="#bfb6aa" font-size="13">账号管理（设 GM/充点券）</text>
+  <text x="28" y="190" fill="#bfb6aa" font-size="13">角色管理（发装备/改等级）</text>
+  <text x="22" y="224" fill="#6b635b" font-size="11" font-weight="700">服务器</text>
+  <rect x="14" y="234" width="160" height="30" rx="6" fill="#2c2218" stroke="#e0a84a" stroke-opacity="0.45"/>
+  <text x="28" y="254" fill="#ffd889" font-size="13" font-weight="700">▶ 服务器配置</text>
+  <text x="28" y="282" fill="#bfb6aa" font-size="13">频道管理 / 客户端版本</text>
+  <text x="28" y="306" fill="#bfb6aa" font-size="13">PVF 管理 / 文件管理</text>
+  <text x="28" y="334" fill="#7cc7ff" font-size="13">MCP / Agent</text>
+
+  <!-- Main panel -->
+  <text x="214" y="36" fill="#f4ede3" font-size="17" font-weight="800">步骤 1：登录 /admin 后台并确认「服务器配置」</text>
+  <rect x="724" y="16" width="114" height="28" rx="14" fill="#251e27" stroke="#3c3140"/>
+  <text x="781" y="34" fill="#ffd889" font-size="12" font-weight="700" text-anchor="middle">admin · 超管</text>
+
+  <!-- Status Strip -->
+  <rect x="214" y="54" width="624" height="58" rx="10" fill="#1d1820" stroke="#2f2733"/>
+  <text x="234" y="77" fill="#86efac" font-size="12.5" font-weight="700">● 激活版本：第十二章·天界玫瑰 (ch12，可一键切 ch5)</text>
+  <text x="234" y="98" fill="#a8a096" font-size="12">客户端清单：1,785 个文件（2.95 GB，就绪） · 运行频道：4 个（格兰之森 A/B、天空之城 A、天帷巨兽 A）</text>
+
+  <!-- Config Form Card -->
+  <rect x="214" y="126" width="624" height="214" rx="10" fill="#17131a" stroke="#2f2733"/>
+  <text x="236" y="154" fill="#ffd889" font-size="14" font-weight="700">服务器对外地址设置（决定登录器更新地址与频道连接 IP，保存即生效）</text>
+
+  <text x="236" y="186" fill="#bfb6aa" font-size="12.5">对外地址模式</text>
+  <rect x="346" y="168" width="110" height="28" rx="6" fill="#2a2117" stroke="#e0a84a"/>
+  <text x="401" y="186" fill="#ffd889" font-size="12" font-weight="700" text-anchor="middle">固定 IP / DDNS</text>
+
+  <text x="236" y="226" fill="#bfb6aa" font-size="12.5">对外地址（IP/域名）</text>
+  <rect x="346" y="208" width="468" height="30" rx="6" fill="#0f0c11" stroke="#38303d"/>
+  <text x="360" y="228" fill="#e5dccf" font-size="13" font-family="Consolas,monospace">203.0.113.88   （局域网填内网 IP；云服务器填公网 IP 或 DDNS 域名）</text>
+
+  <text x="236" y="268" fill="#bfb6aa" font-size="12.5">对外 Web 地址</text>
+  <rect x="346" y="250" width="468" height="30" rx="6" fill="#0f0c11" stroke="#38303d"/>
+  <text x="360" y="270" fill="#7cc7ff" font-size="13" font-family="Consolas,monospace">http://203.0.113.88:8080   （补丁包与登录器拉取更新的地址）</text>
+
+  <rect x="706" y="294" width="108" height="32" rx="6" fill="url(#gold2)"/>
+  <text x="760" y="315" fill="#1a1206" font-size="13" font-weight="800" text-anchor="middle">保存立即生效</text>
+  <text x="236" y="315" fill="#9ca3af" font-size="12">提示：右上角头像菜单或「账号管理」可修改 admin 初始随机密码。</text>
+</svg>

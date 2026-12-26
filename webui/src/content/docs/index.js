@@ -2,8 +2,8 @@
 const files = import.meta.glob('./*.md', { query: '?raw', import: 'default', eager: true })
 
 const GROUPS = [
-  { group: '了解本服', icon: 'compass', items: ['overview', 'features'] },
-  { group: '部署与运维', icon: 'server', items: ['deploy', 'mcp'] },
+  { group: '私有部署与 GM 运维', icon: 'rocket', items: ['deploy', 'mcp'] },
+  { group: '架构与功能特色', icon: 'compass', items: ['overview', 'features'] },
   {
     group: 'JS 协议脚本开发', icon: 'code',
     items: ['script-basics', 'script-packets', 'script-session', 'script-globals', 'script-libs', 'script-runtime', 'script-debug', 'script-examples'],

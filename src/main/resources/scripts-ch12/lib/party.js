@@ -126,13 +126,18 @@ function findByActor(s, actor) {
  */
 function infoBody(p, mode) {
   const w = writer().u16(1).u16(p.id).u8(mode);
-  if (mode <= 1) w.u8(p.title || 0).u8(p.capacity || 4);
+  if (mode <= 1) {
+    const title = p.title || 0;
+    w.u8(title);
+    if (title === 0) w.u32(0); // 2011 CN A12 sub_441EB0: sub_DC3020 读队伍名长度
+    w.u8(p.capacity || 4).u8(0).u16(0xFFFF).u8(0);
+  }
   if (mode === 0 || mode === 2) {
     for (let i = 0; i < 4; i++) {
       const m = p.members[i];
-      w.u16(m ? m.actor : 0xFFFF).u8(0);
+      w.u16(m ? m.actor : 0xFFFF).u8(m ? 1 : 0xFF);
     }
-    w.u8(p.leader);
+    w.u8(p.leader).u8(0);
   }
   return w;
 }

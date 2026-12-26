@@ -1,239 +1,275 @@
-# 部署与运维
+# 私有部署与 GM 指南
 
-这一页覆盖从零部署到日常运维的全部内容：运行环境、Docker 部署、服务器配置与频道、补丁分发、PVF 编辑与备份、数据备份与故障排查。
+本服务端已完全开源并提供开箱即用的全量 Docker 镜像，内置 **2011 国服 A12 完整客户端（2.95 GB）**、**Windows 在线安装器与自动更新登录器**、**macOS 一体化安装包（DMG）** 以及 **210 个可热更新 JS 协议脚本**。无需编译代码、无需到处找客户端资源，几分钟即可拉起一套属于你和朋友的 DNF 60 怀旧服。
 
-## 运行环境
+- **GitHub 开源仓库**：[GitHub - onlyGuo/dnf-60-server: DNF 60 服务器 · GitHub](https://github.com/onlyGuo/dnf-60-server)（欢迎 Star ⭐ 与提交 PR）
+- **Docker Hub 镜像仓库**：[guoshengkai/dnf60-server](https://hub.docker.com/r/guoshengkai/dnf60-server)（提供 `:full` 全量包与 `:latest` 轻量包）
+- **本机快捷入口**：[进入管理控制台 (`/admin`)](/admin) · [前往客户端下载页 (`/download`)](/download) · [配置 AI 运维令牌 (`/admin/mcp`)](/admin/mcp) · [查看 MCP 89 个工具手册](/docs/mcp)
 
-| 组件 | 要求 |
-|---|---|
-| Java | JDK 27（项目固定版本，需要 `--enable-native-access=ALL-UNNAMED`） |
-| 数据库 | MySQL 8.x（开发环境使用 `mysql:8.4`），字符集 utf8mb4 |
-| 客户端文件 | 完整的 60 版本客户端放在 `game-files/client`（PVF 来源与更新分发源） |
-| 登录器 / 安装器 | `launcher/dist/DNFLauncher.exe`、`launcher/dist/DNFPatchInstaller.exe`（`launcher\build.cmd` 构建） |
-| 前端 | `webui/dist`（`npm run build` 构建，后端优先从这里提供静态文件） |
+> [!TIP]
+> **本页快速导航**：[一句话让豆包 / Workbuddy 自动部署](#最快方案-一句话让豆包或-workbuddy-自动部署) · [手动 Docker Compose 部署](#手动-docker-compose-一键部署) · [怎么登录后台与发放装备](#登录后台与发放装备) · [怎么配置 MCP 用豆包直接管 GM](#配置-mcp-用豆包直接管理-gm) · [端口与公网 DDNS](#端口放行与公网-ddns-配置)
 
-工作目录为项目根目录，下面这些相对路径都以它为准：
+---
+
+## 最快方案：一句话让豆包或 Workbuddy 自动部署
+
+如果你使用支持操作服务器 / 本地终端的 AI 助手（例如 **豆包**、**Workbuddy**、**Claude Code**、**Cursor** 等），不需要记任何 Linux 命令——连上你的服务器后，直接复制下面这句话发给它即可：
 
 ```text
-./config/application-local.yml   私密配置（数据库密码等），不进版本库
-./game-files/client/              客户端根目录（Script.pvf、ImagePacks2 …），dnf.paths.game-root
-./data/                           规则配置 *.etc / *.ini，PVF 备份 data/pvf-backups/
-./launcher/dist/                  登录器与安装器 exe，dnf.paths.launcher
-./webui/dist/                     前端构建产物
-./logs/server.log                 服务端日志（50MB 滚动，保留 14 份）
+帮我部署并启动这个docker镜像：guoshengkai/dnf60-server:full，并告诉我访问地址和GM账号。
 ```
 
-## 直接运行
+![跟豆包或 Workbuddy 说一句话自动部署全量服](/docs-img/ai-quick-deploy.svg)
 
-```bash
-# 构建（项目自带 Maven）
-mvn.cmd -DskipTests package
-cd webui && npm install && npm run build && cd ..
-launcher\build.cmd
+### AI 助手会自动为你完成什么？
 
-# 启动（工作目录为项目根）
-java --enable-native-access=ALL-UNNAMED -jar target/dnf-cn-server-1.0.2.jar
-```
+1. **拉取并启动 MySQL 8.4 与全量服务端容器**：自动配置 `utf8mb4` 字符集与 `--max-allowed-packet=64M`，启动 `guoshengkai/dnf60-server:full`（`network_mode: host`）。
+2. **自动建表与释放完整客户端**：首次启动时 Flyway 自动完成 `V1`~`V9` 数据库迁移，默认激活 **2011 国服 A12 版本（`DNF.exe`）**，并自动校验生成客户端更新清单（1,800+ 个文件）。
+3. **提取门户地址与初始超级管理员账号**：从容器启动日志中读取随机生成的 `admin` 初始密码，直接告诉你：
+   - **玩家门户与下载页**：`http://<服务器IP>:8080`（玩家在此注册账号、下载 Windows 登录器或 macOS 客户端，自动从你的服务器拉取完整资源进入游戏）
+   - **GM 管理控制台**：`http://<服务器IP>:8080/admin`（超级管理员账号 `admin`）
 
-数据库连接写在 `config/application-local.yml`，或用环境变量覆盖：
+### 两个官方浮动镜像标签怎么选？
 
-```yaml
-# config/application-local.yml
-spring:
-  datasource:
-    url: jdbc:mysql://192.168.1.25:3306/dnf?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
-    username: dnf
-    password: "你的密码"
-dnf:
-  admin:
-    password: ""        # 留空时首次启动随机生成并打印在日志中
-```
+| 镜像标签 | 体积 | 内置内容 | 适用场景 |
+|---|---|---|---|
+| **`guoshengkai/dnf60-server:full`**（强烈推荐） | 约 3.6 GB | 服务端 + Web 控制台 + Windows 登录器/安装器 + **macOS 客户端 DMG** + **完整 2.95GB 国服 A12 客户端** | **零准备开箱即玩**，任何人拉下来启动就能直接下载登录器进游戏 |
+| **`guoshengkai/dnf60-server:latest`** | 约 450 MB | 服务端 + Web 控制台 + Windows 登录器/安装器 + A12/A5 双版本修复补丁（不含 2GB 游戏资源） | 已有本地客户端资源、或仅需快速升级服务端程序 |
 
-| 环境变量 | 默认值 | 作用 |
-|---|---|---|
-| `DNF_DB_HOST` | `192.168.1.25` | MySQL 主机 |
-| `DNF_DB_PORT` | `3306` | MySQL 端口 |
-| `DNF_DB_NAME` | `dnf` | 库名 |
-| `DNF_DB_USER` | `dnf` | 用户 |
-| `DNF_DB_PASSWORD` | 空 | 密码 |
-| `DNF_PATCH_SYNC` | `overwrite` | 客户端补丁同步模式：`overwrite` 缺失或不同就覆盖，`missing` 只补缺失，`off` 不同步 |
-| `DNF_PATCH_DIR` | 镜像内 `/app/client-patch` | 补丁文件集目录 |
+> [!WARNING]
+> **使用 `:full` 全量镜像时的唯一避坑提醒**：
+> `:full` 镜像内部的 `/app/game-files/ch12` 已经装好了完整的 2.95GB 客户端（含 `Script.pvf` 与 `ImagePacks2`）。启动容器时，`/app/game-files` **必须使用 Docker 具名卷**（如 `dnf_game_files:/app/game-files`）或**不挂载该目录**；**切勿把宿主机上的空文件夹 bind-mount 挂载到 `/app/game-files`**（例如 `- ./game-files:/app/game-files`），否则宿主机空目录会遮盖镜像内置的客户端资源，导致玩家下载后缺文件报错！
 
-首次启动时 Flyway 自动建表，自动创建超级管理员 `admin`（密码打印在日志中），并把 `application.yml` 中的 `dnf.public-host`、`dnf.public-web-url`、`dnf.server-name`、`dnf.channel.list` 导入数据库。之后这几项以控制台「服务器配置」「频道管理」为准。
+---
 
-## Docker 部署
+## 手动 Docker Compose 一键部署
 
-官方镜像为 **`guoshengkai/dnf60-server:1.0.2`**（Docker Hub，同时有 `latest`；本机构建时也带 `dnf60-server:1.0.2` 标签）（基于 `eclipse-temurin:27-jre`，约 680MB），由项目内 `deploy/deploy.ps1` 在目标服务器上构建并部署。当前生产环境：`192.168.1.25`，目录 `/opt/dnf-server/`。
-
-### 一键构建与部署
-
-在开发机（Windows）项目根目录执行：
-
-```powershell
-# 首次：构建 jar 与前端 → 上传构建上下文 → 在服务器上 docker build → 同步 1.9GB 客户端 → compose 启动 → 开放防火墙端口
-powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 -Target root@192.168.1.25 -PublicHost 192.168.1.25
-
-# 之后只更新程序（不再同步客户端文件）
-powershell -ExecutionPolicy Bypass -File deploy\deploy.ps1 -SkipGameFiles
-```
-
-镜像内容：`/app/app.jar`、`/app/webui/dist`（门户与控制台）、`/app/launcher/dist`（登录器与在线安装器，原样分发，不做任何修改）、`/app/data-template`（规则配置模板，首次启动复制到数据卷）。
-
-`/app/client-patch` 是客户端补丁文件集（修复版 `DNF_test.exe`、`version.dll`、插件、D3D 桥接，附 `manifest.json`）。容器启动时按 `DNF_PATCH_SYNC` 把它同步到游戏目录，空目录、旧版补丁或被改坏的文件都会变成正确版本（旧文件备份到 `data/client-patch-backup/`），并自动归为「补丁文件」，所以 `patch-full.zip` 与登录器更新拿到的都是正确补丁。镜像不含游戏资源和 `Script.pvf`，需要把客户端放到 `game-files/client/`。原因与细节见仓库 `docs/CLIENT_PATCH.md`。
-
-### 目录与卷
-
-| 宿主机 | 容器 | 内容 |
-| --- | --- | --- |
-| `/opt/dnf-server/game-files/client` | `/app/game-files/client` | 完整客户端（Script.pvf 与更新分发源；PVF 一键应用会原地替换其中的 Script.pvf） |
-| `/opt/dnf-server/data` | `/app/data` | `*.etc` / `*.ini` 规则配置、`pvf-backups/` |
-| `/opt/dnf-server/logs` | `/app/logs` | `server.log` |
-| `/opt/dnf-server/.env` | — | `DNF_DB_PASSWORD=…`、`DNF_PUBLIC_HOST=…`（权限 600，不进版本库） |
-
-### docker-compose.yml（实际使用）
+如果你习惯自己敲命令部署，只需在一台装有 Docker 的 Linux 服务器（推荐 2 核 4GB 起步，磁盘预留 12GB）上新建 `docker-compose.yml`：
 
 ```yaml
 services:
+  mysql:
+    image: mysql:8.4
+    container_name: dnf-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: change_me_root_pwd
+      MYSQL_DATABASE: dnf
+      MYSQL_USER: dnf
+      MYSQL_PASSWORD: change_me_dnf_pwd
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --max-allowed-packet=64M
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - dnf_mysql_data:/var/lib/mysql
+
   dnf60-server:
-    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.0.2}
+    image: guoshengkai/dnf60-server:full
     container_name: dnf60-server
     restart: unless-stopped
-    network_mode: host            # 频道端口可在控制台随时增删启停，无需改端口映射
-    stop_grace_period: 40s        # 停止时先让所有在线玩家存档落库
+    depends_on:
+      - mysql
+    network_mode: host
+    stop_grace_period: 40s
     environment:
-      DNF_DB_HOST: 127.0.0.1      # 同机的 MySQL 容器 dnf-mysql（mysql:8.4，3306）
+      DNF_DB_HOST: 127.0.0.1
       DNF_DB_PORT: "3306"
       DNF_DB_NAME: dnf
       DNF_DB_USER: dnf
-      DNF_DB_PASSWORD: ${DNF_DB_PASSWORD}
-      DNF_PUBLIC_HOST: ${DNF_PUBLIC_HOST:-192.168.1.25}   # 仅首次初始化，之后以控制台「服务器配置」为准
+      DNF_DB_PASSWORD: change_me_dnf_pwd
+      # 把下面的 IP 换成你服务器的局域网 IP、公网 IP 或 DDNS 域名
+      DNF_PUBLIC_HOST: 192.168.1.100
       JAVA_OPTS: "-XX:MaxRAMPercentage=60 -XX:+UseG1GC"
-    command: ["--dnf.public-host=${DNF_PUBLIC_HOST:-192.168.1.25}"]
+    command: ["--dnf.public-host=${DNF_PUBLIC_HOST:-192.168.1.100}"]
     volumes:
-      - /opt/dnf-server/game-files:/app/game-files
-      - /opt/dnf-server/data:/app/data
-      - /opt/dnf-server/logs:/app/logs
+      # 注意：使用具名卷 dnf_game_files，Docker 首次启动会自动把镜像内置的 2.95GB 客户端复制进卷中
+      - dnf_game_files:/app/game-files
+      - ./data:/app/data
+      - ./logs:/app/logs
+
+volumes:
+  dnf_mysql_data:
+  dnf_game_files:
 ```
 
-### 常用命令
+执行启动并查看初始 GM 密码：
 
 ```bash
-cd /opt/dnf-server
-docker compose ps                    # 状态（含健康检查）
-docker compose logs -f --tail 200    # 实时日志
-docker compose restart               # 重启（在线玩家先落库再断开）
-docker compose down && docker compose up -d
+docker compose up -d
+# 查看自动生成的超级管理员 admin 初始密码
+docker compose logs dnf60-server | grep -E "超级管理员|admin"
 ```
 
-### 注意事项
+启动日志中会打印类似下面的信息：
 
-- **端口与防火墙**：Web 8080/tcp、网关 7000~7004/tcp、频道端口/tcp、UDP 5063。部署脚本会在 firewalld 中开放默认端口；**在控制台新建频道使用新端口时，记得在宿主机防火墙放行**。MySQL 3306 只对局域网 192.168.1.0/24 开放。
-- **对外地址**：容器内看不到玩家实际访问的地址，必须在控制台「服务器配置」中填写固定 IP 或 DDNS 域名；补丁包与登录器使用的地址都来自这里。
-- **同一数据库只能运行一个服务端实例**，否则在线存档会互相覆盖。
-- MySQL 的 `max_allowed_packet` 需大于 32MB（PVF 待应用变更存在数据库中，单文件上限 32MB）。
-## 服务器配置
+```text
+已创建超级管理员账号: admin  密码: xxxxxxxx（随机生成，请登录后修改）
+```
 
-控制台「服务器配置」（超级管理员）管理以下内容，保存后**立即生效**：
+> [!NOTE]
+> 如果你拉取的是轻量镜像 `guoshengkai/dnf60-server:latest`，请先将自备的 2011 国服 A12 客户端放入宿主机 `./game-files/ch12/`（或将 A5 客户端放入 `./game-files/client/`），再将上面的 `dnf_game_files:/app/game-files` 改为 `./game-files:/app/game-files` 即可，容器启动时会自动同步对应的修复版 EXE 与 `plugins/core.dll`。
 
-| 项目 | 说明 |
-|---|---|
-| 服务器名称 | 门户、登录器、补丁包 `server.ini` 中显示 |
-| 对外地址模式 | 固定 IP（IPv4）或 DDNS 域名 |
-| 对外地址 | 网关下发的频道 IP、登录器启动参数 `host`、补丁包 `host=` 使用它（DDNS 时为解析结果） |
-| Web 端口 | 只用于拼接默认的对外 Web 地址，不改变实际监听端口 |
-| 对外 Web 地址 | 补丁包 `url=`、MCP 端点、注册页地址；留空时为 `http://对外地址:Web端口`（80 省略） |
+---
 
-只读项（`application.yml`，修改需重启）：网关端口、UDP 端口、绑定地址 `dnf.bind-host`、Web 实际监听端口 `server.port`。
+## 登录后台与发放装备
 
-### DDNS
+部署完成后，无论是设置公网地址、充值点券，还是给玩家刷 +13 史诗武器与天空套，都可以在可视化 Web 后台一键完成。
 
-- DDNS 模式下每 60 秒（`dnf.ddns-refresh-ms`）把服务器和各频道用到的域名解析为 IPv4，取第一个 A 记录。
-- 解析失败时继续使用上次成功的结果，并在实时日志中告警（持续失败只告警一次）。从未解析成功时对外 IP 为空：网关下发空 IP，登录器登录接口返回 409。
-- 「立即解析」会马上解析全部域名。Java 自带约 30 秒 DNS 缓存，记录变化后最多约 90 秒生效。
+### 第一步：登录管理控制台并核对对外地址
+
+1. 浏览器打开 [`/admin`（管理控制台）](/admin)（即 `http://<你的服务器IP>:8080/admin`），输入账号 `admin` 与启动日志中的初始密码登录。
+2. 首次登录后建议先前往 [个人中心 (`/me`)](/me) 或后台 [账号管理 (`/admin/accounts`)](/admin/accounts) 修改管理员密码。
+3. 打开左侧菜单 **[服务器配置 (`/admin/server`)](/admin/server)**，确认以下两项（保存后**立即生效，无需重启**）：
+   - **对外地址**：局域网联机填服务器局域网 IP；云服务器或家庭宽带公网联机填**公网 IP** 或 **DDNS 域名**（网关下发的频道 IP 和登录器连接地址均取自此处）。
+   - **对外 Web 地址**：例如 `http://你的公网IP或域名:8080`。玩家在 [下载页 (`/download`)](/download) 下载 `patch.zip` 时，`server.ini` 会自动写入该地址。
+
+![登录后台与配置对外地址示意图](/docs-img/admin-login-config.svg)
+
+### 第二步：注册游戏账号、充值点券与设置 GM 身份
+
+1. 在门户 [注册页 (`/register`)](/register) 注册你的游戏账号，打开登录器进入游戏创建角色（例如角色「大枪」）。
+2. 回到后台 **[账号管理 (`/admin/accounts`)](/admin/accounts)**，找到你的账号点击编辑：
+   - **充值点券 / 代币券**：直接修改 `点券 (cera)` 与 `代币券 (ceraPoint)` 数值，游戏内商城立即可用。
+   - **提升为 GM**：将「角色身份」设为 `GM (1)` 或 `超级管理员 (2)`。拥有 GM 身份的账号不仅能进后台，还能在**游戏内聊天框**直接使用 `//` 开头的 GM 命令！
+
+### 第三步：在后台可视化发放装备、金币与改等级
+
+打开后台左侧菜单 **[角色管理 (`/admin/characters`)](/admin/characters)**，点击任意角色进入**角色详情页**：
+
+![后台角色详情发放 +13 最上级装备示意图](/docs-img/admin-give-item.svg)
+
+- **发放物品（支持在线秒到账）**：
+  1. 点击右上角 **「发放物品」** 按钮，在搜索框中直接输入中文名或物品编号（服务端已索引 `Script.pvf` 内全部 **18,600+ 件物品**，如搜索 `尼克尔激光手炮`、`无影剑`、`梵风衣`、`狂野牛仔`、`炉岩炭`）。
+  2. 选择目标空间（`主背包` / `穿戴栏` / `时装栏`）、数量、**强化等级**（如 `+12`、`+13`）以及**装备品级**（如 `最上级`）。
+  3. 点击确认发放：**若该角色当前在线，装备会在会话线程中直接塞入背包并实时弹窗提示；若角色离线，则自动转为一封 GM 系统邮件投递**，上线即可在赛丽亚房间邮箱领取！
+- **发送 GM 邮件**：点击 **「发送邮件」**，可自定义邮件标题、正文，并同时附带**大量金币**与指定装备/材料。
+- **修改等级 / 金币 / SP / 完成任务**：
+  - 在角色详情页直接修改**等级**时，服务端会**自动按官方经验表同步对齐该等级对应的总经验值**，彻底避免经验条显示负数的问题。
+  - 在「任务」页签可查看角色当前已接任务，点击 **「完成任务」** 即可一键完成并发放任务奖励。
+  - 在「物品栏」页签可直观查看角色当前穿戴装备、背包、时装栏、宠物栏与仓库中的全部物品，也支持一键删除异常物品。
+
+---
+
+## 配置 MCP 用豆包直接管理 GM
+
+除了手动点后台，本服务端原生内置了符合最新规范的 **MCP（Model Context Protocol）Streamable HTTP 服务**，暴露了 **89 个运维与 GM 工具**。配置一次后，你就可以直接在 **豆包**、**Workbuddy**、**Cursor** 或 **Claude** 里用大白话当 GM、查日志、改脚本甚至在线改 PVF！
+
+![配置 MCP 后通过豆包或 Workbuddy 自然语言管理 GM](/docs-img/doubao-mcp-gm.svg)
+
+### 第一步：在后台生成 MCP 访问令牌
+
+1. 使用超级管理员登录后台，进入左侧菜单底部 **[MCP / Agent (`/admin/mcp`)](/admin/mcp)**。
+2. 点击 **「新建令牌」**：
+   - **名称**：例如 `doubao-gm`
+   - **权限**：选择 **`full`（完全权限，等同超级管理员，可发装备/改属性/管频道/改脚本）**；如果仅用于日常查状态选 `readonly`（只读）。
+3. 点击确定后，**立即复制弹出的 `dnfmcp_...` 明文令牌**（出于安全考虑，明文仅显示这一次），并记下页面上方显示的 **MCP 端点地址**（形如 `http://<你的服务器IP>:8080/mcp`）。
+
+### 第二步：把 MCP 接入豆包 / Workbuddy / Cursor / Claude
+
+在 **豆包（桌面端 / 智能体 MCP 工具配置）**、**Workbuddy**、**Cursor（`~/.cursor/mcp.json`）** 或其他支持 Streamable HTTP MCP 的客户端中，填入以下配置（控制台 [`/admin/mcp`](/admin/mcp) 页面也支持粘贴令牌自动生成完整 JSON 一键复制）：
+
+```json
+{
+  "mcpServers": {
+    "dnf60": {
+      "type": "http",
+      "url": "http://你的服务器IP:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer dnfmcp_替换为你的令牌"
+      }
+    }
+  }
+}
+```
+
+如果你使用 **Claude Code** 命令行，也可以一行命令完成绑定：
+
+```bash
+claude mcp add --transport http dnf60 http://你的服务器IP:8080/mcp --header "Authorization: Bearer dnfmcp_替换为你的令牌"
+```
 
 > [!TIP]
-> 已安装的登录器使用 `launcher.ini` 里的 `url` 连接服务器，修改对外 Web 地址后，老玩家的登录器不会自动改地址。如果网址变了，请在公告里提醒玩家重新下载补丁，或者保留旧地址的反向代理。
+> **可选增强：安装官方 Agent Skill 运维技能包**
+> 你可以直接下载服务端自带的技能包 [`/download/agent-skill.zip`](/download/agent-skill.zip)，解压到你的 AI 客户端 `skills/` 目录下（如 `~/.claude/skills/` 或 Workbuddy 技能目录）。技能包内置了安全操作守则、先读后写校验与协议热更新标准工作流。完整 89 个工具说明请查阅 **[MCP 与 Agent Skill 详解](/docs/mcp)**。
 
-## 频道管理
+### 第三步：像聊天一样用豆包管理你的服务器
 
-控制台「频道管理」列出每个频道的配置与运行状态，每 5 秒刷新：
+连接成功后，直接对 **豆包** 或 **Workbuddy** 说自然语言即可：
 
-| 字段 | 说明 |
-|---|---|
-| 频道号 | 1~255，客户端用 `Channel N` 匹配频道映射，创建后不可修改 |
-| 端口 | 唯一，不能与网关端口、Web 端口冲突 |
-| 类型 | 普通 / 决斗（PVP） |
-| 人数上限 | 下发给客户端显示负载 |
-| 地址 | 继承服务器（默认），或单独的固定 IP / DDNS 域名 |
-| 启用 | 启用的频道在服务端启动时自动监听；停用立即停止监听 |
-| 排序 | 决定网关下发频道的顺序 |
-
-运行时行为：
-
-- 新建且启用 → 立即监听。修改端口 → 关闭旧端口（玩家落库后断开）并监听新端口。修改名称、类型、人数 → 原地更新。
-- 「停止」「重启」只影响本次运行，不改「启用」；服务端重启后按「启用」决定是否监听。
-- 停止 / 删除时，在每个会话的业务线程里**先落库再断开**，最多等待 15 秒完成断线流程。
-- 端口被占用等监听失败时，状态显示「监听失败」与原因；新建或修改接口仍会保存配置并给出警告。
-- PVF 一键应用期间所有频道「暂停接入」：端口不关闭，但新连接会被立即关闭。
-
-## 补丁分发
-
-| 地址 | 内容 |
-|---|---|
-| `GET /download/patch.zip`（主推） | 在线安装器 `DNF60怀旧服补丁安装器.exe`（原样）+ `server.ini`（名称、url、host）+ `安装说明.txt` |
-| `GET /download/patch-full.zip` | 离线完整补丁：修复文件 + `DNFLauncher.exe` + `launcher.ini` + `补丁说明.txt` |
-| `GET /download/installer.exe` | 安装器原样（运行时需要手动输入服务器地址） |
-| `GET /download/launcher.exe` | 登录器原样 |
-| `GET /download/patch.exe` | 旧地址，302 跳转到 `patch.zip` |
-| `GET /api/patch/info` | 服务器名称与地址、安装器与登录器的大小和 SHA-256、补丁文件清单 |
-
-- **补丁文件**是客户端文件清单中分类为「补丁文件」（patch）的文件，在控制台「文件管理」中设置分类。安装器只下载这些文件；登录器按完整清单（「普通资源」+「补丁文件」）更新，「不分发」的文件不会出现在清单中。
-- 服务端**不修改 exe**，也不把 zip 追加到安装器尾部；zip 在请求时流式生成，`server.ini` 为 UTF-16LE 带 BOM。
-- 「强制更新」（required）的文件，玩家本地内容不一致时一定会被覆盖；非强制的文件只在缺失时下载。
-- 替换或上传客户端文件后，清单版本变化，登录器下次启动自动更新。手动改了磁盘上的文件时，在「文件管理」中执行「重新扫描」。
-
-## PVF 编辑与备份
-
-控制台「PVF 管理」：
-
-1. **编辑**：打开文件 → 「编辑」→ `Ctrl+S` 保存为待应用变更（可填备注）。普通脚本使用 CP949，`*.chn.*` 中文字符串文件使用 GBK，内容中有该编码表示不了的字符时会拒绝保存并指出行号。二进制文件只能「上传替换」。
-2. **审阅**：「待应用变更」列出路径、操作、大小、修改人、时间、备注、冲突标记；点击查看并排差异，可撤销单项。
-3. **一键应用**：确认后台任务依次执行 准备 → 生成新 PVF → 断开在线玩家 → 备份当前 PVF → 替换 Script.pvf → 重新加载 PVF 与脚本 → 刷新客户端清单 → 恢复频道 → 清理待应用变更，界面实时显示步骤、进度与日志。
-4. **失败处理**：替换之前失败时什么都不变；替换之后失败时自动用本次备份恢复并重新加载（任务状态「已回滚」，待应用变更保留）。
-5. **备份**：每次应用或恢复前自动备份到 `data/pvf-backups/Script-yyyyMMdd-HHmmss.pvf`，只保留最近 5 份。「备份」页可以从任意一份恢复（同样会断开玩家，并在恢复前再备份一次）。
-
-> [!WARNING]
-> 一键应用会断开**所有**频道玩家，请在低峰期操作；玩家需要重启登录器下载新的 Script.pvf（约 85MB）。已经打开游戏的玩家，客户端与服务端 PVF 不一致可能导致物品、任务显示异常。
-
-手动替换了磁盘上的 Script.pvf 时，用「重新加载」从磁盘读取（不断开玩家）。
-
-## 数据备份
-
-| 数据 | 位置 | 备份方式 |
+| 你想做的事 | 直接对豆包 / Workbuddy 说的话术示例 | AI 自动调用的底层 MCP 工具 |
 |---|---|---|
-| 账号、角色、物品、公会、拍卖、脚本与历史版本、配置、审计 | MySQL | 定时 `mysqldump`（见下） |
-| Script.pvf | `game-files/client/Script.pvf` | 一键应用自动备份到 `data/pvf-backups/`（5 份）；大改前另行复制一份 |
-| 客户端文件 | `game-files/client/` | 文件系统备份 |
-| 规则配置 | `data/*.etc`、`data/*.ini` | 随仓库或文件系统备份 |
-| 私密配置 | `config/application-local.yml` | 妥善保管 |
+| **发极品装备** | `给角色「大枪」发一把 +13 最上级的尼克尔激光手炮，再发 500 万金币邮件` | `list_characters` → `pvf_search_items` → `give_item` → `send_mail` |
+| **秒升满级** | `把角色「大枪」升到 60 级，SP 加 3000，顺便给他账号充 10 万点券` | `update_character`（自动对齐 60 级经验）→ `update_account` |
+| **发全服福利/公告** | `在游戏里发一条全服公告：今晚 8 点开启双倍掉落活动！并在门户首页置顶一条公告` | `broadcast_message` → `create_news` |
+| **动态开关频道** | `帮我新建一个决斗场 PVP 频道，端口用 7201，人数上限 200` | `list_channels` → `create_channel` |
+| **排查登录/崩溃** | `看看最近有没有玩家客户端崩溃上报？顺便查一下账号 xiaoming 为什么登不上去` | `list_crash_reports` → `get_crash_report` → `get_account` |
+| **在线热改玩法** | `查一下角色升级奖励的协议脚本，帮我改成每升 5 级自动发 10 个复活币` | `list_scripts` → `get_script` → `validate_script` → `update_script` |
+
+---
+
+## 端口放行与公网 DDNS 配置
+
+无论是局域网还是云服务器 / 家庭宽带公网开服，请在服务器防火墙（及云服务器安全组 / 路由器端口转发）放行以下端口：
+
+| 端口 | 协议 | 用途 | 说明 |
+|---|---|---|---|
+| `8080` | TCP | 门户网站、GM 控制台、补丁与客户端自动更新、`/mcp` 接口 | 可自定义对外映射端口（如路由器把外网 `8002` 映射到内网 `8080`） |
+| `7000 ~ 7004` | TCP | 游戏网关（登录握手、下发频道列表） | 登录器默认连接 `7001` |
+| `7101`, `7200`, `10001`, `10002` | TCP | 默认的 4 个游戏频道端口 | 在 [频道管理 (`/admin/channels`)](/admin/channels) 新增或修改端口后需同步放行 |
+| `5063` | UDP | 游戏内 NAT 探测与组队/决斗 P2P 辅助通信 | 建议放行 UDP |
+
+### 家庭宽带动态公网 IP（DDNS）支持
+
+在控制台 **[服务器配置 (`/admin/server`)](/admin/server)** 中将「对外地址模式」切换为 **DDNS 域名**（例如 `dns.example.com`），服务端每 60 秒自动解析最新 IPv4 A 记录并实时更新网关下发的频道 IP。即使家里光猫重拨换了公网 IP，玩家也无需重新下载补丁。
+
+---
+
+## 客户端双版本、补丁分发与崩溃上报
+
+### A12 与 A5 双客户端版本隔离与热切换
+
+本服务端原生支持两套经典 60 版本客户端，协议脚本、PVF 与客户端文件目录按版本完全隔离：
+
+- **`ch12`（默认激活）**：**2011 国服 A12 版本（`DNF.exe`）**，包含完整时装属性、死亡之塔/迷茫之塔专属掉落与出塔自动清理、任务掉落与翻牌结算修复，`:full` 镜像已内置该版本完整客户端。
+- **`ch5`**：**国服进化之光 A5 版本（`DNF_test.exe`）**，100% 保持原汁原味兼容。
+
+超级管理员可在后台 **[客户端版本 (`/admin/versions`)](/admin/versions)** 页面一键切换当前激活版本，[协议管理 (`/admin/scripts`)](/admin/scripts)、[PVF 管理 (`/admin/pvf`)](/admin/pvf) 与 [文件管理 (`/admin/files`)](/admin/files) 顶部均支持按版本标签独立查看与编辑。
+
+### 多端下载与补丁自动同步
+
+| 下载入口 | 说明 |
+|---|---|
+| `GET /download/patch.zip` | Windows 主推在线安装器 + 自动写好本服地址的 `server.ini` |
+| `GET /download/patch-full.zip` | 离线完整补丁包（修复版 `DNF.exe`、`version.dll`、`plugins/core.dll`、`DNFLauncher.exe`、`launcher.ini`） |
+| `GET /download/mac.dmg` | **macOS 客户端安装包**（Apple Silicon / Intel 通用，内置 Wine 运行环境与原生登录器，打开即自动拉取资源） |
+| `GET /download/launcher.exe` | 单独下载最新自动更新登录器 `DNFLauncher.exe` |
+
+### 客户端崩溃与诊断日志自动回传
+
+当玩家客户端发生未捕获异常闪退，或玩家在登录器「设置」中点击 **「上传诊断日志」** 时，客户端会自动解码 `DNF.trc` 跟踪日志、采集 `plugins.log` 崩溃堆栈与关键文件 SHA-256 完整性校验表上传至服务器。管理员可在后台 **[崩溃日志 (`/admin/crashes`)](/admin/crashes)**（或让豆包调用 `list_crash_reports`）直接查看现场原因，告别远程截图猜 Bug。
+
+---
+
+## PVF 在线编辑与数据备份
+
+### 在线改 PVF 并一键同步给所有玩家
+
+在后台 **[PVF 管理 (`/admin/pvf`)](/admin/pvf)** 中，无需下载 85MB 的 `Script.pvf`：
+
+1. 直接在线搜索并编辑物品、技能、副本或掉落脚本（自动识别 CP949 / GBK 编码并校验），`Ctrl+S` 暂存为**待应用变更**。
+2. 在「待应用变更」中并排对比差异，确认无误后在低峰期点击 **「一键应用」**。
+3. 服务端会自动完成：**安全保存并断开在线玩家 → 自动备份原 PVF（保留最近 5 份，随时可一键回滚）→ 生成并替换新 `Script.pvf` → 热重载服务端内存目录 → 刷新客户端文件哈希清单 → 恢复频道监听**。玩家下次打开登录器即可自动增量下载新 PVF！
+
+### 数据库与存档定时备份
+
+所有账号、角色、背包物品、邮件、公会、拍卖行、你修改过的协议脚本历史版本以及服务器配置均存储在 MySQL 中。建议配置每日定时备份（`--single-transaction` 在线热备不锁表）：
 
 ```bash
-# 每天 05:00 备份数据库（--single-transaction 不锁表，在线也能备份）
-mysqldump -h 127.0.0.1 -u dnf -p --single-transaction --routines --default-character-set=utf8mb4 dnf \
-  | gzip > /backup/dnf-$(date +%F).sql.gz
+docker exec dnf-mysql mysqldump -u dnf -p你的数据库密码 \
+  --single-transaction --routines --default-character-set=utf8mb4 dnf \
+  | gzip > /opt/dnf-backup/dnf-$(date +%F).sql.gz
 ```
-
-> [!TIP]
-> 恢复数据库前先停服或停止全部频道：在线玩家的内存存档会在下一次落库时覆盖恢复出的数据。
-
-## 日常运维清单
-
-| 场景 | 做法 |
-|---|---|
-| 查看运行状况 | 控制台「仪表盘」：运行时长、内存、在线、端口监听、业务线程、脚本错误数、PVF 与文件清单状态 |
-| 发全服公告 | 仪表盘底部「全服公告」（通过 `gm.broadcast` 发给所有在线玩家），或门户「公告管理」 |
-| 玩家进不去 | 检查账号状态 → 频道是否运行、有无监听失败 → 对外 IP 是否是玩家能访问的地址（内网 IP 给外网玩家会连不上）→ 实时日志中 LOGIN 的失败原因 |
-| 换服务器 IP | 「服务器配置」改对外地址；已在线玩家下次登录生效，一般不需要重启频道 |
-| 修协议 | 「协议管理」改脚本保存，看「实时日志」分类 script 的错误；出问题用历史版本回滚 |
-| 改 PVF | 「PVF 管理」编辑 → 审阅 → 低峰期一键应用 |
-| 交给 AI | 「MCP / Agent」创建令牌，按需选 readonly 或 full |

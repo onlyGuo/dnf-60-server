@@ -684,7 +684,7 @@ function chat(s, type, text) {
   const team = r.seats[mine].team;
   if (type === 9 && (r.mode <= 1 || team < 1 || team > 2)) return 0;
   const bytes = util.gbk(text);
-  const body = writer().u8(type).u16(P().actorId(s.ch.id)).u32(bytes.length).bytes(bytes);
+  const body = writer().u8(type).u16(P().actorId(s.ch.id)).u8(1).u32(bytes.length).bytes(bytes);
   let n = 0;
   r.seats.forEach((x) => { if (x.sid && (type !== 9 || x.team === team)) { const p = server.session(x.sid); if (p) { p.notify(S().S2C.CHAT, body); n++; } } });
   return n;

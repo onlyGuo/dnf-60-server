@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 390" width="860" height="390" font-family="-apple-system,BlinkMacSystemFont,'Microsoft YaHei','PingFang SC',sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b161c"/>
+      <stop offset="100%" stop-color="#100d12"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd889"/>
+      <stop offset="100%" stop-color="#c27f25"/>
+    </linearGradient>
+    <linearGradient id="userBub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3a2a16"/>
+      <stop offset="100%" stop-color="#271c10"/>
+    </linearGradient>
+  </defs>
+  <rect width="860" height="390" rx="14" fill="url(#bg)" stroke="#3b2f24" stroke-width="1.5"/>
+  <!-- Title bar -->
+  <rect x="1" y="1" width="858" height="42" rx="13" fill="#231c24"/>
+  <circle cx="24" cy="22" r="6" fill="#f87171"/>
+  <circle cx="44" cy="22" r="6" fill="#fbbf24"/>
+  <circle cx="64" cy="22" r="6" fill="#4ade80"/>
+  <text x="430" y="27" fill="#e5dccf" font-size="13.5" font-weight="700" text-anchor="middle">豆包 / Workbuddy · AI 一句话私有部署 DNF 60 全量服</text>
+
+  <!-- Step 1 User Prompt -->
+  <rect x="116" y="62" width="716" height="68" rx="12" fill="url(#userBub)" stroke="#e0a84a" stroke-opacity="0.55"/>
+  <text x="138" y="86" fill="#ffd889" font-size="12" font-weight="700">你（直接复制发送给豆包 / Workbuddy）：</text>
+  <text x="138" y="112" fill="#ffffff" font-size="13.5" font-weight="600">帮我部署并启动这个docker镜像：guoshengkai/dnf60-server:full，并告诉我访问地址和GM账号。</text>
+
+  <!-- Step 2 AI Agent Reply -->
+  <circle cx="44" cy="172" r="18" fill="url(#gold)"/>
+  <text x="44" y="177" fill="#1a1206" font-size="13" font-weight="900" text-anchor="middle">AI</text>
+  <rect x="74" y="148" width="758" height="220" rx="12" fill="#17131a" stroke="#312936"/>
+
+  <text x="96" y="174" fill="#86efac" font-size="13" font-weight="700">✓ 已为你拉取并启动 MySQL 8.4 + guoshengkai/dnf60-server:full（内置 2.95GB A12 完整客户端）</text>
+
+  <!-- Terminal box inside AI bubble -->
+  <rect x="96" y="188" width="714" height="74" rx="8" fill="#0c0a0e" stroke="#28212d"/>
+  <text x="112" y="210" fill="#a8cc8c" font-size="12" font-family="Consolas,Menlo,monospace">$ docker compose -f docker-compose.full.yml up -d</text>
+  <text x="112" y="230" fill="#9ca3af" font-size="12" font-family="Consolas,Menlo,monospace">[dnf-mysql]     Up (healthy)   3306/tcp</text>
+  <text x="112" y="249" fill="#7cc7ff" font-size="12" font-family="Consolas,Menlo,monospace">[dnf60-server]  Up (healthy)   8080, 7000-7004, 7101, 7200, 10001-10002, 5063/udp</text>
+
+  <!-- Output cards -->
+  <rect x="96" y="276" width="226" height="74" rx="8" fill="#211b23" stroke="#3b3038"/>
+  <text x="112" y="298" fill="#9ca3af" font-size="11.5">① 玩家门户与客户端下载</text>
+  <text x="112" y="320" fill="#ffd889" font-size="13.5" font-weight="700" font-family="Consolas,monospace">http://你的IP:8080/</text>
+  <text x="112" y="339" fill="#a39b90" font-size="11">注册账号 · 下载登录器自动拉满客户端</text>
+
+  <rect x="338" y="276" width="226" height="74" rx="8" fill="#211b23" stroke="#3b3038"/>
+  <text x="354" y="298" fill="#9ca3af" font-size="11.5">② GM 管理控制台地址</text>
+  <text x="354" y="320" fill="#7cc7ff" font-size="13.5" font-weight="700" font-family="Consolas,monospace">http://你的IP:8080/admin</text>
+  <text x="354" y="339" fill="#a39b90" font-size="11">发装备 · 改等级 · 频道 · 在线改协议/PVF</text>
+
+  <rect x="580" y="276" width="230" height="74" rx="8" fill="#241c14" stroke="#e0a84a" stroke-opacity="0.45"/>
+  <text x="596" y="298" fill="#ffd889" font-size="11.5">③ 超级管理员（GM）账号</text>
+  <text x="596" y="320" fill="#ffffff" font-size="13.5" font-weight="700" font-family="Consolas,monospace">账号: admin</text>
+  <text x="596" y="339" fill="#f6c97a" font-size="11.5" font-family="Consolas,monospace">密码: 见启动日志随机生成密码</text>
+</svg>

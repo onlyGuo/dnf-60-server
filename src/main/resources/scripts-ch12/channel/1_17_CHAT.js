@@ -20,6 +20,19 @@ function handle(s, pkt) {
   if (len === 0 || len > 240 || pkt.remaining() < len) return;
   const text = pkt.bytes(len);
   s.reply(P.C2S.CHAT, writer().u8(1));
-  const body = writer().u8(type).u16(P.actorId(s.ch.id)).u32(len).bytes(text);
+  const body = writer().u8(type).u16(P.actorId(s.ch.id)).u8(1).u32(len).bytes(text);
+  if (type === 2) {
+    const party = require('party').of(s);
+    if (party) {
+      for (const m of party.members) {
+        if (!m) continue;
+        const peer = server.session(m.sid);
+        if (peer && !peer.closed) peer.notify(P.S2C.CHAT, body);
+      }
+    } else {
+      s.notify(P.S2C.CHAT, body);
+    }
+    return;
+  }
   require('town').sendToArea(s, P.S2C.CHAT, body, true);
 }

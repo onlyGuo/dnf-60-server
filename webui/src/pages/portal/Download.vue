@@ -38,7 +38,7 @@ const FAQ = computed(() => [
   { q: '需要先安装原版客户端吗？', a: `推荐先准备原版 DNF 60 版本客户端，把补丁安装到它的目录，只需下载 ${fmtBytes(info.value?.size || 0)} 左右的修复文件。没有原版客户端也可以：安装时选择一个空目录，安装完成后打开登录器，它会按服务器的完整文件清单下载全部客户端文件（${serverStatus.value?.totalSize ? '约 ' + fmtBytes(serverStatus.value.totalSize) : '体积较大'}，耗时较长，支持断点续传）。` },
   { q: 'patch.zip、离线完整补丁、单独的登录器 / 安装器有什么区别？', a: 'patch.zip 是主推方式：里面是在线安装器和写好服务器地址的 server.ini，安装器运行时从服务器下载最新的修复文件和登录器，并逐个校验 SHA-256。离线完整补丁 patch-full.zip 把修复文件和登录器直接打包，适合网络不稳定时手动解压覆盖。单独的 installer.exe 不带 server.ini，运行时需要手动输入服务器地址；单独的 launcher.exe 用于登录器损坏或丢失时替换。' },
   { q: '安装器提示无法连接服务器？', a: '确认 server.ini 与安装器在同一个文件夹（不要在压缩包里直接双击运行）。安装器的「更改服务器…」可以手动填写本页顶部显示的服务器地址并「测试连接」。如果在本机能打开本页而安装器连不上，可能是防火墙拦截了安装器联网。' },
-  { q: 'Windows 10 / 11 能玩吗？', a: '可以。补丁中的修复文件就是为现代 Windows 准备的。如遇高分屏画面模糊，可在登录器「设置」中开启「现代 Windows 兼容」（默认关闭）；仍有问题时右键 DNF_test.exe →「属性」→「兼容性」尝试兼容模式，并确认已安装 DirectX 9.0c 运行库。' },
+  { q: 'Windows 10 / 11 能玩吗？', a: '可以。补丁中的修复文件就是为现代 Windows 准备的。如遇高分屏画面模糊，可在登录器「设置」中开启「现代 Windows 兼容」（默认关闭）；仍有问题时右键 DNF.exe（A5 版本为 DNF_test.exe）→「属性」→「兼容性」尝试兼容模式，并确认已安装 DirectX 9.0c 运行库；也可在登录器「设置」中点击「上传诊断日志」便于管理员排查。' },
   { q: '登录器更新很慢或失败？', a: '登录器只下载与服务器哈希不同的文件，支持断点续传：失败后重新打开登录器会从中断处继续。「设置 → 修复」中的「全量校验并修复」会忽略缓存重新校验全部文件。' },
   { q: '游戏中出现乱码？', a: '请在「控制面板 → 区域 → 管理 → 非 Unicode 程序的语言」中选择「中文（简体，中国）」后重启电脑。' },
 ])
@@ -237,7 +237,7 @@ certutil -hashfile DNFLauncher.exe SHA256</pre>
         </div>
       </div>
       <div class="p-dl-more">
-        <UiIcon name="book" :size="16" /> 想了解补丁分发、登录器更新机制与服务器部署？阅读 <RLink to="/docs/deploy">部署与运维文档</RLink>。
+        <UiIcon name="rocket" :size="16" /> 想自己搭建同款怀旧服、登录后台发放装备或用豆包 AI 管理 GM？查看 <RLink to="/docs/deploy">私有部署与 GM 图文教程</RLink> 或访问 <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener">GitHub 开源仓库</a>。
       </div>
     </div>
   </section>

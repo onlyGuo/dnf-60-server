@@ -4,7 +4,8 @@ import RLink from '../../router/RLink.vue'
 import { portalApi } from '../../api/index.js'
 import { serverStatus, statusError, statusLoading, refreshStatus } from '../../stores/portal.js'
 import { auth } from '../../stores/auth.js'
-import { fmtDate, fmtBytes, fmtNum, fmtTime } from '../../utils/format.js'
+import { fmtDate, fmtBytes, fmtNum, fmtTime, copyText } from '../../utils/format.js'
+import { toast } from '../../stores/toast.js'
 import UiIcon from '../../components/UiIcon.vue'
 import UiDialog from '../../components/UiDialog.vue'
 import UiSpinner from '../../components/UiSpinner.vue'
@@ -29,13 +30,23 @@ const newsLoading = ref(true)
 const newsError = ref('')
 const current = ref(null)
 
+const AI_DEPLOY_PROMPT = '帮我部署并启动这个docker镜像：guoshengkai/dnf60-server:full，并告诉我访问地址和GM账号。'
+const copiedPrompt = ref(false)
+async function copyDeployPrompt() {
+  if (await copyText(AI_DEPLOY_PROMPT)) {
+    copiedPrompt.value = true
+    toast.success('已复制部署指令，直接发给豆包或 Workbuddy 即可！')
+    setTimeout(() => { copiedPrompt.value = false }, 2200)
+  }
+}
+
 const channels = computed(() => serverStatus.value?.channels || [])
 const STEPS = [
-  { icon: 'download', title: '下载补丁', desc: '在「下载」页获取补丁安装器 patch.zip（推荐），它已写好本服务器的地址。' },
-  { icon: 'folder', title: '解压并运行安装器', desc: '解压到同一个文件夹后运行安装器，选择原版 DNF 60 客户端目录（或一个空目录）。' },
-  { icon: 'shieldCheck', title: '在线安装', desc: '安装器从服务器下载修复文件与登录器，逐个校验 SHA-256 后写入游戏目录。' },
-  { icon: 'refresh', title: '登录器自动更新', desc: '打开 DNFLauncher.exe，它比对文件哈希，只下载有变化的文件，支持断点续传。' },
-  { icon: 'play', title: '登录游戏', desc: '输入账号密码即可进入游戏，选择频道开始冒险。' },
+  { icon: 'download', title: '下载补丁或 macOS 客户端', desc: '在「下载」页获取 Windows 在线安装器 patch.zip（或 macOS 一体化 DMG 安装包），已自动绑定本服地址。' },
+  { icon: 'folder', title: '解压并选择目录', desc: '解压后运行安装器，选择本地 60 版本客户端目录；没有客户端直接选一个空目录也能全量下载。' },
+  { icon: 'shieldCheck', title: 'SHA-256 校验安装', desc: '安装器从服务器拉取最新修复补丁与 DNFLauncher.exe，逐个校验哈希通过后才写入目录。' },
+  { icon: 'refresh', title: '登录器增量同步', desc: '打开登录器自动比对服务器清单（默认激活 2011 国服 A12 版本），断点续传缺失或更新的资源。' },
+  { icon: 'play', title: '登录进入阿拉德', desc: '输入门户注册的账号密码即可登录选频道，开启冒险；想自己开服可点击顶部「私有部署」。' },
 ]
 
 function load(c) {
@@ -65,11 +76,13 @@ onMounted(async () => {
       <div class="p-hero__text">
         <div class="p-hero__eyebrow">地下城与勇士 · 国服 60 版本</div>
         <h1 class="p-hero__title">重回阿拉德<br /><span>60 级怀旧服</span></h1>
-        <p class="p-hero__desc">经典的六大职业、熟悉的格兰之森与天空之城。原汁原味的 60 版本，补丁一键安装，登录器自动更新。</p>
+        <p class="p-hero__desc">经典的六大职业、熟悉的格兰之森与天空之城。支持 2011 国服 A12 与进化之光 A5 双版本、Windows 与 macOS 客户端，全协议 JS 热更新，开源支持一句话私有部署与 AI 运维。</p>
         <div class="p-hero__actions">
-          <RLink to="/download" class="p-btn p-btn--primary p-btn--lg"><UiIcon name="download" :size="18" /> 下载补丁</RLink>
+          <RLink to="/download" class="p-btn p-btn--primary p-btn--lg"><UiIcon name="download" :size="18" /> 下载游戏</RLink>
           <RLink v-if="!auth.token" to="/register" class="p-btn p-btn--lg"><UiIcon name="user" :size="18" /> 注册账号</RLink>
           <RLink v-else to="/me" class="p-btn p-btn--lg"><UiIcon name="user" :size="18" /> 个人中心</RLink>
+          <RLink to="/docs" class="p-btn p-btn--lg"><UiIcon name="rocket" :size="18" /> 私有部署</RLink>
+          <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="p-btn p-btn--lg"><UiIcon name="github" :size="18" /> GitHub</a>
           <RLink to="/letter" class="p-hero__letter" active-class=""><UiIcon name="feather" :size="16" /> 写给勇士的一封信</RLink>
         </div>
       </div>
@@ -108,6 +121,39 @@ onMounted(async () => {
           </div>
         </template>
         <div v-else class="p-status-card__off"><UiSpinner text="正在获取…" /></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-section p-deploy-strip">
+    <div class="p-container">
+      <div class="p-deploy-banner">
+        <div class="p-deploy-banner__head">
+          <div>
+            <div class="p-deploy-banner__badges">
+              <span class="p-deploy-badge is-gold"><UiIcon name="zap" :size="13" /> 零门槛极速开服</span>
+              <span class="p-deploy-badge"><UiIcon name="package" :size="13" /> 内置 2.95GB 完整 A12 客户端 + 双端登录器</span>
+              <a href="https://github.com/onlyGuo/dnf-60-server" target="_blank" rel="noopener" class="p-deploy-badge is-link">
+                <UiIcon name="github" :size="13" /> GitHub - onlyGuo/dnf-60-server: DNF 60 服务器
+              </a>
+            </div>
+            <h2 class="p-deploy-banner__title">想自己架设服务器？跟 <span>豆包</span> 或 <span>Workbuddy</span> 说一句话就能开服</h2>
+            <p class="p-deploy-banner__desc">全量镜像 <code>guoshengkai/dnf60-server:full</code> 已打包好服务端、2011 国服 A12 完整客户端、Windows 登录器与 macOS 安装包。把下面这句话复制发给 AI 助手即可自动完成部署：</p>
+          </div>
+        </div>
+        <div class="p-deploy-prompt" @click="copyDeployPrompt">
+          <div class="p-deploy-prompt__label"><UiIcon name="bot" :size="16" /> 发送给豆包 / Workbuddy</div>
+          <code class="p-deploy-prompt__text">{{ AI_DEPLOY_PROMPT }}</code>
+          <button type="button" class="p-btn p-btn--primary p-deploy-prompt__btn" @click.stop="copyDeployPrompt">
+            <UiIcon :name="copiedPrompt ? 'check' : 'copy'" :size="16" /> {{ copiedPrompt ? '已复制指令' : '一键复制话术' }}
+          </button>
+        </div>
+        <div class="p-deploy-links">
+          <RLink to="/docs/deploy" class="p-deploy-link" active-class=""><UiIcon name="rocket" :size="15" /><span><b>极速私有部署图文教程</b><small>一句话 AI 部署与 Docker Compose 详解</small></span><UiIcon name="arrowRight" :size="14" /></RLink>
+          <RLink to="/docs/deploy#登录后台与发放装备" class="p-deploy-link" active-class=""><UiIcon name="gift" :size="15" /><span><b>登录后台与发放装备</b><small>拿 GM 账号、改公网地址、可视化发 +13 史诗</small></span><UiIcon name="arrowRight" :size="14" /></RLink>
+          <RLink to="/docs/deploy#配置-mcp-用豆包直接管理-gm" class="p-deploy-link" active-class=""><UiIcon name="bot" :size="15" /><span><b>配置 MCP 用豆包直接管 GM</b><small>89 个 AI 运维工具，一句话发装备/改等级/查崩溃</small></span><UiIcon name="arrowRight" :size="14" /></RLink>
+          <RLink to="/admin" class="p-deploy-link" active-class=""><UiIcon name="settings" :size="15" /><span><b>进入管理控制台 (/admin)</b><small>频道热启停 · 协议热更新 · PVF 在线编辑</small></span><UiIcon name="arrowRight" :size="14" /></RLink>
+        </div>
       </div>
     </div>
   </section>

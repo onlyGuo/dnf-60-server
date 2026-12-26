@@ -4,7 +4,7 @@
 #   DNF_DB_PASSWORD=xxxx
 services:
   dnf60-server:
-    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.0}
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.2}
     container_name: dnf60-server
     restart: unless-stopped
     network_mode: host

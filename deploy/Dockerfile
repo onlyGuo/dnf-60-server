@@ -5,7 +5,7 @@ FROM eclipse-temurin:27-jre
 
 LABEL org.opencontainers.image.title="dnf60-server" \
       org.opencontainers.image.description="DNF 国服 60 版本服务端（A5/A12 双版本，默认激活 A12）：Netty + GraalJS 协议脚本 + MySQL + Web 控制台 + MCP" \
-      org.opencontainers.image.version="1.2.0"
+      org.opencontainers.image.version="1.2.2"
 
 ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
