@@ -203,7 +203,8 @@ function move(s, m) {
       heldRow = alt;
     }
     if (!heldRow && !wornRow) return fail;
-    if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot)) return fail;
+    // 霸王之契约有效期内放宽穿戴等级（客户端详情面板同样会把需求等级显示为降低后的绿色数值）。
+    if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot, require('equip').monarchLevelAllowance(s.account))) return fail;
     if (wornRow && space === I.SPACE.BAG && !bagSlotOk(heldRow ? heldRow.slot : slot, wornRow.itemId)) return fail;
     const realSlot = heldRow ? heldRow.slot : slot;
     s.ch.items.move([space, realSlot], [I.SPACE.WORN, equipSlot]);
