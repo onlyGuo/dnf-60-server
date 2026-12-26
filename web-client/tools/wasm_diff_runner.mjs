@@ -22,7 +22,7 @@ if (!globalThis.DnfCore) {
   process.exit(1)
 }
 
-const coreJson = fs.readFileSync(path.join(root, 'public', 'assets', 'packs', 'core.json'), 'utf-8')
+const coreJson = fs.readFileSync(path.join(root, 'tests', 'core.json'), 'utf-8')
 const initRes = globalThis.DnfCore.init(coreJson)
 if (!initRes.ok) {
   console.error('FAIL init:', initRes)

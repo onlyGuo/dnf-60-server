@@ -33,6 +33,12 @@ function giveItem(s, characterId, body) {
       inv.sendFull(s);
       return '已发放金币 ' + count + '（在线）';
     }
+    if (itemId === inv.WIN_POINT_ITEM) {
+      s.ch.winPoint = Math.min(inv.LIMIT.COUNT, Math.max(0, Number(s.ch.winPoint || 0)) + count);
+      inv.sendDelta(s, [inv.winPointRow(s)]);
+      require('exp').sendExpUp(s);
+      return '已发放决斗胜点 ' + count + '（在线）';
+    }
     const rows = inv.addItems(s, itemId, count, { upgrade, grade });
     if (rows.length === 0) {
       require('mail').sendGmMail(characterId, { itemId, count, upgrade, grade, body: '背包已满，转为邮件' });
@@ -40,6 +46,10 @@ function giveItem(s, characterId, body) {
     }
     inv.sendDelta(s, rows);
     return '已发放 ' + itemName(itemId) + ' ×' + count + '（在线，' + rows.length + ' 格）';
+  }
+  if (itemId === inv.WIN_POINT_ITEM) {
+    db.exec('UPDATE characters SET win_point = LEAST(2147483647, GREATEST(0, win_point + ?)) WHERE id = ?', count, characterId);
+    return '角色离线，已直接增加决斗胜点 ' + count;
   }
   require('mail').sendGmMail(characterId, itemId === 0 ? { gold: count } : { itemId, count, upgrade, grade });
   return '角色离线，已写入 GM 邮件：' + (itemId === 0 ? '金币 ' + count : itemName(itemId) + ' ×' + count) + '，上线后自动领取';
@@ -84,7 +94,7 @@ function completeQuest(s, characterId, body) {
     }
     const row = s.ch.quests.get(qid);
     if (!row || row.state !== quests.ACTIVE) return '任务 ' + qid + ' 不在进行中';
-    const r = quests.complete(s, qid, -1, 1);
+    const r = quests.complete(s, qid, -1, 1, { gmForce: true });
     return '已完成任务 ' + qid + '（经验 ' + r.exp + '，金币 ' + r.gold + '）';
   }
   const n = qid
@@ -104,7 +114,39 @@ function syncCharacter(s, changedFields) {
   const f = new Set(Array.from(changedFields || []));
   const has = (...k) => k.some(x => f.has(x));
   const sent = [];
-  if (has('level', 'exp')) require('exp').normalize(s.ch);
+  if (has('level', 'exp')) {
+    const expLib = require('exp');
+    expLib.normalize(s.ch);
+    if (!has('sp')) {
+      // 后台直接调高等级/经验且未手动指定 SP 时，保底补足当前等级应有的基础 SP（扣除已学技能消耗）
+      const skills = require('skills');
+      const free = new Map();
+      for (const d of pvf.jobs.initialSkills(s.ch.job)) if (d.level > 0) free.set(d.skillId, d.level);
+      free.set(skills.BACKSTEP, 1);
+      if (s.ch.growType > 0) {
+        for (const g of Array.from(pvf.jobs.growTypeSkills(s.ch.job, s.ch.growType))) if (g.level > 0) free.set(g.skillId, Math.max(free.get(g.skillId) || 0, g.level));
+      }
+      let spent = 0;
+      for (const r of skills.list(s.ch)) {
+        const baseLv = free.get(r.skillId) || 0;
+        const def = pvf.jobs.skill(s.ch.job, r.skillId);
+        if (def) {
+          for (let lv = baseLv; lv < r.level; lv++) {
+            spent += typeof def.spCostAt === 'function' ? def.spCostAt(s.ch.growType, lv) : def.spCost(s.ch.growType);
+          }
+        }
+      }
+      const floorSp = expLib.spAtExp(Math.max(0, Number(s.ch.exp) || 0)) + Number(s.ch.kv.get('spBookBonus', 0));
+      if (Number(s.ch.sp || 0) + spent < floorSp) {
+        s.ch.sp = Math.min(65535, floorSp - spent);
+      }
+    }
+  }
+  if (has('winPoint')) {
+    const inv = require('inventory');
+    inv.sendDelta(s, [inv.winPointRow(s)]);
+    sent.push('0:14(winPoint)');
+  }
   if (has('level', 'exp', 'sp', 'winPoint')) { require('exp').sendExpUp(s); sent.push('0:37'); }
   if (has('job', 'growType', 'awakening', 'name', 'level', 'expertJob')) { require('charlist').send(s, 0); sent.push('0:2/0'); }
   if (has('job', 'growType', 'level', 'bonusStr', 'bonusVit', 'bonusInt', 'bonusSpr', 'stamina', 'exp')) { require('charstats').send(s); sent.push('0:2/1'); }

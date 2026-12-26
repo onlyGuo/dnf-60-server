@@ -351,28 +351,110 @@ function clearedBucketsA12(cleared) {
   return indices.map(index => ({ index, mask: buckets.get(index) }));
 }
 
-function completeCore(s, questId, selectIdx, repeatCount) {
+const CHR_PATHS = {
+  0: 'character/swordman/swordman.chr',
+  1: 'character/fighter/fighter.chr',
+  2: 'character/gunner/gunner.chr',
+  3: 'character/mage/mage.chr',
+  4: 'character/priest/priest.chr',
+  5: 'character/gunner/atgunner.chr',
+  6: 'character/thief/thief.chr',
+};
+const _awkSkillCache = new Map();
+
+/** 解析 .chr 中 [growtype (growType+1)] → [awakening targetAwk] → [awakening skill] 的觉醒赠送技能。 */
+function awakeningSkillGrants(job, growType, targetAwk) {
+  const key = job + ':' + growType + ':' + targetAwk;
+  if (_awkSkillCache.has(key)) return _awkSkillCache.get(key);
+  const grants = [];
+  const path = CHR_PATHS[job];
+  if (path && growType >= 1 && growType <= 4 && targetAwk >= 1 && typeof pvf.text === 'function') {
+    const raw = String(pvf.text(path) || '').replace(/\/\/[^\r\n]*/g, '');
+    const gTag = '[growtype ' + (growType + 1) + ']';
+    const nextGTag = '[growtype ' + (growType + 2) + ']';
+    const gs = raw.indexOf(gTag);
+    if (gs >= 0) {
+      const ge = raw.indexOf(nextGTag, gs + 1);
+      const sec = ge >= 0 ? raw.slice(gs, ge) : raw.slice(gs);
+      const aTag = '[awakening ' + targetAwk + ']';
+      const nextATag = '[awakening ' + (targetAwk + 1) + ']';
+      const as = sec.indexOf(aTag);
+      if (as >= 0) {
+        const ae = sec.indexOf(nextATag, as + 1);
+        const blk = ae >= 0 ? sec.slice(as, ae) : sec.slice(as);
+        const m = blk.match(/\[awakening skill\]([\s\S]*?)\[\/awakening skill\]/i);
+        if (m) {
+          const nums = (m[1].match(/\d+/g) || []).map(Number);
+          for (let i = 0; i + 1 < nums.length; i += 2) {
+            if (nums[i] > 0 && nums[i] < 256 && nums[i + 1] > 0) {
+              grants.push({ skillId: nums[i], level: Math.min(255, nums[i + 1]) });
+            }
+          }
+        }
+      }
+    }
+  }
+  _awkSkillCache.set(key, grants);
+  return grants;
+}
+
+/** 副职业 1..4 对应的初始技能（character/expertjob.lst：1 附魔 191、2 炼金 193、3 分解 194、4 控偶 192）。 */
+const EXPERT_SKILLS = { 1: 191, 2: 193, 3: 194, 4: 192 };
+
+function completeCore(s, questId, selectIdx, repeatCount, opts) {
   const ch = s.ch;
   const inv = require('inventory');
+  const gmForce = !!(opts && opts.gmForce);
   const q = pvf.quests.get(questId);
   const repeatable = !!(q && q.isRepeatable());
   const row = ch.quests.get(questId);
   // 防止重复交付/交付未接取任务：非重复任务已完成，或当前不在进行中，一律拒绝（返回错误码 0x13）
   if ((!repeatable && row && row.state === CLEARED) || !row || row.state !== ACTIVE) {
-    return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, levels: 0 };
+    return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, awakeningChanged: false, expertChanged: false, levels: 0 };
   }
   let rep = Math.max(1, Math.min(100, Math.floor(repeatCount || 1)));
   if (!repeatable) rep = 1;
   const sel = selectIdx == null ? -1 : selectIdx;
+
+  // 先校验 [seeking] 所需金币（itemId=0）、决斗胜点（itemId=2）或背包物品是否足够（GM 强制完成时跳过材料校验与扣除）
+  const isSeeking = !gmForce && !!(q && String(q.questType || '').toLowerCase().indexOf('seeking') >= 0);
+  if (isSeeking) {
+    const data = q.intData;
+    for (let i = 0; i + 1 < data.length; i += 2) {
+      const id = Number(data[i]);
+      const need = Number(data[i + 1]) * rep;
+      if (!(need > 0)) continue;
+      if (id === 0) {
+        if (inv.gold(s) < need) return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, awakeningChanged: false, expertChanged: false, levels: 0 };
+      } else if (id === inv.WIN_POINT_ITEM) {
+        if (Math.max(0, Number(ch.winPoint || 0)) < need) return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, awakeningChanged: false, expertChanged: false, levels: 0 };
+      } else if (id > 0) {
+        if (inv.countOf(s, id) < need) return { ok: false, questId, error: 0x13, exp: 0, gold: 0, consumed: [], changed: [], rewards: [], growTypeChanged: false, awakeningChanged: false, expertChanged: false, levels: 0 };
+      }
+    }
+  }
+
   if (!repeatable) ch.quests.put([questId], { state: CLEARED, progress: 0 });
   else ch.quests.remove(questId);
 
   const consumed = [], changed = [], rewards = [];
-  if (q && String(q.questType || '').toLowerCase().indexOf('seeking') >= 0) {
+  let goldChanged = false, winPointChanged = false;
+  if (isSeeking) {
     const data = q.intData;
     for (let i = 0; i + 1 < data.length; i += 2) {
-      if (data[i] > 0 && data[i + 1] > 0) {
-        const r = inv.removeCount(s, data[i], data[i + 1] * rep);
+      const id = Number(data[i]);
+      const need = Number(data[i + 1]) * rep;
+      if (!(need > 0)) continue;
+      if (id === 0) {
+        inv.addGold(s, -need);
+        consumed.push({ slot: 0, count: need });
+        goldChanged = true;
+      } else if (id === inv.WIN_POINT_ITEM) {
+        ch.winPoint = Math.max(0, Number(ch.winPoint || 0) - need);
+        consumed.push({ slot: inv.SLOTS.WIN_POINT, count: need });
+        winPointChanged = true;
+      } else if (id > 0) {
+        const r = inv.removeCount(s, id, need);
         for (const c of r.consumed) consumed.push(c);
         for (const c of r.changed) changed.push(c);
       }
@@ -381,9 +463,46 @@ function completeCore(s, questId, selectIdx, repeatCount) {
   const expReward = q ? Number(pvf.quests.expReward(q, ch.level)) * rep : 0;
   let gold = 0;
   let growTypeChanged = false;
+  let awakeningChanged = false;
+  let expertChanged = false;
+  let wireRewardType = 0;
+  let wireRewardVal = 0;
+  const grantedSkills = [];
   if (q) {
     const rtype = String(q.rewardType || '[item]').toLowerCase();
-    if (rtype.indexOf('grow type') >= 0 && q.rewardRawInts.length > 0 && q.rewardRawInts[0] >= 0) {
+    if (rtype.indexOf('awakening') >= 0 && q.rewardRawInts.length > 0 && q.rewardRawInts[0] > 0) {
+      const targetAwk = q.rewardRawInts[0];
+      ch.awakening = targetAwk;
+      awakeningChanged = true;
+      wireRewardType = 2;
+      wireRewardVal = targetAwk;
+      const skills = require('skills');
+      const grants = awakeningSkillGrants(ch.job, ch.growType, targetAwk);
+      skills.grant(ch, grants);
+      for (const g of grants) {
+        const sr = ch.skills.get(skills.TREE, g.skillId);
+        if (sr) grantedSkills.push({ slot: Number(sr.slot) & 0xFF, skillId: g.skillId, level: sr.level });
+      }
+    } else if (rtype.indexOf('expert job') >= 0 && q.rewardRawInts.length > 0 && q.rewardRawInts[0] >= 1 && q.rewardRawInts[0] <= 4) {
+      const targetExp = q.rewardRawInts[0];
+      ch.expertJob = targetExp;
+      ch.expertLevel = 1;
+      ch.expertExp = 0;
+      expertChanged = true;
+      wireRewardType = 20;
+      wireRewardVal = targetExp;
+      const skId = EXPERT_SKILLS[targetExp];
+      if (skId) {
+        const skills = require('skills');
+        skills.grant(ch, [{ skillId: skId, level: 1 }]);
+        const sr = ch.skills.get(skills.TREE, skId);
+        if (sr) grantedSkills.push({ slot: Number(sr.slot) & 0xFF, skillId: skId, level: sr.level });
+      }
+    } else if (rtype.indexOf('hell challenge') >= 0) {
+      ch.flags.set('hell_open', 1, 1);
+      ch.kv.set('hellEnabled', 1);
+      wireRewardType = 3;
+    } else if (rtype.indexOf('grow type') >= 0 && q.rewardRawInts.length > 0 && q.rewardRawInts[0] >= 0) {
       ch.growType = q.rewardRawInts[0];
       growTypeChanged = true;
       require('skills').grant(ch, Array.from(pvf.jobs.growTypeSkills(ch.job, ch.growType)));
@@ -408,22 +527,19 @@ function completeCore(s, questId, selectIdx, repeatCount) {
   }
   if (gold > 0) inv.addGold(s, gold);
   const levels = require('exp').addExp(s, expReward, { silent: true });
-  return { ok: true, questId, exp: expReward, gold, consumed, changed, rewards, growTypeChanged, levels };
+  return {
+    ok: true, questId, exp: expReward, gold, goldChanged, winPointChanged,
+    consumed, changed, rewards, growTypeChanged, awakeningChanged, expertChanged,
+    wireRewardType, wireRewardVal, grantedSkills, levels,
+  };
 }
 
 /**
- * 完成任务并下发全部回包（协议 36 与 gm.completeQuest 共用）：1:36 结果 → 0:37 经验 →（转职/升级）属性/虚弱/技能 →
- * （金币变化）0:13 → 强制 0:21（问题 #11：完成后列表立即刷新）。
- * 1:36 载荷：u8 1 + u16 任务 + u8 0 + u32 经验 + u8 扣除数 + N×(u8 0, u16 槽位, u32 数量) + u8 0 + u8 奖励数
- *   + N×(u16 槽位, u32 物品, u32 数量, u8 强化, u16 耐久)。
- * @param {Session} s
- * @param {number} questId
- * @param {number} [selectIdx=-1]
- * @param {number} [repeatCount=1]
- * @returns {Object} completeCore 的结果
+ * 完成任务并下发全部回包（协议 36 与 gm.completeQuest 共用）：1:36 结果 → 0:37 经验 →（转职/觉醒/副职/升级）外观/属性/虚弱/技能 →
+ * （金币/胜点变化）0:13 / 0:14 → 强制 0:21（问题 #11：完成后列表立即刷新）。
  */
-function complete(s, questId, selectIdx, repeatCount) {
-  const r = completeCore(s, questId, selectIdx, repeatCount);
+function complete(s, questId, selectIdx, repeatCount, opts) {
+  const r = completeCore(s, questId, selectIdx, repeatCount, opts);
   if (!r.ok) {
     s.reply(P.C2S.FINISH_QUEST, writer().u8(0).u8(r.error || 0x13));
     sendQuestList(s, true);
@@ -434,35 +550,45 @@ function complete(s, questId, selectIdx, repeatCount) {
   const consumed = r.consumed.slice(0, 250);
   w.u8(consumed.length);
   for (const c of consumed) w.u8(0).u16(c.slot).u32(c.count);
-  w.u8(0);
-  const rewards = r.rewards.slice(0, 250);
-  w.u8(rewards.length);
-  for (const x of rewards) {
-    w.u16(x.row.slot).u32(x.row.itemId).u32(inv.isEquipment(x.row.itemId) ? inv.wireCount(x.row) : x.count)
-      .u8(x.row.upgrade || 0).u16(x.row.durability || 0);
+  if (r.wireRewardType === 2 || r.wireRewardType === 20) {
+    w.u8(r.wireRewardType).u8(r.wireRewardVal).u8(r.grantedSkills.length);
+    for (const sk of r.grantedSkills) w.u8(sk.slot).u8(sk.skillId).u8(sk.level);
+    w.u8(0); // tree 1 count = 0
+  } else if (r.wireRewardType === 3) {
+    w.u8(3);
+  } else {
+    w.u8(0);
+    const rewards = r.rewards.slice(0, 250);
+    w.u8(rewards.length);
+    for (const x of rewards) {
+      w.u16(x.row.slot).u32(x.row.itemId).u32(inv.isEquipment(x.row.itemId) ? inv.wireCount(x.row) : x.count)
+        .u8(x.row.upgrade || 0).u16(x.row.durability || 0);
+    }
   }
   s.reply(P.C2S.FINISH_QUEST, w);
   const exp = require('exp');
   exp.sendExpUp(s);
-  if (r.growTypeChanged || r.levels > 0) {
-    if (r.growTypeChanged) require('charlist').send(s, 0);
+  if (r.winPointChanged) inv.sendDelta(s, [inv.winPointRow(s)]);
+  if (r.expertChanged) require('expert').sendInfo(s);
+  if (r.growTypeChanged || r.awakeningChanged || r.expertChanged || r.levels > 0) {
+    if (r.growTypeChanged || r.awakeningChanged || r.expertChanged) require('charlist').send(s, 0);
     require('charstats').send(s);
     if (!P.inDungeon(s)) require('fatigue').sendStamina(s);
     require('skills').sendSkillList(s);
   }
-  if (r.gold > 0) inv.sendFull(s);
+  if (r.gold > 0 || r.goldChanged) inv.sendFull(s);
   sendQuestList(s, true);
   return r;
 }
 
 /**
- * 完成全部进行中的任务（GM 问题 #14），奖励照常发放。
+ * 完成全部进行中的任务（GM 问题 #14），奖励照常发放（跳过材料不足阻断）。
  * @param {Session} s
  * @returns {number[]} 完成的任务编号
  */
 function completeAll(s) {
   const ids = activeIds(s.ch);
-  for (const id of ids) complete(s, id, -1, 1);
+  for (const id of ids) complete(s, id, -1, 1, { gmForce: true });
   return ids;
 }
 

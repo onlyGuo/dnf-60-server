@@ -13,6 +13,9 @@ function inv() { return require('inventory'); }
 const DISJOINTER = 3;
 const MACHINE_MAX_LEVEL = 10;
 const ENDURANCE_MAX = 100;
+const EXPERT_SKILLS = { 1: 191, 2: 193, 3: 194, 4: 192 };
+const EXPERT_QUESTS = [2701, 2702, 2707, 2708, 2709, 2710, 2711, 2712];
+const GIVEUP_COSTS = [100000, 200000, 400000, 1000000];
 
 function state(s) {
   const v = s.ch.kv.get('expert', null) || {};
@@ -41,9 +44,20 @@ function sendInfo(s) {
 /** GM：设置副职业（0 无、1..4），返回中文结果。 */
 function setJob(s, job) {
   if (!s || !s.ch) return '角色不在线';
-  s.ch.expertJob = Math.max(0, Math.min(4, Math.floor(Number(job) || 0)));
-  if (!s.ch.expertLevel) s.ch.expertLevel = 1;
+  const target = Math.max(0, Math.min(4, Math.floor(Number(job) || 0)));
+  const skills = require('skills');
+  for (const skId of [191, 192, 193, 194]) s.ch.skills.remove(skills.TREE, skId);
+  s.ch.expertJob = target;
+  if (target > 0) {
+    if (!s.ch.expertLevel) s.ch.expertLevel = 1;
+    if (EXPERT_SKILLS[target]) skills.grant(s.ch, [{ skillId: EXPERT_SKILLS[target], level: 1 }]);
+  } else {
+    s.ch.expertLevel = 0;
+    s.ch.expertExp = 0;
+  }
   sendInfo(s);
+  require('charlist').send(s, 0);
+  skills.sendSkillList(s);
   return '副职业已设为 ' + s.ch.expertJob;
 }
 
@@ -113,9 +127,19 @@ function manage(s, id) {
   const st = state(s);
   if (id === 258) {
     if (!s.ch.expertJob) return fail(19);
+    const fee = GIVEUP_COSTS[Math.min(GIVEUP_COSTS.length - 1, Math.max(0, st.giveups))];
+    if (I.gold(s) < fee) return fail(10);
+    if (fee > 0) I.addGold(s, -fee);
     s.ch.expertJob = 0; s.ch.expertLevel = 0; s.ch.expertExp = 0;
+    const skills = require('skills');
+    for (const skId of [191, 192, 193, 194]) s.ch.skills.remove(skills.TREE, skId);
+    for (const qid of EXPERT_QUESTS) s.ch.quests.remove(qid);
     st.recipes = []; st.giveups++;
     save(s, st);
+    sendInfo(s);
+    require('charlist').send(s, 0);
+    skills.sendSkillList(s);
+    require('quests').sendQuestList(s, true);
     return writer().u8(1).u32(I.gold(s)).u8(Math.min(255, st.giveups));
   }
   if (Number(s.ch.expertJob) !== DISJOINTER) return fail(19);

@@ -91,10 +91,15 @@ function dieMonster(s, pkt, memberSid) {
   const inst = d.inst;
   inst.killCount = inst.killCount + 1;
   inst.totalScore = inst.totalScore + (killed.isBoss() ? 1500 : 320);
+  let winPts = 0;
+  if (d.tower && (killed.kind | 0) >= 5 && (killed.kind | 0) <= 8 && (killed.camp === 100 || killed.camp === 200)) {
+    winPts = require('tower').rollApcWinPoints(killed.monsterId);
+  }
   const kill = {
     monsterId: killed.monsterId, level: Math.max(1, killed.level), role: killed.role,
     enemyType: (killed.kind | 0) >= 5 ? 2 : 1,
     dungeonId: d.dungeonId, difficulty: d.difficulty, expMult: inst.expIncreasingPoint, tutorial: !!d.tutorial,
+    winPts,
   };
   grantKill(s, kill);
   for (const sid of d.followers || []) server.post(sid, 'combat', 'grantKill', kill);
@@ -164,9 +169,13 @@ function grantKill(s, k) {
   let n = k.tutorial ? 15 : Number(pvf.dungeons.monsterExp(k.level, k.role, k.difficulty, k.expMult, ch.level));
   const cof = Number(ch.kv.get('cofPoints', 0)) || 0;
   if (cof > 0 && n > 0) n = Number(pvf.rules.applyCofPenalty(n, cof));
+  const winPts = Number(k.winPts || 0);
+  if (winPts > 0) {
+    ch.winPoint = Math.min(2147483647, Math.max(0, Number(ch.winPoint || 0)) + winPts);
+  }
   const quests = require('quests');
   quests.huntKill(s, k.monsterId, k.dungeonId, k.difficulty, k.enemyType || 1);
-  if (n > 0) require('exp').addExp(s, n);
+  if (n > 0 || winPts > 0) require('exp').addExp(s, Math.max(0, n));
   quests.sendQuestList(s);
 }
 

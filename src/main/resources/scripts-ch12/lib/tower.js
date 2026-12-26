@@ -16,6 +16,7 @@ const N_TOWER_EPLP = 158;     // sub_4365B0
 
 let _apcPoolCache = null;
 let _apcLevelCache = {};
+let _apcWinPtCache = {};
 let _towerRulesCache = null;
 
 function stripComments(text) {
@@ -66,6 +67,31 @@ function apcLevel(apcId) {
   } catch (e) { /* ignore */ }
   _apcLevelCache[apcId] = lv;
   return lv;
+}
+
+/** 解析并抽取塔内 APC 击杀决斗胜点（aicharacter/*.aic [pvp win point] min max，A12 combat.cpp）。 */
+function rollApcWinPoints(apcId) {
+  let bounds = _apcWinPtCache[apcId];
+  if (!bounds) {
+    bounds = [0, 0];
+    try {
+      const lst = pvf.lst('aicharacter/aicharacter.lst') || {};
+      let path = lst[apcId] || lst[String(apcId)] || '';
+      if (path) {
+        if (path.indexOf('/') < 0) path = 'aicharacter/' + path;
+        const txt = stripComments(pvf.text(path));
+        const m = txt.match(/\[pvp win point\]\s*(\d+)\s+(\d+)/i);
+        if (m) {
+          const lo = parseInt(m[1], 10);
+          const hi = parseInt(m[2], 10);
+          if (lo >= 0 && hi >= lo) bounds = [lo, hi];
+        }
+      }
+    } catch (e) { /* ignore */ }
+    _apcWinPtCache[apcId] = bounds;
+  }
+  if (bounds[1] <= 0) return 0;
+  return bounds[0] === bounds[1] ? bounds[0] : util.random(bounds[0], bounds[1]);
 }
 
 /** 建立随机 APC 池（[appearance point] > 0），用于塔层 [apc random point]。 */
@@ -440,6 +466,6 @@ function settle(s, cleared) {
 
 module.exports = {
   N_TOWER_INFO, N_TOWER_FLOOR, N_TOWER_RANKING, N_TOWER_REWARD, N_TOWER_EPLP,
-  towerMaps, buildRunInstance, buildTowerInfoBody, buildStartMapBody,
+  towerMaps, rollApcWinPoints, buildRunInstance, buildTowerInfoBody, buildStartMapBody,
   advanceStage, stageCommand, moveNextFloor, settle,
 };

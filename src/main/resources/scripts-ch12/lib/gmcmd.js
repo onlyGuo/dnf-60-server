@@ -23,7 +23,7 @@ function setLevel(s, target) {
   ch.level = target;
   ch.exp = exp;
   if (exp > oldExp) {
-    const sp = pvf.rules.spGainForExpDelta(oldExp, exp);
+    const sp = require('exp').spGainForExpDelta(oldExp, exp);
     if (sp > 0) ch.sp = Number(ch.sp) + sp;
   }
   require('exp').sendExpUp(s);

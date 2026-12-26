@@ -23,13 +23,14 @@ const SPACE = Object.freeze({ BAG: 0, STORAGE: 1, VAULT: 2, WORN: 3, AVATAR: 4 }
 
 /** 主背包槽位区间（C#）。AVATAR 是时装栏（space 4）的槽位区间（A12：0..104）。 */
 const SLOTS = Object.freeze({
-  GOLD: 0, COIN: 1, QUICK_START: 3, QUICK_END: 8,
+  GOLD: 0, COIN: 1, WIN_POINT: 2, QUICK_START: 3, QUICK_END: 8,
   EQUIP: [9, 40], CONSUMABLE: [41, 72], MATERIAL: [73, 104], EXPERT: [105, 136], QUEST: [137, 168],
   AVATAR: [0, 104],
 });
 
-/** 复活币物品编号（coin.stk）与新角色默认数量（C# GetOrInitLifeCoins）。 */
+/** 复活币物品编号（coin.stk）、决斗胜点编号（medal.stk）与新角色默认复活币数量（C# GetOrInitLifeCoins）。 */
 const COIN_ITEM = 1;
+const WIN_POINT_ITEM = 2;
 const COIN_DEFAULT = 10;
 
 function defOf(itemId) {
@@ -142,7 +143,7 @@ function writeRow(w, r, isAvatarTab) {
 }
 
 /**
- * 主背包的客户端行（含 slot 0 金币、slot 1 复活币），按槽位升序。
+ * 主背包的客户端行（含 slot 0 金币、slot 1 复活币、slot 2 决斗胜点，对应 A12 CharacterCurrencyItems），按槽位升序。
  * @param {Session} s 已选角色的会话
  * @returns {Array<{slot:number,itemId:number,count:number,upgrade:number,durability:number,grade:number}>}
  */
@@ -150,11 +151,16 @@ function toClientRows(s) {
   const ch = s.ch;
   const out = [{ slot: 0, itemId: 0, count: Math.max(0, ch.gold), upgrade: 0, durability: 0, grade: 0 }];
   const rows = ch.items.where(SPACE.BAG);
-  let hasCoin = false;
-  for (const r of rows) if (r.slot === SLOTS.COIN) hasCoin = true;
-  if (!hasCoin) out.push({ slot: 1, itemId: COIN_ITEM, count: COIN_DEFAULT, upgrade: 0, durability: 0, grade: 0 });
+  let coinRow = null;
+  for (const r of rows) if (r.slot === SLOTS.COIN && r.itemId > 0) coinRow = r;
+  if (coinRow) {
+    out.push({ slot: 1, itemId: coinRow.itemId, count: coinRow.count, upgrade: 0, durability: 0, grade: 0 });
+  } else {
+    out.push({ slot: 1, itemId: COIN_ITEM, count: COIN_DEFAULT, upgrade: 0, durability: 0, grade: 0 });
+  }
+  out.push({ slot: 2, itemId: WIN_POINT_ITEM, count: Math.max(0, Number(ch.winPoint || 0)), upgrade: 0, durability: 0, grade: 0 });
   for (const r of rows) {
-    if (r.slot <= 0 || r.itemId <= 0) continue;
+    if (r.slot <= SLOTS.WIN_POINT || r.itemId <= 0) continue;
     out.push({ slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade });
   }
   return out;
@@ -424,8 +430,11 @@ function removeCount(s, itemId, n) {
  * @returns {number}
  */
 function countOf(s, itemId) {
+  const id = Number(itemId);
+  if (id === 0) return Math.max(0, Number(s.ch.gold || 0));
+  if (id === WIN_POINT_ITEM) return Math.max(0, Number(s.ch.winPoint || 0));
   let n = 0;
-  for (const r of s.ch.items.where(SPACE.BAG)) if (r.itemId === itemId) n += isEquipment(itemId) ? 1 : r.count;
+  for (const r of s.ch.items.where(SPACE.BAG)) if (r.itemId === id) n += isEquipment(id) ? 1 : r.count;
   return n;
 }
 
@@ -738,6 +747,11 @@ function goldRow(s) {
   return { slot: 0, itemId: 0, count: Math.max(0, Number(s.ch.gold || 0)) };
 }
 
+/** 决斗胜点虚拟行（主背包 slot 2, itemId 2，0:14 增量刷新胜点用）。 */
+function winPointRow(s) {
+  return { slot: SLOTS.WIN_POINT, itemId: WIN_POINT_ITEM, count: Math.max(0, Number(s.ch.winPoint || 0)) };
+}
+
 /**
  * 发送 0:14 增量（同一槽位只保留最后一次，只发主背包行）。
  * @param {Session} s
@@ -814,13 +828,13 @@ function purgeExpiredAndSync(s) {
 }
 
 module.exports = {
-  SPACE, SLOTS, COIN_ITEM, COIN_DEFAULT,
+  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT,
   isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
   normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,
   addItem, addItems, removeItem, removeCount, countOf, addGold, gold, sendLockList,
   // 追加
   LIMIT, WIRE, ITEM_FIELDS, wireToSpace, spaceToWire, itemDef, stackLimit, isExpired, purgeExpired, liveRow,
-  copyFields, putValues, snapshot, storeItem, storeAll, storeTracked, canStore, takeFrom, goldRow, sendChanged, isLocked,
+  copyFields, putValues, snapshot, storeItem, storeAll, storeTracked, canStore, takeFrom, goldRow, winPointRow, sendChanged, isLocked,
   purgeExpiredAndSync,
 };
 

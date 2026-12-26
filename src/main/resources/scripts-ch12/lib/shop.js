@@ -12,31 +12,95 @@ function inv() { return require('inventory'); }
 
 /** C# HandleBuyItem 单次购买数量上限。 */
 const BUY_MAX = 1000;
+const _shopCostCache = new Map();
 
 /**
- * NPC 商店购买。
+ * 解析物品在 NPC 商店中的计价规则（PVF 原始文本）：
+ * 支持 [price] 金币、[medal] 决斗胜点、[need material] 材料代币（可组合，如夏洛克胜点武器为 金币+决斗胜点）；
+ * 仅拦截点券 [cash]、终点币 [finish point price]、势力战点数等非普通商店货币。
+ */
+function shopCostRule(itemId, def) {
+  if (_shopCostCache.has(itemId)) return _shopCostCache.get(itemId);
+  const r = {
+    valid: false, gold: Math.max(0, Number(def && def.price || 0)), hasPrice: Number(def && def.price || 0) > 0,
+    medal: 0, matId: 0, matCount: 0, sealed: false,
+  };
+  if (def && def.path && typeof pvf.text === 'function') {
+    const raw = String(pvf.text(def.path) || '').replace(/\/\/[^\r\n]*/g, '');
+    const pm = raw.match(/\[price\]\s*(\d+)/i);
+    if (pm) { r.gold = Number(pm[1]); r.hasPrice = true; }
+    const mm = raw.match(/\[medal\]\s*(\d+)/i);
+    if (mm) r.medal = Number(mm[1]);
+    const nm = raw.match(/\[need material\]\s*(\d+)\s+(\d+)/i);
+    if (nm) { r.matId = Number(nm[1]); r.matCount = Number(nm[2]); }
+    const am = raw.match(/\[attach type\]\s*`(\[[^\]]+\])`/i);
+    if (am) {
+      const at = am[1].toLowerCase();
+      r.sealed = def.isEquipment() && (at === '[sealing]' || at === '[sealing trade]');
+    }
+    const cs = raw.match(/\[cash\]\s*(\d+)/i);
+    const fp = raw.match(/\[finish point price\]\s*(\d+)/i);
+    const gw = raw.match(/\[guild power war point\]\s*(\d+)/i);
+    const uw = raw.match(/\[user power war point\]\s*(\d+)/i);
+    const blocked = (cs && Number(cs[1]) > 0) || (fp && Number(fp[1]) > 0) ||
+      (gw && Number(gw[1]) > 0) || (uw && Number(uw[1]) > 0);
+    r.valid = !blocked && (r.hasPrice || r.medal > 0 || (r.matId > 0 && r.matCount > 0));
+  } else if (def && !def.otherCurrency) {
+    r.valid = true;
+  }
+  if (_shopCostCache.size > 4096) _shopCostCache.clear();
+  _shopCostCache.set(itemId, r);
+  return r;
+}
+
+/**
+ * NPC 商店购买（支持金币、[medal] 决斗胜点、[need material] 材料代币）。
  * @param {Session} s
  * @param {number} itemId
  * @param {number} count 0 视为 1
- * @param {number} shopId PVF itemshop 编号（林纳斯 = 2）
- * @returns {{ok:boolean, error?:number, rows?:ItemRow[], cost?:number}} error：1 物品/商店无效、2 金币不足、3 背包满（C#）
+ * @param {number} shopId PVF itemshop 编号（林纳斯 = 2，夏洛克胜点商店 = 7）
+ * @returns {{ok:boolean, error?:number, rows?:ItemRow[], cost?:number, medalCost?:number, matChanged?:Array}}
  */
 function buy(s, itemId, count, shopId) {
   const I = inv();
   const def = I.itemDef(itemId);
-  if (!s.ch || !itemId || !def || P.inDungeon(s)) return { ok: false, error: 1 };
+  if (!s.ch || !itemId || !def || P.inDungeon(s)) return { ok: false, error: 17 };
   const shop = pvf.npcs.shop(shopId);
-  if (!shop || Array.from(shop.items).indexOf(itemId) < 0 || def.otherCurrency) return { ok: false, error: 1 };
+  if (!shop || Array.from(shop.items).indexOf(itemId) < 0) return { ok: false, error: 17 };
+  const rule = shopCostRule(itemId, def);
+  if (!rule.valid) return { ok: false, error: 17 };
   let n = Math.floor(Number(count) || 0);
   if (def.isEquipment() || n <= 0) n = 1;
   n = Math.min(n, BUY_MAX);
-  const price = Math.max(0, Number(def.price || 0));
-  const cost = price * n;
-  if (cost > I.gold(s)) return { ok: false, error: 2 };
-  const rows = I.storeAll(s, [{ itemId, count: n }]);
-  if (!rows || rows.length === 0) return { ok: false, error: 3 };
-  I.addGold(s, -cost);
-  return { ok: true, rows, cost, count: n };
+
+  const goldCost = rule.gold * n;
+  const medalCost = rule.medal * n + (rule.matId === I.WIN_POINT_ITEM ? rule.matCount * n : 0);
+  const matId = (rule.matId > 0 && rule.matId !== I.WIN_POINT_ITEM) ? rule.matId : 0;
+  const matNeed = matId ? rule.matCount * n : 0;
+
+  if (goldCost > I.LIMIT.GOLD || medalCost > I.LIMIT.COUNT || matNeed > I.LIMIT.COUNT) return { ok: false, error: 17 };
+  if (goldCost > I.gold(s)) return { ok: false, error: 10 };
+  if (medalCost > Math.max(0, Number(s.ch.winPoint || 0))) return { ok: false, error: 17 };
+  if (matId && I.countOf(s, matId) < matNeed) return { ok: false, error: 17 };
+
+  const snap = I.snapshot(s);
+  let matChanged = [];
+  if (matId && matNeed > 0) {
+    const mr = I.removeCount(s, matId, matNeed);
+    if (mr.missing > 0) { snap.restore(); return { ok: false, error: 17 }; }
+    matChanged = mr.changed;
+  }
+  const rows = I.storeAll(s, [{ itemId, count: n, seal: rule.sealed ? 1 : 0 }]);
+  if (!rows || rows.length === 0) {
+    snap.restore();
+    return { ok: false, error: 18 };
+  }
+  if (rule.sealed) {
+    for (const row of rows) row.seal = 1;
+  }
+  if (goldCost > 0) I.addGold(s, -goldCost);
+  if (medalCost > 0) s.ch.winPoint = Math.max(0, Number(s.ch.winPoint || 0) - medalCost);
+  return { ok: true, rows, cost: goldCost, medalCost, matChanged, count: n };
 }
 
 /**
