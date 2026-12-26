@@ -155,6 +155,82 @@ function parseA12(pkt, at, n) {
  * @param {{payment, option, period, goods, extras}} sel
  * @returns {{ok:boolean, error:number, category:number, rows?:ItemRow[]}} error：21 无此商品、1 不支持/限购、11 点券不足、10 金币不足、4 背包满
  */
+/**
+ * 契约道具 → 会员类型（A12 ResolvePremiumPurchase）。
+ * kind 22 = 霸王之契约（可穿戴高于自身 5 级的装备/装扮）
+ * kind 27 = 达人之契约（可学习高于自身 5 级的技能）
+ * kind 29 = 拍卖行契约
+ * 每个道具绑定一个“期限类型”，实际天数读取 etc/premiumlist.etc 的 [term]。
+ */
+const PREMIUM_BINDINGS = Object.freeze({
+  30: { term: 17, kind: 22 }, 31: { term: 18, kind: 22 }, 32: { term: 19, kind: 22 },
+  33: { term: 20, kind: 22 }, 34: { term: 21, kind: 22 }, 35: { term: 22, kind: 22 },
+  43: { term: 23, kind: 27 }, 44: { term: 24, kind: 27 }, 45: { term: 25, kind: 27 },
+  46: { term: 26, kind: 27 }, 47: { term: 27, kind: 27 },
+  137: { term: 30, kind: 29 }, 193: { term: 30, kind: 29 },
+  741: { term: 36, kind: 22 }, 742: { term: 37, kind: 27 },
+});
+
+/** etc/premiumlist.etc 各 [type] 的 [term]（天）。 */
+let premiumTermDaysCache = null;
+function premiumTermDays() {
+  if (premiumTermDaysCache) return premiumTermDaysCache;
+  const out = {};
+  const t = T();
+  const toks = t.tokenize(pvf.text('etc/premiumlist.etc') || '');
+  let type = 0;
+  for (let i = 0; i < toks.length; i++) {
+    if (toks[i] === '[type]') type = t.num(toks[i + 1]) || 0;
+    else if (toks[i] === '[term]' && type) { out[type] = t.num(toks[i + 1]) || 0; type = 0; }
+  }
+  premiumTermDaysCache = out;
+  return out;
+}
+
+/** 契约道具 → { kind, seconds }；无法解析（未定义期限）时返回 null。 */
+function premiumPurchase(itemId, count) {
+  const b = PREMIUM_BINDINGS[itemId];
+  if (!b) return null;
+  const days = premiumTermDays()[b.term] || 0;
+  if (!days) return null;
+  return { kind: b.kind, seconds: days * 86400 * Math.max(1, Number(count) || 1) };
+}
+
+/**
+ * 延长账号会员，到期时间存 account_kv 'premiums'（{ "<kind>": Unix 秒 }），按 max(现有到期, 现在) + 时长 叠加。
+ * @returns {number} 新的到期时间
+ */
+function grantPremium(s, kind, seconds) {
+  const now = server.unix;
+  const all = s.account.kv.get('premiums', {}) || {};
+  const expiry = Math.max(now, Number(all[String(kind)] || 0) || 0) + Math.max(0, Math.floor(seconds));
+  all[String(kind)] = expiry;
+  s.account.kv.set('premiums', all);
+  return expiry;
+}
+
+/** 账号会员剩余秒数（0 = 无有效契约）。 */
+function premiumRemain(s, kind, now) {
+  const t = now === undefined ? server.unix : now;
+  const all = (s.account && s.account.kv && s.account.kv.get('premiums', null)) || {};
+  const expires = Number(all[String(kind)] || 0) || 0;
+  return expires > t ? Math.min(0x7FFFFFFF, expires - t) : 0;
+}
+
+/** 下发 0:66 PREMIUM 状态（A12 BuildPremiumUpdate：u16 2 + u8 kind + u32 剩余秒数）。 */
+function sendPremiumUpdate(s, kind) {
+  const remain = premiumRemain(s, kind);
+  s.notify(66, writer().u16(2).u8(kind).u32(remain));
+  log.info('A12 PREMIUM update kind=' + kind + ' remainSeconds=' + remain);
+}
+
+/** 账号当前有效的契约一次性下发（选角/进城时调用，使重登后契约图标与效果保持）。 */
+function sendPremiums(s) {
+  for (const kind of [22, 27, 29]) {
+    if (premiumRemain(s, kind) > 0) sendPremiumUpdate(s, kind);
+  }
+}
+
 function purchase(s, sel) {
   const I = inv();
   const g = goods()[sel.goods];
@@ -167,6 +243,7 @@ function purchase(s, sel) {
   let cera = g.cera, gold = g.gold;
   const grants = [];
   let coin = 0, cargoInc = 0;
+  let premium = null;
   if (g.category === 0) {
     const d = I.itemDef(g.item);
     if (!d || !d.isEquipment() || d.wearSlot < 0 || d.wearSlot > 8) return fail(1);
@@ -184,8 +261,13 @@ function purchase(s, sel) {
   } else if (g.category === 2 || g.category === 3) {
     if (!I.itemDef(g.item)) return fail(1);
     grants.push({ itemId: g.item, count: g.count });
+  } else if (g.category === 5) {
+    // 契约类会员商品：直接延长账号会员，不发放可交易道具（购买后立即作用于账号下所有角色）。
+    const pp = premiumPurchase(g.item, g.count);
+    if (!pp) return fail(1);
+    premium = pp;
   } else {
-    return fail(1); // 礼包 / 会员：未实现
+    return fail(1); // 礼包：未实现
   }
   if (cera > Number(s.account.cera || 0)) return fail(11);
   if (gold > I.gold(s)) return fail(10);
@@ -202,9 +284,10 @@ function purchase(s, sel) {
   if (cargoInc) s.ch.kv.set('cargoCapacity', require('cargo').cargoCapacity(s) + cargoInc);
   s.account.cera = Math.max(0, Number(s.account.cera || 0) - cera);
   I.addGold(s, -gold);
+  if (premium) grantPremium(s, premium.kind, premium.seconds);
   if (g.limitGroup > 0) { bought[g.limitGroup] = server.unix; s.account.kv.set('cashLimit', bought); }
-  log.info('点券购买', sel.goods, '物品', g.item, 'x' + g.count, '点券', cera, '余额', s.account.cera);
-  return { ok: true, error: 0, category: g.category, rows, cera, gold };
+  log.info('点券购买', sel.goods, '物品', g.item, 'x' + g.count, '点券', cera, '余额', s.account.cera, premium ? ('契约 kind=' + premium.kind + ' ' + premium.seconds + 's') : '');
+  return { ok: true, error: 0, category: g.category, rows, cera, gold, premium };
 }
 
 /**
@@ -239,4 +322,5 @@ function addCera(s, delta) {
   return v;
 }
 
-module.exports = { goods, avatarPrice, readPurchases, purchase, reply, sendCera, addCera };
+module.exports = { goods, avatarPrice, readPurchases, purchase, reply, sendCera, addCera,
+  premiumPurchase, grantPremium, premiumRemain, sendPremiumUpdate, sendPremiums };

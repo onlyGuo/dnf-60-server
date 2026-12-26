@@ -19,7 +19,9 @@ function handle(s, pkt) {
     const r = cs.purchase(s, sel);
     if (r.ok) {
       any = true;
-      inv.sendChanged(s, r.rows, r.gold > 0);
+      // 契约类商品不发放道具，改为下发 0:66 会员状态让客户端立即生效。
+      if (r.premium) cs.sendPremiumUpdate(s, r.premium.kind);
+      if (r.rows && r.rows.length) inv.sendChanged(s, r.rows, r.gold > 0);
     }
     s.reply(67, cs.reply(r.ok, r.error, r.category, sel.goods, i + 1, list.length));
   });
