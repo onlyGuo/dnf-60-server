@@ -11,6 +11,24 @@ const T = () => require('pvftext');
 
 function inv() { return require('inventory'); }
 
+/**
+ * 魔界抗疲劳秘药（item 416，2009 劳动节活动）。PVF 说明：
+ * “使用后，可以恢复50点疲劳值。当疲劳值剩余49点以下时才可以使用。”
+ * 它是 `[etc] 0` 且没有动画，通用规则会判为无效，这里单独列出。城镇与副本都可用。
+ */
+const FATIGUE_ETC_POTIONS = Object.freeze({
+  416: { amount: 50, maxRemain: 49 },
+});
+
+/**
+ * 恢复疲劳的炼金城镇药水（依赖 [expert town potion] 规则）。PVF 说明：
+ * “使用后，可以恢复30点疲劳值，但每天只能使用一次。”（冷却由 [cool time] 86400000 保证）
+ */
+const FATIGUE_TOWN_POTIONS = Object.freeze({
+  2600026: 30, // 缓解疲劳之灵药（可交易）
+  2600413: 30, // 缓解疲劳之灵药（绑定）
+});
+
 const ruleCache = new Map();
 
 /**
@@ -24,11 +42,16 @@ function rule(itemId) {
   const toks = t.itemTokens(itemId);
   const r = { valid: false, townEffect: false, minLevel: 1, coolTime: 0, coolGroup: 0, hasCoolGroup: false, duration: 0 };
   let etcZero = false, animation = false;
+  let expertTownPotion = false;
+  let fatigueEtcPotion = false;
   for (let i = 0; i < toks.length; i++) {
     const k = toks[i];
     if (k === '[stackable type]') {
       r.valid = toks[i + 1] === '`[waste]`' || toks[i + 1] === '`[throw]`';
       etcZero = toks[i + 1] === '`[etc]`' && toks[i + 2] === '0';
+      // 副职业（炼金等）制作的城镇药水，如 缓解疲劳之灵药、和平的呐喊、瞬间移动药剂。
+      expertTownPotion = toks[i + 1] === '`[expert town potion]`';
+      fatigueEtcPotion = FATIGUE_ETC_POTIONS[itemId] !== undefined;
     } else if (k === '[string data]') {
       const p = String(toks[i + 1] || '');
       animation = p.length > 6 && p[0] === '`' && p.toLowerCase().endsWith('.ani`');
@@ -37,8 +60,11 @@ function rule(itemId) {
     else if (k === '[cooltime group]') { r.coolGroup = t.num(toks[i + 1]) || 0; r.hasCoolGroup = true; }
     else if (k === '[stat change duration]') r.duration = t.num(toks[i + 1]) || 0;
   }
-  r.townEffect = etcZero && animation;
-  r.valid = r.valid || r.townEffect;
+  // 城镇特效道具：带动画的 [etc] 0，或 [expert town potion]。
+  r.townEffect = (etcZero && animation) || expertTownPotion;
+  r.expertTownPotion = expertTownPotion;
+  r.fatigueEtcPotion = fatigueEtcPotion;
+  r.valid = r.valid || r.townEffect || fatigueEtcPotion;
   if (ruleCache.size > 4096) ruleCache.clear();
   ruleCache.set(itemId, r);
   return r;
@@ -82,6 +108,24 @@ function use(s, slot, wire) {
   if (!row || I.isEquipment(row.itemId) || row.count <= 0) return { ok: false };
   const r = rule(row.itemId);
   if (!r.valid || Number(s.ch.level) < r.minLevel) return { ok: false };
+  // 魔界抗疲劳秘药：疲劳值剩余 49 点以下才可使用（PVF 说明），城镇和副本都可用。
+  if (r.fatigueEtcPotion) {
+    const fp = FATIGUE_ETC_POTIONS[row.itemId];
+    const remain = fatigueRemain(s);
+    if (remain > fp.maxRemain) {
+      log.info('魔界抗疲劳秘药拒绝：剩余疲劳 ' + remain + ' > ' + fp.maxRemain);
+      return { ok: false, reason: 'fatigueThreshold', remain, maxRemain: fp.maxRemain };
+    }
+    I.takeFrom(s, I.SPACE.BAG, slot, 1);
+    const before = Number(s.ch.fatigueUsed) || 0;
+    s.ch.fatigueUsed = Math.max(0, before - fp.amount);
+    require('fatigue').sendFatigue(s);
+    log.info('使用魔界抗疲劳秘药 item=' + row.itemId + ' 恢复 ' + (before - s.ch.fatigueUsed) + ' 疲劳，已用 ' + s.ch.fatigueUsed);
+    return { ok: true, itemId: row.itemId, effects: null, fatigueRecovered: before - s.ch.fatigueUsed };
+  }
+  // 恢复疲劳的城镇药水：疲劳已满时不可使用，避免白白消耗。
+  const fatiguePotion = r.expertTownPotion && FATIGUE_TOWN_POTIONS[row.itemId] > 0;
+  if (fatiguePotion && !(Number(s.ch.fatigueUsed) > 0)) return { ok: false };
   const dungeon = P.inDungeon(s);
   if (r.townEffect ? dungeon : !dungeon) return { ok: false };
   // 塔内临时消耗品（6500..6999）只能在死亡之塔/迷妄之塔中使用
@@ -98,7 +142,24 @@ function use(s, slot, wire) {
   I.takeFrom(s, I.SPACE.BAG, slot, 1);
   const eff = effects(itemId);
   s.data.lastConsumable = { itemId, at: now, effects: eff };
+  if (fatiguePotion) {
+    // 服务端执行疲劳恢复并下发 0:36；客户端只播放使用动画。
+    const amount = FATIGUE_TOWN_POTIONS[itemId];
+    const before = Number(s.ch.fatigueUsed) || 0;
+    s.ch.fatigueUsed = Math.max(0, before - amount);
+    require('fatigue').sendFatigue(s);
+    log.info('使用疲劳恢复药水 item=' + itemId + ' 恢复 ' + (before - s.ch.fatigueUsed) + ' 疲劳，已用 ' + s.ch.fatigueUsed);
+    return { ok: true, itemId, effects: eff, fatigueRecovered: before - s.ch.fatigueUsed };
+  }
   return { ok: true, itemId, effects: eff };
+}
+
+/** 当前剩余疲劳（上限 − 已用）。 */
+function fatigueRemain(s) {
+  const fatigue = require('fatigue');
+  const max = fatigue.maxOf(s.ch);
+  const used = Math.min(max, Math.max(0, Number(s.ch.fatigueUsed) || 0));
+  return Math.max(0, max - used);
 }
 
 /**
