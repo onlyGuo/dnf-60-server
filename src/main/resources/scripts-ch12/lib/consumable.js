@@ -24,11 +24,14 @@ function rule(itemId) {
   const toks = t.itemTokens(itemId);
   const r = { valid: false, townEffect: false, minLevel: 1, coolTime: 0, coolGroup: 0, hasCoolGroup: false, duration: 0 };
   let etcZero = false, animation = false;
+  let expertTownPotion = false;
   for (let i = 0; i < toks.length; i++) {
     const k = toks[i];
     if (k === '[stackable type]') {
       r.valid = toks[i + 1] === '`[waste]`' || toks[i + 1] === '`[throw]`';
       etcZero = toks[i + 1] === '`[etc]`' && toks[i + 2] === '0';
+      // 副职业（炼金等）制作的城镇药水，如 缓解疲劳之灵药、和平的呐喊、瞬间移动药剂。
+      expertTownPotion = toks[i + 1] === '`[expert town potion]`';
     } else if (k === '[string data]') {
       const p = String(toks[i + 1] || '');
       animation = p.length > 6 && p[0] === '`' && p.toLowerCase().endsWith('.ani`');
@@ -37,7 +40,9 @@ function rule(itemId) {
     else if (k === '[cooltime group]') { r.coolGroup = t.num(toks[i + 1]) || 0; r.hasCoolGroup = true; }
     else if (k === '[stat change duration]') r.duration = t.num(toks[i + 1]) || 0;
   }
-  r.townEffect = etcZero && animation;
+  // 城镇特效道具：带动画的 [etc] 0，或 [expert town potion]。
+  r.townEffect = (etcZero && animation) || expertTownPotion;
+  r.expertTownPotion = expertTownPotion;
   r.valid = r.valid || r.townEffect;
   if (ruleCache.size > 4096) ruleCache.clear();
   ruleCache.set(itemId, r);
