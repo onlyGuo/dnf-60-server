@@ -558,7 +558,7 @@ function questEnemyRewardItems(questId, q) {
 function grantQuestKillItems(s, m, d, direct) {
   if (!s.ch) return;
   const inv = require('inventory');
-  const enemyType = (m.kind | 0) >= 5 ? 2 : 1; // 1 = 普通怪物, 2 = APC
+  const enemyType = require('dungeon').monsterKindOf(d && d.inst ? d.inst.currentRoom() : null, m) >= 5 ? 2 : 1; // 1 = 普通怪物, 2 = APC
   for (const qr of require('quests').activeRows(s.ch)) {
     const q = pvf.quests.get(qr.questId);
     if (!q) continue;

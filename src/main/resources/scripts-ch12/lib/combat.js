@@ -98,7 +98,7 @@ function dieMonster(s, pkt, memberSid) {
   }
   const kill = {
     monsterId: killed.monsterId, level: Math.max(1, killed.level), role: killed.role,
-    enemyType: (killed.kind | 0) >= 5 ? 2 : 1,
+    enemyType: dungeon.monsterKindOf(room, killed) >= 5 ? 2 : 1,
     dungeonId: d.dungeonId, difficulty: d.difficulty, expMult: inst.expIncreasingPoint, tutorial: !!d.tutorial,
     winPts,
   };

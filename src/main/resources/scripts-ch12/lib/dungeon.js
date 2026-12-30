@@ -240,7 +240,7 @@ function enterRoomBody(room, revisit, objectDrops) {
     const hw = m.hellWave || 0;
     const hid = hw > 0 ? 1 : 0;
     w.u16(hw).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
-      .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(hid).u8(0);
+      .u8(Math.max(1, Math.min(255, m.level))).u8(monsterKindOf(room, m)).u8(hid).u8(0);
   }
   // 2011 CN A12 0:29 (0x0044E5B8): u8 count + N×(u8 binding, u16 uid, u32 itemId, u32 addInfo, u16 dur, u8 upg, u16 upgVal) + u8 hellEnabled
   const dropsList = objectDrops && objectDrops.length ? objectDrops.slice(0, 250) : [];
@@ -819,6 +819,86 @@ function apcLevelOf(tplId) {
   return lv;
 }
 
+// ---------------------------------------------------------------------------
+// 普通副本走 Java pvf.dungeons.buildInstance，它只解析 .map 的 [monster]，
+// 不解析 [ai character]。这里按地图原始段落补齐敌方 APC（如神殿外围 3016 的
+// 21400 罗特斯的傀儡），并给注入的 Java Monster 提供 kind 分类。
+// ---------------------------------------------------------------------------
+const _mapAiEntryCache = {};
+
+function enemyAiEntriesOf(mapId) {
+  if (_mapAiEntryCache[mapId]) return _mapAiEntryCache[mapId];
+  const out = [];
+  try {
+    const md = pvf.dungeons.map(mapId);
+    if (md && md.path) {
+      const raw = String(pvf.text(md.path) || '').replace(/\/\/[^\r\n]*/g, '');
+      const am = raw.match(/(?:^|\n)\s*\[ai character\]([\s\S]*?)\[\/ai character\]/i);
+      if (am) {
+        for (const ln of am[1].split(/\r?\n/)) {
+          const s = ln.trim();
+          if (!s) continue;
+          const mm = s.match(/^(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`(\[[^\]]+\])`\s+`(\[[^\]]+\])`/i);
+          if (!mm) continue;
+          const tplId = parseInt(mm[1], 10);
+          if (!(tplId > 0 && tplId <= 65535)) continue;
+          const campTag = mm[5].toLowerCase();
+          // [character] 是友方；其余为敌方/中立，可被攻击并计入清房。
+          if (campTag === '[character]') continue;
+          let kind = 5;
+          const kt = mm[6].toLowerCase();
+          if (kt === '[boss]') kind = 8;
+          else if (kt === '[super champion]') kind = 7;
+          else if (kt === '[champion]') kind = 6;
+          out.push({ tplId, kind, role: kind - 5, x: parseInt(mm[2], 10), y: parseInt(mm[3], 10) });
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析地图 [ai character] 失败 mapId=' + mapId + ':', String(e));
+  }
+  _mapAiEntryCache[mapId] = out;
+  return out;
+}
+
+/** 怪物在 0:29 中应使用的 kind（5..8=APC 类，0..3=普通/Boss 角色）。 */
+function monsterKindOf(room, m) {
+  if (!m) return 0;
+  if (m.kind !== undefined && m.kind !== null) return m.kind | 0;
+  if (room) {
+    const es = enemyAiEntriesOf(room.mapId);
+    for (const e of es) {
+      if (e.tplId === m.monsterId && e.x === m.x && e.y === m.y) return e.kind;
+    }
+  }
+  return m.role | 0;
+}
+
+/**
+ * 给 Java 构建的普通副本房间补入被忽略的敌方 [ai character] APC。
+ * JS buildQuestMazeInstance 生成的房间已有 apcs 字段并自带这些实体，跳过以免重复。
+ * @returns {number} 新增的 APC 数量
+ */
+function injectEnemyAiCharacters(inst) {
+  if (!inst) return 0;
+  let added = 0;
+  for (const room of Array.from(inst.rooms || [])) {
+    if (room.apcs !== undefined) continue; // 已由 JS 任务迷宫构造器处理
+    const entries = enemyAiEntriesOf(room.mapId);
+    for (const e of entries) {
+      if (room.aliveCount() >= 250) break;
+      let exists = false;
+      for (const m of Array.from(room.aliveMonsters)) {
+        if (m.monsterId === e.tplId && m.x === e.x && m.y === e.y) { exists = true; break; }
+      }
+      if (exists) continue;
+      room.addMonster(e.tplId, apcLevelOf(e.tplId), e.role, e.x, e.y);
+      added++;
+    }
+  }
+  return added;
+}
+
 function mapHasStartArea(mapId) {
   if (_mapStartAreaCache[mapId] != null) return _mapStartAreaCache[mapId];
   let ok = false;
@@ -1337,6 +1417,9 @@ function enter(s, dungeonId, difficulty, mode) {
   }
   if (!tutorial && !isTower && !isAltar) {
     if (!questMaze) applyMapMonsterLevels(inst, def);
+    // Java 选图实例会忽略 .map 的 [ai character]；补齐后任务怪(21400 罗特斯的傀儡)才真正进场。
+    const injected = injectEnemyAiCharacters(inst);
+    if (injected > 0) log.info('补齐敌方 APC dungeon=' + dungeonId + ' mapAiCharacters=' + injected);
     applyDungeonChampions(inst, def, diff);
   }
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
@@ -1843,6 +1926,7 @@ function afterClear(s, action, cmd) {
 }
 
 module.exports = {
+  monsterKindOf, injectEnemyAiCharacters,
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
   sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, pickQuestAppearRule, hellWorldInfo, readHellSeal, hellPartyData, buildQuestMazeInstance,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
