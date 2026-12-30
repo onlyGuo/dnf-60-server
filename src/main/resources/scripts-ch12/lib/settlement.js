@@ -18,6 +18,12 @@ const N_PLAY_RESULT = 34;
 /** 评分码映射（scripts-ch12 内部 30..105 ⇄ etc/ranksysteminfo.etc 0..99）。 */
 const RANK_CODES = [105, 95, 85, 70, 55, 45, 40, 35];
 const DEFAULT_RANK_GRADES = [99, 97, 95, 81, 76, 71, 66, 61];
+// `[rank grade]` 里的数字是发给客户端的档位输出码（99=SSS、97=SS、95=S...），
+// 不是原始分门槛。PVF 注释给出的实际门槛是：96+ SSS、91-95 SS、86-90 S、
+// 81-85 A、76-80 B、71-75 C、66-70 D、61-65 E、60 以下 F。
+// 若直接用输出码作门槛，前三个档位的输出码 99/97/95 高于真正门槛 96/91/86，
+// 会导致 86-94 分被误判成 A、96 分被误判成 S 等。
+const RANK_MIN_SCORES = [96, 91, 86, 81, 76, 71, 66, 61];
 const CODE_TO_A12_GRADE = { 105: 99, 95: 97, 85: 95, 70: 81, 55: 76, 45: 71, 40: 66, 35: 61, 30: 0 };
 
 let _rankCfgCache = null;
@@ -109,7 +115,8 @@ function buildA12PlayResult(dungeonId, difficulty, rawScore, elapsedMs) {
   let rankCode = 30;
   let rankBonusIndex = -1;
   for (let i = 0; i < cfg.grades.length; i++) {
-    if (cfg.grades[i] <= total) {
+    const minScore = i < RANK_MIN_SCORES.length ? RANK_MIN_SCORES[i] : cfg.grades[i];
+    if (minScore <= total) {
       rankByte = cfg.grades[i];
       rankCode = i < RANK_CODES.length ? RANK_CODES[i] : 30;
       if (i < 5) rankBonusIndex = 4 - i;
@@ -422,4 +429,3 @@ module.exports = {
   N_PLAY_RESULT, CARD_TIMEOUT_MS, EPLP_WAIT_MS, loadRankConfig, buildA12PlayResult, normalizeRank, playResult, sendClear, clearRewardItems, scoreScroll, goldBonusGold,
   cardRightState, startEplpWait, sendCardState, selectCard,
 };
-
