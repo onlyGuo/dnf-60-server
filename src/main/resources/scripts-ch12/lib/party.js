@@ -419,6 +419,21 @@ function removeMember(p, sid, kickBy) {
 }
 
 /**
+ * 副本内放弃回城时离队（A12）：绕过 busy()，仅从匹配 partyId 的队伍移除自己，
+ * 给自己发 0:9 模式 2，给剩余成员发 0:11 + 0:9 模式 2（副本内客户端会同时移除离队者实体与地图标记）。
+ * @param {Session} s
+ * @param {number} [partyId] 仅当当前队伍 id 匹配时离队
+ * @returns {number} 错误码，0 表示成功离队
+ */
+function leaveDungeon(s, partyId) {
+  if (!s.ch) return ERR.INVALID;
+  const p = of(s);
+  if (!p || (partyId && p.id !== partyId)) return ERR.INVALID;
+  s.data.partyBatch = null;
+  return removeMember(p, s.id);
+}
+
+/**
  * 13 LEAVE_PARTY（A12）：副本中不能离队（19）。
  * @param {Session} s
  * @returns {number}
@@ -555,5 +570,5 @@ module.exports = {
   stamp, selectionDetail, sendDetails, details,
   exit,
   ERR, INVITE_MS, byId, of, memberCount, isLeader, actors, otherSessions, hostSlot, findByActor, infoBody, publish,
-  sendNetwork, registerPeerAddress, setInfo, invite, accept, reject, leave, control, beginSelection, memberSelection,
+  sendNetwork, registerPeerAddress, setInfo, invite, accept, reject, leave, leaveDungeon, control, beginSelection, memberSelection,
 };

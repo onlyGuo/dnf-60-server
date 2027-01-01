@@ -43,7 +43,7 @@ function handle(s, pkt) {
   const cfg = server.config || {};
   const host = String(cfg.publicHost || '127.0.0.1');
   const chType = 0;
-  const relayTcpPort = Number(s.port || 7101);
+  const relayTcpPort = Number(cfg.relayTcpPort || s.port || 7101);
   const relayUdpPort = Number(cfg.udpPort || 5063);
   const hostBytes = util.utf8(host);
   const w = writer()

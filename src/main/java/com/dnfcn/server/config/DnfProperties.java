@@ -29,6 +29,7 @@ public class DnfProperties {
     private final Bridge bridge = new Bridge();
     private final Channel channel = new Channel();
     private final Udp udp = new Udp();
+    private final Relay relay = new Relay();
     private final Paths paths = new Paths();
     private final Script script = new Script();
     private final Auth auth = new Auth();
@@ -99,6 +100,17 @@ public class DnfProperties {
     public static class Udp {
         private boolean enabled = true;
         private int port = 5063;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getPort() { return port; }
+        public void setPort(int port) { this.port = port; }
+    }
+
+    public static class Relay {
+        /** A12 原生 TCP P2P 中继端口（独立端口，避免与频道 0:1 握手冲突）。 */
+        private boolean enabled = true;
+        private int port = 5064;
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -203,6 +215,7 @@ public class DnfProperties {
     public Bridge getBridge() { return bridge; }
     public Channel getChannel() { return channel; }
     public Udp getUdp() { return udp; }
+    public Relay getRelay() { return relay; }
     public Paths getPaths() { return paths; }
     public Script getScript() { return script; }
     public Auth getAuth() { return auth; }

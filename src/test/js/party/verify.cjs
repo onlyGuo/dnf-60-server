@@ -98,6 +98,37 @@ console.log('PASS team selection return and leader disconnect');
   assert.ok(party.isLeader(party.of(b), b));
   console.log('PASS follower state and map sync; disconnected leader returns members without copying dungeon');
 }
+{
+  const { a, b, c, party, drain, libs } = team();
+  const p = party.of(a);
+  const entry = {
+    dungeonId: 31, difficulty: 0, mode: 0, tutorial: false, partyId: p.id, hostSlot: 0, usesFatigue: true,
+    actors: party.actors(p), info: [31, 0], room: [3, 1]
+  };
+  a.data.inDungeon = true; a.data.inSelect = false; a.data.partySelect = null;
+  a.data.dg = { active: true, partyId: p.id, followers: [b.id, c.id] };
+  for (const m of [b, c]) libs.dungeon.followEnter(m, a.id, entry);
+  drain();
+  for (const m of [a, b, c]) m.events.length = 0;
+  libs.dungeon.giveUp(b);
+  drain();
+  assert.equal(party.of(b), null);
+  assert.equal(b.data.inDungeon, false);
+  assert.ok(libs.town.presenceOf(b.id));
+  assert.deepEqual(b.by(0, 9).map(r => r[4]), [2]);
+  assert.equal(Buffer.from(b.by(0, 9)[0]).readUInt16LE(8), 0xFFFF);
+  assert.deepEqual(a.data.dg.followers, [c.id]);
+  for (const m of [a, c]) {
+    assert.equal(m.data.inDungeon, true);
+    assert.equal(party.memberCount(party.of(m)), 2);
+    const update = Buffer.from(m.by(0, 9).at(-1));
+    assert.equal(update[4], 2);
+    assert.equal(update.readUInt16LE(8), 0xFFFF);
+    assert.equal(update.readUInt16LE(5), a.ch.id & 0xFFFF);
+    assert.equal(update.readUInt16LE(11), c.ch.id & 0xFFFF);
+  }
+  console.log('PASS follower give-up leaves party, clears seat on remaining members via 0:9 mode 2, drops follower without spurious mode 3');
+}
 for (const variant of ['level', 'fatigue', 'closed', 'timeout', 'cancel', 'ok']) {
   const { a, b, c, send, drain, libs } = team();
   if (variant === 'level') b.ch.level = 1;

@@ -77,6 +77,9 @@ dnf:
   udp:
     enabled: true
     port: 5063
+  relay:
+    enabled: true
+    port: 5064
   paths:
     game-root: ./game-files/client
     pvf: ""

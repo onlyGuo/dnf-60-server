@@ -1943,8 +1943,9 @@ function endRun(s) {
  * @param {Session} s
  * @param {boolean} sendClearList 是否发 0:5
  * @param {string} reason 日志
+ * @param {boolean} [skipDisband] 放弃回城前已通过 party.leaveDungeon 发过 0:9 模式 2 时跳过单人解散包
  */
-function returnToTown(s, sendClearList, reason) {
+function returnToTown(s, sendClearList, reason, skipDisband) {
   const ch = s.ch;
   if (!ch) return;
   endRun(s);
@@ -1955,7 +1956,7 @@ function returnToTown(s, sendClearList, reason) {
   const p = party.of(s);
   // The team remains intact during normal return. Avoid asynchronous identity
   // updates or another UDP start while the client still owns the previous room.
-  if (!p || party.memberCount(p) <= 1) sendDisbandParty(s);
+  if (!skipDisband && (!p || party.memberCount(p) <= 1)) sendDisbandParty(s);
   const v = pvf.towns.normalizeVillage(ch.lastDgnVillage || 1);
   const area = ch.lastDgnArea == null ? 2 : ch.lastDgnArea;
   const safe = pvf.towns.safeReturn(v, area, ch.lastDgnX || 565, ch.lastDgnY || 250);
@@ -1987,9 +1988,11 @@ function giveUp(s) {
   const ch = s.ch;
   if (!ch) return;
   const d = state(s);
+  let leftParty = false;
   if (d && d.leaderSid) {
-    // 队员放弃：从队长的跟随列表移除
+    // 队员放弃：从队长的跟随列表移除，并退出当前队伍（向剩余成员广播 0:9 模式 2，移除副本内地图与队伍状态）
     server.post(d.leaderSid, 'dungeon', 'dropFollower', s.id);
+    leftParty = require('party').leaveDungeon(s, d.partyId) === 0;
   }
   let weak = false;
   if (active(s) && ch.level >= 6 && !d.tutorial && !d.bossKilled && !d.weaknessExempt) {
@@ -2006,7 +2009,7 @@ function giveUp(s) {
   if (d && d.followers && d.followers.length) {
     for (const sid of d.followers) server.post(sid, 'dungeon', 'leaderLeft', s.id, d.partyId);
   }
-  returnToTown(s, false, 'give-up');
+  returnToTown(s, false, 'give-up', leftParty);
 }
 
 /** 队长线程：移除跟随的队员。 */

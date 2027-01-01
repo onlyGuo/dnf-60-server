@@ -3,7 +3,7 @@
 param(
     [string]$Target = "root@192.168.1.25",
     [string]$PublicHost = "192.168.1.25",
-    [string]$Version = "1.2.13",
+    [string]$Version = "1.2.14",
     [switch]$SkipBuild,
     [switch]$SkipGameFiles,
     [switch]$BuildFull,
@@ -102,7 +102,7 @@ if (-not $NoRestart) {
     & ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
 
     Step "Open firewall ports"
-    & ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
+    & ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp 5064/tcp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
     Step "Done. Portal: http://$PublicHost`:8080/  Console: http://$PublicHost`:8080/admin"
 } else {
     Step "Skipped container restart (-NoRestart). Built images: dnf60-server:$Version$(if ($BuildFull) { ", dnf60-server:$Version-full" })"

@@ -62,6 +62,7 @@ public class NettyServers {
     private EventLoopGroup boss;
     private EventLoopGroup workers;
     private Channel udp;
+    private TcpRelay tcpRelay;
     private byte[] aesKey;
     private volatile boolean channelsPaused;
 
@@ -107,6 +108,7 @@ public class NettyServers {
         boss = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
         workers = new MultiThreadIoEventLoopGroup(0, NioIoHandler.newFactory());
         aesKey = props.getChannel().getAesKey().getBytes(StandardCharsets.US_ASCII);
+        tcpRelay = new TcpRelay(sessions, logs);
         for (int port : props.getBridge().getPorts()) {
             try {
                 Channel c = bind(Packet.BRIDGE, port, null, null);
@@ -122,6 +124,33 @@ public class NettyServers {
             if (c.enabled()) syncChannel(c.id());
         }
         if (props.getUdp().isEnabled()) bindUdp(props.getUdp().getPort());
+        if (props.getRelay().isEnabled()) bindRelay(props.getRelay().getPort());
+    }
+
+    private void bindRelay(int port) {
+        ServerBootstrap b = new ServerBootstrap()
+                .group(boss, workers)
+                .channel(NioServerSocketChannel.class)
+                .option(ChannelOption.SO_BACKLOG, 256)
+                .childOption(ChannelOption.TCP_NODELAY, true)
+                .childOption(ChannelOption.SO_KEEPALIVE, true)
+                .childHandler(new ChannelInitializer<SocketChannel>() {
+                    @Override
+                    protected void initChannel(SocketChannel ch) {
+                        ch.pipeline().addLast("idle", new IdleStateHandler(TcpRelay.IDLE_SECONDS, 0, 0, TimeUnit.SECONDS));
+                        ch.pipeline().addLast("relayDecoder", new TcpRelay.Decoder());
+                        ch.pipeline().addLast("relayHandler", new TcpRelay.Handler(tcpRelay));
+                    }
+                });
+        try {
+            Channel c = b.bind(props.getBindHost(), port).sync().channel();
+            fixedListeners.add(c);
+            fixedStatus.add(new Listener("TCP_RELAY", port, true, null));
+            log.info("监听 TCP_RELAY {}:{}", props.getBindHost(), port);
+        } catch (Exception e) {
+            fixedStatus.add(new Listener("TCP_RELAY", port, false, bindError(port, e)));
+            log.error("TCP_RELAY {} 监听失败: {}", port, e.getMessage());
+        }
     }
 
     private Channel bind(String scope, int port, ChannelListener cl, Object token) throws InterruptedException {
@@ -134,7 +163,7 @@ public class NettyServers {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) {
-                        ch.pipeline().addLast(new IdleStateHandler(30, 0, 0, TimeUnit.MINUTES));
+                        ch.pipeline().addLast("idle", new IdleStateHandler(30, 0, 0, TimeUnit.MINUTES));
                         ch.pipeline().addLast(Packet.BRIDGE.equals(scope) ? new FrameDecoders.Bridge()
                                 : new FrameDecoders.Channel(aesKey, props.getChannel().isVerifyChecksum()));
                         ch.pipeline().addLast(new GameHandler(scope, port, cl, token));
@@ -391,6 +420,7 @@ public class NettyServers {
             if (c != null) c.close();
         }
         if (udp != null) udp.close();
+        if (tcpRelay != null) tcpRelay.closeAll();
         for (GameSession s : sessions.all()) s.close("服务器关闭");
         try {
             // 等待各会话在业务线程中完成断线落库
