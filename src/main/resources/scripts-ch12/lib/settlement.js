@@ -218,28 +218,35 @@ function sendClear(s) {
   }
   const cexp = pvf.dungeons.clearExp(basisLv, d.difficulty, d.expMult || 1, rank);
   const baseExp = Number(cexp.base), rankExp = Number(cexp.rank);
-  const free = require('drops').rollClearCardA12(basisLv, d.difficulty, false, s);
+  const freeRoll = require('drops').rollClearCardA12(basisLv, d.difficulty, false, s);
   const gold = require('drops').rollClearCardA12(basisLv, d.difficulty, true, s);
   const cost = Number(pvf.monsters.goldCardCost(basisLv));
   d.cards = {
-    free: { itemId: free.itemId, count: free.count, durability: free.durability },
+    free: { itemId: freeRoll.itemId, count: freeRoll.count, durability: freeRoll.durability },
     gold: { itemId: gold.itemId, count: gold.count, durability: gold.durability },
     cost, goldBought: false, freeIdx: 0xFF, goldIdx: 0xFF, rank,
   };
   d.clearSent = true;
 
   // 免费卡预先放进背包（C#）
-  let freeSlot = 41, freeTotal = free.count, freeDur = 0;
+  const free = d.cards.free;
+  let freeSlot = 0, freeTotal = free.count, freeDur = 0, freeSeal = 0;
   const freeEquip = free.itemId > 0 && inv.isEquipment(free.itemId);
   if (free.itemId === 0) {
     inv.addGold(s, Math.max(0, free.count));
-    freeSlot = 0;
   } else {
-    const row = inv.addItem(s, free.itemId, freeEquip ? 1 : Math.max(1, free.count));
+    const row = inv.addItem(s, free.itemId, freeEquip ? 1 : Math.max(1, free.count),
+      freeEquip ? { seal: inv.initialSeal(free.itemId) } : undefined);
     if (row) {
       freeSlot = row.slot;
       freeTotal = freeEquip ? 0 : row.count;
       freeDur = freeEquip ? row.durability : 0;
+      freeSeal = row.seal ? 1 : 0;
+    } else {
+      // No slot was written. Keep bonus gold, but never send a phantom item
+      // in 0:35 or show it on the party table.
+      log.warn('免费翻牌未入包', free.itemId);
+      free.itemId = free.count = free.durability = 0;
     }
   }
   require('exp').addExp(s, baseExp + rankExp);
@@ -258,7 +265,7 @@ function sendClear(s) {
   const w = writer().u32(baseExp).u32(rankExp).u32(0).u32(0).u8(0);
   for (let i = 0; i < 9; i++) w.u32(0);
   if (free.itemId > 0) {
-    w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(0);
+    w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(freeSeal);
   } else {
     w.u8(0);
   }
@@ -424,10 +431,17 @@ function selectCard(s, type, idx) {
     if (c.freeIdx === 0xFF) c.freeIdx = idx;
   } else if (type === 1) {
     if (!c.goldBought && c.gold && inv.gold(s) >= c.cost) {
+      // Ordinary cards contain a single piece of equipment. No fee or AP
+      // until that piece has actually been stored.
+      const equip = c.gold.itemId > 0 && inv.isEquipment(c.gold.itemId);
+      if (equip && !inv.addItem(s, c.gold.itemId, 1, { seal: inv.initialSeal(c.gold.itemId) })) {
+        sendCardState(s, bonus);
+        return;
+      }
       inv.addGold(s, -c.cost);
       inv.addGold(s, bonus);
       if (c.gold.itemId === 0) inv.addGold(s, Math.max(0, c.gold.count));
-      else inv.addItem(s, c.gold.itemId, inv.isEquipment(c.gold.itemId) ? 1 : Math.max(1, c.gold.count));
+      else if (!equip) inv.addItem(s, c.gold.itemId, Math.max(1, c.gold.count));
       c.goldBought = true;
       require('fatigue').apEvent(s,c.gold.itemId > 0 && inv.isEquipment(c.gold.itemId) ? [8,21] : 8);
       c.goldIdx = idx;

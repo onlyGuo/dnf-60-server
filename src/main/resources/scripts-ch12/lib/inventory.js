@@ -33,6 +33,14 @@ const COIN_ITEM = 1;
 const WIN_POINT_ITEM = 2;
 const COIN_DEFAULT = 10;
 
+// Explicit opt-in for newly generated equipment. Never derive a transfer,
+// buyback, GM, quest, or previously stored item's state from rarity.
+function initialSeal(itemId) {
+  const def = defOf(itemId);
+  if (!def || !def.isEquipment() || def.isQuestItem) return 0;
+  return def.attachType === '[sealing]' || def.attachType === '[sealing trade]' ? 1 : 0;
+}
+
 function defOf(itemId) {
   return itemId > 0 ? pvf.items.get(itemId) : null;
 }
@@ -200,7 +208,10 @@ function toClientRows(s) {
   out.push({ slot: 2, itemId: WIN_POINT_ITEM, count: Math.max(0, Number(ch.winPoint || 0)), upgrade: 0, durability: 0, grade: 0 });
   for (const r of rows) {
     if (r.slot <= SLOTS.WIN_POINT || r.itemId <= 0) continue;
-    out.push({ slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade });
+    out.push({
+      slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade,
+      seal: r.seal, enchantCard: r.enchantCard, amplifyType: r.amplifyType, amplifyValue: r.amplifyValue
+    });
   }
   return out;
 }
@@ -357,7 +368,7 @@ function rangeOf(itemId) {
  * @param {Session} s 已选角色的会话
  * @param {number} itemId 物品编号（0 = 金币，等同 addGold）
  * @param {number} [count=1] 数量（装备为件数）
- * @param {{upgrade?:number, grade?:number, durability?:number, expireAt?:number, locked?:number}} [opts]
+ * @param {{upgrade?:number, grade?:number, durability?:number, expireAt?:number, locked?:number, seal?:number}} [opts]
  * @returns {ItemRow|null} 放入的行（装备多件时为最后一件；全部行用 addItems）；背包满返回 null
  */
 function addItem(s, itemId, count, opts) {
@@ -407,7 +418,7 @@ function addItems(s, itemId, count, opts) {
       }
       out.push(ch.items.put([space, slot], {
         itemId, count: 1, upgrade: Math.max(0, Math.min(31, opts.upgrade || 0)), durability: dur, grade,
-        amplifyType: 0, amplifyValue: 0, seal: 0, locked: opts.locked || 0, expireAt: opts.expireAt || 0,
+        amplifyType: 0, amplifyValue: 0, seal: Number(opts.seal) === 1 ? 1 : 0, locked: opts.locked || 0, expireAt: opts.expireAt || 0,
       }));
     }
     return out;
@@ -889,7 +900,7 @@ function purgeExpiredAndSync(s) {
 }
 
 module.exports = {
-  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT,
+  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT, initialSeal,
   isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
   isArtifact, artifactSlot, artifactRoom, normalizeArtifacts, sendArtifactFull,
   normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,

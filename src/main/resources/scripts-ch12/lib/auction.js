@@ -84,7 +84,10 @@ function register(s, space, slot, itemId, count, bid, buyout) {
   const row = space === 0 ? s.ch.items.get(0, slot) : null;
   if (!row || row.itemId !== itemId || slot < 3) return fail(146);
   if (row.count < count) return fail(144);
-  if (!S().tradable(row) || (inv().isEquipment(itemId) && count !== 1)) return fail(149);
+  if (!S().tradable(row)) return fail(149);
+  // auctions 没有增幅、附魔、有效期和插槽列。扣物品及押金前拒绝无法无损退回的装备。
+  if (inv().isEquipment(itemId) && (count !== 1 || row.amplifyType || row.amplifyValue ||
+    row.enchantCard || row.expireAt || (row.extra && row.extra.length))) return fail(149);
   const open = db.queryOne('SELECT COUNT(*) AS n FROM auctions WHERE seller_id = ? AND state = 0', s.ch.id);
   if (open && Number(open.n) >= MAX_LISTINGS) return fail(149);
   if (inv().gold(s) < DEPOSIT) return fail(145);
@@ -131,7 +134,7 @@ function bid(s, amount, auctionId) {
   if (!(amount > 0) || amount >= MAX_PRICE) return fail(150);
   if (inv().gold(s) < amount) return fail(145);
   const a = db.queryOne('SELECT ' + COLS + ' FROM auctions WHERE id = ? AND state = 0 AND deadline > ?', auctionId, server.unix);
-  if (!a) return fail(154);
+  if (!a || !S().tradable({ itemId: Number(a.item_id), seal: Number(a.seal || 0) })) return fail(154);
   if (Number(a.seller_id) === s.ch.id) return fail(153);
   const start = Number(a.bid), buyout = Number(a.buyout), prev = Number(a.highest_bid), bidder = Number(a.bidder_id);
   const minimum = bidder ? Math.floor(prev * 1.05) : start;
@@ -167,7 +170,10 @@ function close(a, reason) {
   const state = cancelled ? STATE.CANCELLED : bidder ? STATE.SOLD : STATE.UNSOLD;
   if (db.exec('UPDATE auctions SET state = ?, final_price = ?, settled_at = ? WHERE id = ? AND state = 0', state, state === STATE.SOLD ? price : 0, server.unix, a.id) !== 1) return false;
   const M = S().MAIL_SENDERS.AUCTION;
-  const item = { itemId: Number(a.item_id), count: Number(a.count), upgrade: Number(a.upgrade), grade: Number(a.grade) };
+  const item = {
+    itemId: Number(a.item_id), count: Number(a.count), upgrade: Number(a.upgrade), grade: Number(a.grade),
+    durability: Number(a.durability), seal: Number(a.seal || 0)
+  };
   const seller = Number(a.seller_id), deposit = Number(a.deposit);
   if (state === STATE.SOLD) {
     const fee = Math.floor(price * Number(a.fee_percent) / 100);

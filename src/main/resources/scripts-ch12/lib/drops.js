@@ -622,6 +622,14 @@ function grantQuestKillItems(s, m, d, direct, personal) {
   }
 }
 
+// Only stamp freshly generated equipment. Player discards, retries and
+// transfers already carry the state of the original item.
+function sealFreshDrop(drop) {
+  if (isGoldItem(drop.itemId)) return;
+  const inv = require('inventory');
+  if (inv.isEquipment(drop.itemId)) drop.seal = inv.initialSeal(drop.itemId);
+}
+
 function rollTowerDrop(s, m, dungeonId) {
   const ground = [], direct = [];
   const d = require('dungeon').state(s);
@@ -895,6 +903,7 @@ function rollRoomObjectDrops(s, d, room) {
     if (out.length >= 250) return;
     const obj = nextDropObj(s);
     const rec = { obj, itemId, count, durability: durability || 0, rarity: rarity || 0, x: entry.x, y: entry.y };
+    sealFreshDrop(rec);
     d.drops[obj] = rec;
     out.push({ binding: entry.binding, obj, itemId, count, durability: rec.durability, rarity: rec.rarity });
   };
@@ -1040,6 +1049,7 @@ function rollForKill(s, m, personal) {
   grantQuestKillItems(s, m, d, direct, personal);
   const baseX = m.x || 550, baseY = m.y || 260;
   ground.forEach((g, i) => {
+    if (!d.altar && !d.tutorial) sealFreshDrop(g);
     g.obj = nextDropObj(s);
     g.x = baseX + i * 22;
     g.y = baseY;
@@ -1106,6 +1116,7 @@ function grant(s, drop, leaderSid) {
       durability: drop.durability > 0 ? drop.durability : undefined,
       upgrade: drop.upgrade || 0,
       grade: drop.grade != null ? drop.grade : undefined,
+      seal: drop.seal || 0,
     } : undefined;
     row = inv.addItem(s, drop.itemId, equip ? 1 : Math.max(1, drop.count), opts);
     if (!row) {
@@ -1119,7 +1130,6 @@ function grant(s, drop, leaderSid) {
       if (drop.amplifyType) row.amplifyType = drop.amplifyType;
       if (drop.amplifyValue) row.amplifyValue = drop.amplifyValue;
       if (drop.enchantCard) row.enchantCard = drop.enchantCard;
-      if (drop.seal) row.seal = drop.seal;
       if (drop.expireAt) row.expireAt = drop.expireAt;
     }
   }

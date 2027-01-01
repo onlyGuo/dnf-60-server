@@ -15,6 +15,15 @@ const VAULT_DEFAULT = 120;
 
 function inv() { return require('inventory'); }
 
+// RowSet.move exchanges the payloads into new rows. Consume a seal only
+// on the item which actually arrived in a worn slot after all checks.
+function wearSwap(s, space, slot, equipSlot) {
+  const I = inv(), items = s.ch.items;
+  items.move([space, slot], [I.SPACE.WORN, equipSlot]);
+  const worn = items.get(I.SPACE.WORN, equipSlot);
+  if (worn && worn.seal && I.initialSeal(worn.itemId)) worn.seal = 0;
+}
+
 /** 个人仓库格数。 */
 function cargoCapacity(s) {
   const c = Number(s.ch.kv.get('cargoCapacity', CARGO_DEFAULT));
@@ -238,7 +247,8 @@ function move(s, m) {
     // C#：源格没有该物品时按物品编号在源空间里找（客户端界面与服务端槽位不同步时）
     if (equipping && wantHeld && (!heldRow || heldRow.itemId !== wantHeld)) {
       const alt = s.ch.items.where(space).find(r => r.itemId === wantHeld && r.slot >= slotLo && !I.isExpired(r));
-      if (!alt) return fail;
+      // A stale request must not unseal a different copy of the same item.
+      if (!alt || alt.seal) return fail;
       heldRow = alt;
     }
     if (!heldRow && !wornRow) return fail;
@@ -247,7 +257,8 @@ function move(s, m) {
     if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot, require('equip').monarchLevelAllowance(s.account))) return fail;
     if (wornRow && space === I.SPACE.BAG && !bagSlotOk(heldRow ? heldRow.slot : slot, wornRow.itemId)) return fail;
     const realSlot = heldRow ? heldRow.slot : slot;
-    s.ch.items.move([space, realSlot], [I.SPACE.WORN, equipSlot]);
+    if (heldRow && heldRow.seal && heldRow.itemId !== wantHeld) return fail;
+    wearSwap(s, space, realSlot, equipSlot);
     // C# 0x413140：回包固定为 (背包/时装栏, 槽) ↔ (3, 穿戴槽)
     return { ok: true, srcWire: I.spaceToWire(space), srcSlot: realSlot, count: 1, dstWire: W.WORN, dstSlot: equipSlot, worn: true };
   }

@@ -40,7 +40,8 @@ function complete(s, pkt) {
     if (total > I.LIMIT.GOLD) return 3;
     const row = I.liveRow(s, I.SPACE.BAG, e.from);
     const def = row && I.itemDef(row.itemId);
-    if (!row || e.amount > row.count || I.isLocked(row) || !def || def.isQuestItem || row.seal || row.expireAt) return 3;
+    if (!row || e.amount > row.count || I.isLocked(row) || !def || (def.isEquipment() && e.amount !== 1) ||
+      !require('social').tradable(row, 'mailOrStall')) return 3;
     listings.push({ slot: e.slot, price: e.price, from: e.from, amount: e.amount, item: I.copyFields(row) });
   }
   const actor = P.actorId(s.ch.id);
@@ -92,6 +93,7 @@ function buy(s, slot, count) {
   if (!s.ch || !st || st.cid === s.ch.id) return 57;
   const l = st.listings.find(x => x.slot === slot);
   if (!l || !(count > 0) || count > l.amount || (I.isEquipment(l.item.itemId) && count !== 1)) return 57;
+  if (!require('social').tradable(l.item, 'mailOrStall')) return 57;
   const cost = l.price * count;
   if (cost > I.gold(s)) return 10;
   if (!I.canStore(s, [Object.assign({}, l.item, { count })])) return 4;
@@ -118,9 +120,12 @@ function sellTo(s, buyerSid, buyerName, slot, count, cost) {
   if (!s.ch || !st || st.sid !== s.id) return refund(57);
   const l = st.listings.find(x => x.slot === slot);
   const row = l && I.liveRow(s, I.SPACE.BAG, l.from);
-  if (!l || !row || row.itemId !== l.item.itemId || row.count < count || count > l.amount || I.isLocked(row)) return refund(57);
+  if (!l || !row || row.itemId !== l.item.itemId || row.count < count || count > l.amount ||
+    cost !== count * l.price || I.isLocked(row) || !require('social').tradable(row, 'mailOrStall')) return refund(57);
   const item = I.copyFields(row);
-  I.takeFrom(s, I.SPACE.BAG, l.from, count);
+  // 期间可能穿戴解封，或同槽换成了同编号的另一件装备。以出售时的实例复核。
+  if (I.isEquipment(row.itemId) && (count !== 1 || I.ITEM_FIELDS.some(k => Number(item[k] || 0) !== Number(l.item[k] || 0)))) return refund(57);
+  if (!I.takeFrom(s, I.SPACE.BAG, l.from, count)) return refund(57);
   I.addGold(s, cost);
   l.amount -= count;
   st.listings = st.listings.filter(x => x.amount > 0);
@@ -133,24 +138,22 @@ function sellTo(s, buyerSid, buyerName, slot, count, cost) {
     sendByMail(buyerName, item, count, s.ch.name);
     return;
   }
-  buyer.post('privatestore', 'deliver', Object.assign(item, { count }), cost, s.ch.name);
+  buyer.post('privatestore', 'deliver', Object.assign(item, { count }), cost, s.ch.name, buyerName);
 }
 
 function sendByMail(buyerName, item, count, sellerName) {
   const to = require('mail').findRecipient(buyerName);
   if (!to) { log.error('个人商店发货失败：找不到买家', buyerName, JSON.stringify(item)); return; }
-  db.exec('INSERT INTO mails (character_id, sender_name, title, body, item_id, item_count, item_upgrade, item_durability, item_grade, item_amplify_type, item_amplify_value) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-    Number(to.id), sellerName, '个人商店', '背包已满或已离线，购买的物品转为邮件', item.itemId, count, item.upgrade || 0, item.durability || 0, item.grade || 0,
-    item.amplifyType || 0, item.amplifyValue || 0);
+  require('mail').writeItemMail(Number(to.id), sellerName, '个人商店', '背包已满或已离线，购买的物品转为邮件', 0, item, count);
 }
 
 /** 买家线程：放入背包并回 1:85（背包满时改为邮件）。 */
-function deliver(s, item, cost, sellerName) {
+function deliver(s, item, cost, sellerName, buyerName) {
   const I = inv();
   s.data.pstoreEscrow = Math.max(0, (s.data.pstoreEscrow || 0) - cost);
-  const rows = s.ch ? I.storeAll(s, [item]) : null;
+  const rows = s.ch && (!buyerName || s.ch.name === buyerName) ? I.storeAll(s, [item]) : null;
   if (!rows || !rows.length) {
-    sendByMail(s.ch ? s.ch.name : '', item, item.count, sellerName);
+    sendByMail(buyerName || (s.ch ? s.ch.name : ''), item, item.count, sellerName);
     s.reply(85, writer().u8(0).u8(4));
     return;
   }

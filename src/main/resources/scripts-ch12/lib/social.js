@@ -46,7 +46,6 @@ const S2C = Object.freeze({
 
 /** 系统邮件发件人（mails.sender_name）。mail.claimGmMails 只领取 'GM'，这些由 claimSystemMails 领取。 */
 const MAIL_SENDERS = Object.freeze({ AUCTION: '拍卖行', TRADE: '交易' });
-const GRADE_TAG = /\[grade=(\d)\]/;
 
 // ============================================================================
 // 查询工具
@@ -137,18 +136,22 @@ function isBlacklisted(ownerId, targetId, targetName) {
 }
 
 /**
- * 物品能否交易/上架（A12 CanTransferItem 近似）：可交易附加类型、非任务物品、未锁定、未过期，封装物品需未封印。
+ * 交易和拍卖按 PVF 附加类型限制。封装类只有当前仍封装才能转移，不能按稀有度推断。
  * @param {ItemRow} row
  * @returns {boolean}
  */
-function tradable(row) {
+function tradable(row, mode) {
   if (!row || !(row.itemId > 0) || row.locked) return false;
   if (row.expireAt && row.expireAt > 0 && row.expireAt <= server.unix) return false;
   const def = pvf.items.get(row.itemId);
   if (!def || def.isQuestItem) return false;
-  const attach = String(def.attachType || '');
+  const attach = String(def.attachType || '').toLowerCase();
+  const sealedType = attach === '[sealing]' || attach === '[sealing trade]';
+  // 邮件和摆摊不接受时限物品，邮件表也不能表示 extra 插槽。
+  if (mode === 'mailOrStall' && (Number(row.expireAt) || (row.extra && row.extra.length) ||
+    (!sealedType && Number(row.seal)))) return false;
+  if (sealedType) return Number(row.seal) === 1;
   if (attach === '' || attach === '[free]' || attach === '[trade]') return true;
-  if (attach === '[sealing]' || attach === '[sealing trade]') return !row.seal;
   return false;
 }
 
@@ -157,7 +160,7 @@ function tradable(row) {
 // ============================================================================
 
 /**
- * 写一封系统邮件（离线/退回/结算用）。物品品级写入正文 [grade=N]（同 lib/mail）。
+ * 写一封系统邮件（离线/退回/结算用）。保留物品实例字段，旧邮件仍支持正文 [grade=N]。
  * @param {number} characterId
  * @param {string} sender MAIL_SENDERS 之一
  * @param {string} title
@@ -166,9 +169,8 @@ function tradable(row) {
  */
 function deliverMail(characterId, sender, title, m) {
   const body = (m.body || '') + (m.itemId > 0 ? '[grade=' + (m.grade == null ? 4 : m.grade) + ']' : '');
-  return db.exec('INSERT INTO mails (character_id, sender_name, title, body, gold, item_id, item_count, item_upgrade) VALUES (?,?,?,?,?,?,?,?)',
-    characterId, sender, String(title || '').substring(0, 60), body.substring(0, 500), Math.max(0, Math.floor(m.gold || 0)),
-    m.itemId || 0, m.itemId > 0 ? Math.max(1, m.count || 1) : 0, Math.max(0, Math.min(31, m.upgrade || 0)));
+  return require('mail').writeItemMail(characterId, sender, String(title || '').substring(0, 60),
+    body.substring(0, 500), Math.max(0, Math.floor(m.gold || 0)), m, m.itemId > 0 ? Math.max(1, m.count || 1) : 0);
 }
 
 /**
@@ -179,20 +181,19 @@ function deliverMail(characterId, sender, title, m) {
 function claimSystemMails(s) {
   const out = { claimed: 0, rows: [], gold: 0 };
   if (!s || !s.ch) return out;
-  const inv = require('inventory');
-  const mails = db.query('SELECT id, gold, item_id, item_count, item_upgrade, body FROM mails WHERE character_id = ? AND claimed = 0 AND sender_name IN (?, ?) ORDER BY id',
-    s.ch.id, MAIL_SENDERS.AUCTION, MAIL_SENDERS.TRADE);
+  const mail = require('mail');
+  const mails = autoClaimAuction()
+    ? db.query('SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name IN (?, ?) ORDER BY id',
+      s.ch.id, MAIL_SENDERS.AUCTION, MAIL_SENDERS.TRADE)
+    : db.query('SELECT * FROM mails WHERE character_id = ? AND claimed = 0 AND deleted = 0 AND sender_name = ? ORDER BY id',
+      s.ch.id, MAIL_SENDERS.TRADE);
   const done = [];
   for (const m of mails) {
-    const itemId = Number(m.item_id || 0), count = Number(m.item_count || 0);
-    if (itemId > 0 && count > 0) {
-      const tag = GRADE_TAG.exec(String(m.body || ''));
-      const placed = inv.addItems(s, itemId, count, { upgrade: Number(m.item_upgrade || 0), grade: tag ? Number(tag[1]) : 4 });
-      if (placed.length === 0) continue;
-      for (const r of placed) out.rows.push(r);
-    }
-    const g = Number(m.gold || 0);
-    if (g > 0) { inv.addGold(s, g); out.gold += g; }
+    // 与手动领取共用实例解码、整件入包和容量回退，绝不按物品编号补封。
+    const applied = mail.applyAttachment(s, m);
+    if (!applied) continue;
+    for (const row of applied.rows) out.rows.push(row);
+    out.gold += applied.gold;
     done.push(Number(m.id));
   }
   if (done.length) {
@@ -218,10 +219,17 @@ function claimMailsNow(s) {
   return r.claimed;
 }
 
+// 同 mail.autoClaimGm。缺省保留原行为，显式设为布尔 false 后仅拍卖行改为手领。
+function autoClaimAuction() {
+  return typeof server.kvGet !== 'function' || server.kvGet('mail.autoClaimAuction', true) !== false;
+}
+
 /** 通知某角色（若在线）领取系统邮件。 */
 function pokeMails(characterId) {
   const p = onlineByCid(characterId);
-  if (p) p.post('social', 'claimMailsNow');
+  if (!p) return;
+  p.post('social', 'claimMailsNow');
+  if (!autoClaimAuction()) p.post('mail', 'notifyNew');
 }
 
 // ============================================================================
@@ -420,6 +428,9 @@ function onEnterGame(s) {
   safe(() => require('guild').sync(s));
   s.data.auctionPendingCid = Number(s.ch.id); // 首次有效城镇坐标后同步普通拍卖状态。
   safe(() => claimMailsNow(s));
+  safe(() => {
+    if (!autoClaimAuction()) require('mail').notifyNew(s);
+  });
   safe(() => require('auction').ensureTimer());
 }
 
