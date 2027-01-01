@@ -2,7 +2,7 @@
 // @name expert
 // @title 副职业（分解机 / 制作 / 配方）
 // @category 公共库
-// @desc A12 handlers/expert_jobs.cpp、expert_management.cpp、disjoint_store.cpp、disjoint_service.cpp 的协议格式（253 开分解店、254 请求分解、255 修理分解机、257 副职制作、258 放弃副职、259 升级分解机、260 进入分解店、261 关闭分解店、270 学配方）。副职业编号见 character/expertjob.lst（1 附魔师、2 炼金术师、3 分解师、4 控偶师），存 characters.expert_job/expert_level/expert_exp；配方与分解机存 ch.kv 'expert' = {recipes, machineLevel, endurance, giveups}。A12 的副职等级经验表、配方成功率与 .exj 规则未移植（简化实现，见 docs/SCRIPTS_ITEMS.md）；179 TRY_ENCHANT 未实现。
+// @desc A12 handlers/expert_jobs.cpp、expert_management.cpp、disjoint_store.cpp、disjoint_service.cpp 的协议格式（253 开分解店、254 请求分解、255 修理分解机、257 副职制作、258 放弃副职、259 升级分解机、260 进入分解店、261 关闭分解店、270 学配方）。副职业编号见 character/expertjob.lst（1 附魔师、2 炼金术师、3 分解师、4 控偶师），存 characters.expert_job/expert_level/expert_exp；配方与分解机存 ch.kv 'expert' = {recipes, machineLevel, endurance, giveups}。附魔师按 enchanter.exj 分级与合成，其余副职业沿用原实现。
 
 'use strict';
 
@@ -35,8 +35,9 @@ function save(s, st) {
 function sendInfo(s) {
   if (!s.ch) return;
   const st = state(s);
-  const w = writer().u8(Math.min(255, st.giveups)).u8(Number(s.ch.expertJob || 0)).u32(st.machineLevel).u32(Math.max(0, st.endurance))
-    .u8(Math.min(255, st.recipes.length));
+  const w = writer().u8(Math.min(255, st.giveups)).u8(Number(s.ch.expertJob || 0));
+  if (Number(s.ch.expertJob) !== 1) w.u32(st.machineLevel).u32(Math.max(0, st.endurance));
+  w.u8(Math.min(255, st.recipes.length));
   for (const id of st.recipes.slice(0, 255)) w.u32(id);
   s.notify(219, w);
 }
@@ -61,6 +62,176 @@ function setJob(s, job) {
   return '副职业已设为 ' + s.ch.expertJob;
 }
 
+// Only the ch12 enchanter path. Generic COMPOUND must not accept professional-only recipes.
+function enchanterRules(id) {
+  const t = require('pvftext');
+  const rules = t.tokens('character/expertjob/enchanter.exj');
+  function section(tokens, name) {
+    const a = tokens.indexOf('[' + name + ']'), b = tokens.indexOf('[/' + name + ']');
+    if (a < 0 || b < a || tokens.lastIndexOf('[' + name + ']') !== a) throw Error('invalid section');
+    return tokens.slice(a + 1, b);
+  }
+  function nums(arr) {
+    return arr.map(x => {
+      if (!/^-?\d+$/.test(x) || !Number.isSafeInteger(Number(x))) throw Error('invalid number');
+      return Number(x);
+    });
+  }
+  const records = nums(section(rules, 'items'));
+  if (records.length % 4) return null;
+  let ref = 0, target = 0;
+  for (let j = 0; j < records.length; j += 4) {
+    if (records[j+1] !== id) continue;
+    if (target) return null;
+    ref = records[j+2]; target = records[j+3];
+  }
+  if (!(ref > 0 && target > 0)) return null;
+  const exp = section(rules, 'expertness exp'), limits = [];
+  if (!exp.length || exp.length % 3) return null;
+  for (let j = 0; j < exp.length; j += 3) {
+    const bound = nums([exp[j]])[0];
+    if (bound < 0 || (j && bound <= limits[limits.length-1])) return null;
+    limits.push(bound);
+  }
+  const rates = nums(section(rules, 'compound rate'));
+  if (!rates.length || rates.length % 4 || target > limits.length) return null;
+  const table = [];
+  for (let j = 0; j < rates.length; j += 4) {
+    const [diff, chance, low, high] = rates.slice(j,j+4);
+    if ((j && diff <= rates[j-4]) || chance < 0 || chance > 100 || low < 0 || high < low) return null;
+    table.push({diff, chance, low, high});
+  }
+  const tok = t.itemTokens(id), ti = tok.indexOf('[stackable type]');
+  if (ti < 0 || tok[ti+1] !== '`[recipe]`') return null;
+  const raw = nums(section(tok, 'int data'));
+  let at = 0;
+  function pairs() {
+    const n = raw[at++], out = [];
+    if (!(n > 0 && n <= (raw.length - at) / 2)) throw Error('invalid count');
+    for (let j = 0; j < n; j++) {
+      const itemId = raw[at++], count = raw[at++];
+      if (itemId <= 0 || count <= 0 || count > 2147483647) throw Error('invalid pair');
+      out.push({itemId, count});
+    }
+    return out;
+  }
+  const materials = pairs(), products = pairs(), skills = pairs();
+  if (at + 1 !== raw.length || raw[at] !== 2 || products.length !== 1 ||
+      skills.length !== 1 || skills[0].itemId !== 191 || skills[0].count !== 1) return null;
+  for (const p of materials.concat(products)) {
+    if (!inv().itemDef(p.itemId) || inv().isEquipment(p.itemId)) return null;
+  }
+  const output = products[0].itemId;
+  if (output !== ref) {
+    const bead = t.itemTokens(output), ci = bead.indexOf('[monster card id]');
+    if (ci < 0 || Number(bead[ci+1]) !== ref || !materials.some(m => m.itemId === ref && m.count === 1)) return null;
+  }
+  // A12 ReadExpertRecipe consumes the materials list from int data exactly once.
+  // Separate [bead item] is not another material list in that implementation.
+  return {limits, table, target, materials, products};
+}
+
+function enchanterLevel(r, xp) {
+  const i = r.limits.findIndex(x => x >= xp);
+  return i < 0 ? r.limits.length : i + 1;
+}
+
+function enchanterAction(s, id, slot, count) {
+  const ch = s.ch, I = inv(), learnBook = slot !== null;
+  const failed = {ok:false, error:21};
+  if (!ch || s.closed || Number(ch.expertJob) !== 1 || P.inDungeon(s)) return failed;
+  const r = enchanterRules(id);
+  if (!r) return failed;
+  const xp = Number(ch.expertExp || 0), cap = r.limits[r.limits.length-1];
+  if (!Number.isInteger(xp) || xp < 0 || xp > cap) return failed;
+  const level = enchanterLevel(r, xp), diff = r.target - level;
+  const skill = ch.skills.get(0,191);
+  if (diff > 2 || !skill || !(skill.level >= 1)) return failed;
+  const st = state(s);
+  if (st.recipes.includes(id) === learnBook) return failed;
+  if (learnBook) {
+    const row = ch.items.get(I.SPACE.BAG, slot);
+    if (slot < 3 || !row || row.itemId !== id || I.isExpired(row) || I.isLocked(row) ||
+        !(row.count >= 1) || st.recipes.length >= 255) return failed;
+    const prev = ch.kv.get('expert', null), snap = I.snapshot(s);
+    let saved = false;
+    try {
+      if (!I.takeFrom(s, I.SPACE.BAG, slot, 1) || s.closed || !s.ch || Number(s.ch.id) !== Number(ch.id)) throw Error('stale book');
+      st.recipes.push(id);
+      save(s,st);
+      saved = true;
+      return {ok:true, slot};
+    } finally {
+      if (!saved) {
+        snap.restore();
+        if (prev != null) ch.kv.set('expert',prev);
+      }
+    }
+  }
+  if (!Number.isInteger(count) || count < 1 || count > 255) return failed;
+  const need = new Map();
+  for (const m of r.materials) {
+    const n = (need.get(m.itemId) || 0) + m.count * count;
+    if (n > 2147483647) return failed;
+    need.set(m.itemId, n);
+  }
+  const consumed = [];
+  for (const row of ch.items.where(I.SPACE.BAG)) {
+    const left = need.get(row.itemId);
+    if (!left || row.slot < 3 || I.isLocked(row) || I.isExpired(row) || !(row.count > 0)) continue;
+    const n = Math.min(left, Number(row.count));
+    consumed.push({space:I.SPACE.BAG,slot:row.slot,count:n,itemId:row.itemId,original:Number(row.count)});
+    need.set(row.itemId, left - n);
+  }
+  if (consumed.length > 255 || Array.from(need.values()).some(x => x !== 0)) return failed;
+  const product = r.products[0], maxQty = product.count * count;
+  if (maxQty > 2147483647) return failed;
+  const rate = r.table.find(t => t.diff >= diff) || r.table[r.table.length-1];
+  const snap = I.snapshot(s), oldLevel = ch.expertLevel, oldSkill = {level:skill.level,slot:skill.slot};
+  let committed = false, skillChanged = false;
+  try {
+    for (const c of consumed) {
+      const row = ch.items.get(c.space,c.slot);
+      if (!row || row.itemId !== c.itemId || Number(row.count) !== c.original ||
+          I.isExpired(row) || I.isLocked(row) || !I.takeFrom(s,c.space,c.slot,c.count)) return failed;
+    }
+    if (!I.canStore(s,[{itemId:product.itemId,count:maxQty}])) return {ok:false,error:4};
+    let successes = 0, nextXp = xp;
+    for (let n = 0; n < count; n++) {
+      if (Math.floor(Math.random()*100) >= rate.chance) continue;
+      successes++;
+      nextXp = Math.min(cap,nextXp + rate.low + Math.floor(Math.random()*(rate.high-rate.low+1)));
+    }
+    const value = successes * product.count;
+    const delivered = value ? I.storeTracked(s,[{itemId:product.itemId,count:value}]) : [];
+    if (!delivered || delivered.some(x => x.itemId !== product.itemId || I.isLocked(x.row)) ||
+        delivered.reduce((a,x) => a + x.count,0) !== value) return {ok:false,error:4};
+    const nextLevel = enchanterLevel(r,nextXp);
+    if (nextLevel !== level) {
+      skillChanged = true;
+      ch.skills.put([0,191],{level:nextLevel,slot:oldSkill.slot});
+    }
+    ch.expertLevel = nextLevel;
+    ch.expertExp = nextXp;
+    if (s.closed || !s.ch || Number(s.ch.id) !== Number(ch.id)) return failed;
+    committed = true;
+    return {ok:true, enchanter:true, consumed, delivered, products:r.products, successes, failures:count-successes};
+  } finally {
+    if (!committed) {
+      snap.restore();
+      ch.expertLevel = oldLevel;
+      ch.expertExp = xp;
+      if (skillChanged) ch.skills.put([0,191],oldSkill);
+    }
+  }
+}
+
+function safeEnchanter(s, id, slot, count) {
+  try { return enchanterAction(s,id,slot,count); }
+  catch (_) { return {ok:false,error:21}; }
+}
+
+
 /**
  * 270 学配方：u32 配方编号 + u16 槽位。城镇共享特效道具（A12：TownEffect && [shared effect] 1）也走 270：扣 1 个并向同区域发 0:233。
  * @returns {{ok:boolean, slot?:number, effect?:boolean}}
@@ -68,8 +239,8 @@ function setJob(s, job) {
 function learn(s, recipeId, slot) {
   const I = inv();
   if (!s.ch || P.inDungeon(s)) return { ok: false };
-  const row = I.liveRow(s, I.SPACE.BAG, slot);
-  if (!row || row.itemId !== recipeId) return { ok: false };
+  const row = Number(s.ch.expertJob) === 1 ? s.ch.items.get(I.SPACE.BAG,slot) : I.liveRow(s, I.SPACE.BAG, slot);
+  if (!row || row.itemId !== recipeId || I.isExpired(row)) return { ok: false };
   const t = require('pvftext');
   const toks = t.itemTokens(recipeId);
   const se = toks.indexOf('[shared effect]');
@@ -78,6 +249,7 @@ function learn(s, recipeId, slot) {
     require('town').sendToArea(s, 233, writer().u16(P.actorId(s.ch.id)).u32(recipeId), true);
     return { ok: true, slot, effect: true };
   }
+  if (Number(s.ch.expertJob) === 1) return safeEnchanter(s, recipeId, slot, 1);
   if (!s.ch.expertJob || !require('compound').recipe(recipeId)) return { ok: false };
   const st = state(s);
   if (st.recipes.indexOf(recipeId) >= 0) return { ok: false };
@@ -94,6 +266,7 @@ function learn(s, recipeId, slot) {
 function produce(s, recipeId, count) {
   const I = inv();
   if (!s.ch || P.inDungeon(s) || !s.ch.expertJob || !(count > 0)) return { ok: false, error: 21 };
+  if (Number(s.ch.expertJob) === 1) return safeEnchanter(s, recipeId, null, count);
   const st = state(s);
   const r = require('compound').recipe(recipeId);
   if (!r || st.recipes.indexOf(recipeId) < 0) return { ok: false, error: 21 };

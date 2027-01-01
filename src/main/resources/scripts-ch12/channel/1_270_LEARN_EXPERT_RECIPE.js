@@ -9,8 +9,16 @@
 
 function handle(s, pkt) {
   pkt = require('proto').a12Decrypt(pkt);
-  if (!s.ch) return;
+  if (!s.ch || s.closed) return;
+  const enchanter = Number(s.ch.expertJob) === 1;
+  if (enchanter && ![16,6].includes(pkt.remaining())) {
+    s.reply(270,writer().u8(0).u8(1)); return;
+  }
   const recipeId = pkt.u32(), slot = pkt.u16();
+  if (enchanter) {
+    if (slot < 3) { s.reply(270,writer().u8(0).u8(1)); return; }
+    while (pkt.remaining()) if (pkt.u8() !== 0) { s.reply(270,writer().u8(0).u8(1)); return; }
+  }
   const ex = require('expert');
   const r = ex.learn(s, recipeId, slot);
   if (!r.ok) { s.reply(270, writer().u8(0).u8(1)); return; }
