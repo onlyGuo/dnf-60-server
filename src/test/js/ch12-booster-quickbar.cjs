@@ -76,7 +76,7 @@ function run(slot,itemId,mode,expectRefresh) {
     return rows;
   };
   const delta=decode(packets[1][1]);
-  if(cmd===29&&!bag.has(slot))assert.ok(!delta.has(slot));
+  if(!bag.has(slot))assert.ok(!delta.has(slot));
   if(mode==='gold')assert.equal(delta.get(0).qty,100);
   if(!expectRefresh)return;
   const full=decode(packets[2][1]);
@@ -89,4 +89,4 @@ function run(slot,itemId,mode,expectRefresh) {
 
 for(const slot of [3,4,5,6,7,8,41]) for(const id of [2680773,2680774,2680775,2680776,1001])
   for(const mode of ['last','stack','fail','reuse'])
-    run(slot,id,mode,slot<=8&&id!==1001&&['last','reuse'].includes(mode));
+    run(slot,id,mode,['last','reuse'].includes(mode));

@@ -230,7 +230,7 @@ function sendClear(s) {
 
   // 免费卡预先放进背包（C#）
   const free = d.cards.free;
-  let freeSlot = 0, freeTotal = free.count, freeDur = 0, freeSeal = 0;
+  let freeSlot = 0, freeTotal = free.count, freeDur = 0;
   const freeEquip = free.itemId > 0 && inv.isEquipment(free.itemId);
   if (free.itemId === 0) {
     inv.addGold(s, Math.max(0, free.count));
@@ -241,7 +241,6 @@ function sendClear(s) {
       freeSlot = row.slot;
       freeTotal = freeEquip ? 0 : row.count;
       freeDur = freeEquip ? row.durability : 0;
-      freeSeal = row.seal ? 1 : 0;
     } else {
       // No slot was written. Keep bonus gold, but never send a phantom item
       // in 0:35 or show it on the party table.
@@ -260,12 +259,13 @@ function sendClear(s) {
   //   无前导 u8（sub_36C464A 是 isInDungeon 判断，不读包；cls=0 分发器也不剥字节）！
   //   u32 baseExp(v49) + u32 rankExp(v48) + u32 partyExp(v59=0) + u32 avatarExp(v58=0) + u8 eventType(v69=0)
   //   + 9×u32 (v62, v61, v57, v47, v60, v56, v55, v54, v50)
-  //   + u8 itemCount + N×(u16 slot, u32 itemId, u32 count, u16 dur, u8 upg, u16 sealed)
+  //   + u8 itemCount + N×(u16 slot, u32 itemId, u32 count, u16 dur, u8 amplifyType, u16 amplifyValue)
+  //   （无封装字节：sub_43B5D0 调 sub_629790 时硬编码 a8=1，按 PVF [sealing]/[sealing trade] 自动置封装；实际封装位由 0:13/0:14 同步）
   //   + 4×freeCard + u32 goldCardCost + 4×goldCard + 4×pcroomCard + u32 clearMs + u8 v66(0)
   const w = writer().u32(baseExp).u32(rankExp).u32(0).u32(0).u8(0);
   for (let i = 0; i < 9; i++) w.u32(0);
   if (free.itemId > 0) {
-    w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(freeSeal);
+    w.u8(1).u16(freeSlot).u32(free.itemId).u32(freeEquip ? 0 : freeTotal).u16(freeEquip ? freeDur : 0).u8(0).u16(0);
   } else {
     w.u8(0);
   }

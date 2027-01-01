@@ -1495,10 +1495,10 @@ function enter(s, dungeonId, difficulty, mode, checked) {
   }
   if (!tutorial && !isTower && !isAltar) {
     if (!questMaze) applyMapMonsterLevels(inst, def);
-    // Java 选图实例会忽略 .map 的 [ai character]；补齐后任务怪(21400 罗特斯的傀儡)才真正进场。
+    applyDungeonChampions(inst, def, diff);
+    // 放在精英怪筛选之后，避免随机精英晋升覆盖刚注入的敌方 APC role；Java 选图实例会忽略 .map 的 [ai character]。
     const injected = injectEnemyAiCharacters(inst);
     if (injected > 0) log.info('补齐敌方 APC dungeon=' + dungeonId + ' mapAiCharacters=' + injected);
-    applyDungeonChampions(inst, def, diff);
   }
   if (checked && checked.stamp !== party.stamp(party.of(s))) {
     s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(8));

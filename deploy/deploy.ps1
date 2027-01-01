@@ -25,6 +25,26 @@ if (-not $SkipBuild) {
     if (-not (Test-Path (Join-Path $root "launcher\dist\DNFLauncher.exe"))) { throw "launcher\dist is empty; run launcher\build.cmd first" }
 }
 
+Step "Refresh client patch manifests"
+foreach ($patchDir in @("client-patch", "client-patch-ch12")) {
+    $mk = Join-Path $root "$patchDir\make-manifest.ps1"
+    if (-not (Test-Path $mk)) { throw "Missing $mk" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $mk
+    if ($LASTEXITCODE -ne 0) { throw "make-manifest.ps1 failed for $patchDir" }
+    $mfPath = Join-Path $root "$patchDir\manifest.json"
+    $mf = [IO.File]::ReadAllText($mfPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    foreach ($f in $mf.files) {
+        $fp = Join-Path (Join-Path $root $patchDir) $f.path
+        if (-not (Test-Path $fp)) { throw "Missing patch file: $patchDir/$($f.path)" }
+        $len = (Get-Item $fp).Length
+        $hash = (Get-FileHash -Algorithm SHA256 $fp).Hash.ToLower()
+        if ($len -ne $f.size -or $hash -ne $f.sha256) {
+            throw "Manifest mismatch after refresh: $patchDir/$($f.path) (actual $len/$hash vs manifest $($f.size)/$($f.sha256))"
+        }
+    }
+    Write-Host ("    OK: {0}/manifest.json ({1} files)" -f $patchDir, $mf.files.Count) -ForegroundColor Green
+}
+
 Step "Stage build context"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force "$stage\webui", "$stage\web-client", "$stage\launcher" | Out-Null

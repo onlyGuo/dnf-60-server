@@ -12,19 +12,19 @@ function handle(s, pkt) {
   if (!s.ch) return;
   const inv = require('inventory');
   const slot = pkt.u16();
-  // Remember the source before the reward can reuse the same shortcut.
-  const quick = slot >= inv.SLOTS.QUICK_START && slot <= inv.SLOTS.QUICK_END;
-  const source = quick && s.ch.items.get(inv.SPACE.BAG, slot);
-  const refreshAP = source && [2680773,2680774,2680775,2680776].includes(Number(source.itemId));
   const r = require('lottery').openBooster(s, slot);
   if (!r.ok) { s.reply(170, writer().u8(0).u8(r.error)); return; }
   const w = writer().u8(1).u16(slot).u32(r.remaining).u16(r.rewards.length);
   for (const x of r.rewards) w.u32(x.itemId).u32(x.count);
   s.reply(170, w);
   const rows = r.entries.filter(e => e.row).map(e => e.row);
-  rows.push(inv.liveRow(s, inv.SPACE.BAG, slot) || { slot, itemId: 0, count: 0 });
+  // Empty slot deltas with itemId=0 can leave the booster icon stuck (or flash a coin)
+  // in A12, whether opened from the quickbar or the bag. Omit the emptied slot from 0:14
+  // and refresh tab 0 with 0:13 + 0:270 whenever the source slot is depleted.
+  const currentSlot = inv.liveRow(s, inv.SPACE.BAG, slot);
+  if (currentSlot) rows.push(currentSlot);
   inv.sendChanged(s, rows, r.entries.some(e => e.itemId === 0));
-  if (refreshAP && r.remaining === 0) {
+  if (r.remaining === 0 || !currentSlot) {
     // Success has already been settled. Refresh only tab 0. Do not run the
     // expiry/normalization side effects of sendFull or retry the grant.
     try {
@@ -36,7 +36,7 @@ function handle(s, pkt) {
       s.notify(require('proto').S2C.ITEM_LIST,list);
       inv.sendLockList(s);
     } catch (e) {
-      log.error('AP quickbar refresh failed after completed opening',e);
+      log.error('Booster bag refresh failed after completed opening',e);
     }
   }
 }
