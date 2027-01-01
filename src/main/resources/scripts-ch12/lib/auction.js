@@ -209,31 +209,90 @@ function ensureTimer() {
  * 搜索（196 按物品编号 / 197 按条件），回 1:196。
  * 196：u32 偏移 + u8 最低强化 + u8 最高强化 + u8 编号数(1..20) + u16 分类 + N×u32 物品。
  * 197：u32 偏移 + u16 分类 + u8 稀有度(6 = 不限) + u8 最低强化 + u8 最高强化 + u8 最低等级 + u8 最高等级。
- * 分类过滤需要 A12 auction 分类表，本服未实现（视为不限，未在 DNF_test.exe 实测）。每页 60 条。
- * @param {Session} s
- * @param {{offset:number, minUp:number, maxUp:number, items?:number[], rarity?:number, minLevel?:number, maxLevel?:number}} q
- * @returns {number} 总数
+ * 先按 A12 类别与原有条件过滤，再统计和分页。只改变查询，不触及拍卖结算。
  */
+let auctionIndex;
+function readCategories() {
+  if (auctionIndex) return auctionIndex;
+  const all = String(pvf.text('etc/iteminfo.dat') || '');
+  // ch12 的末字段是拍卖分类号。名字可能包含空格、空字符串或换行。
+  // 兼容参考表的 13 列和天界玫瑰的 14 列结构。只在完整读完后启用索引。
+  const rows = all.replace(/^\uFEFF/, '').replace(/\x60[^\x60]*\x60/g, 'Q').split(/\r?\n/);
+  const map = new Map();
+  for (const line of rows) {
+    const a = line.trim();
+    if (!a || a.startsWith('//')) continue;
+    if (!/^\d+(?:[ \t]+-?\d+){9,10}[ \t]+Q[ \t]+Q[ \t]+\d+$/.test(a)) throw Error('A12 拍卖目录行格式不符');
+    const parts = a.split(/[ \t]+/);
+    const id = Number(parts[0]), cat = Number(parts[parts.length-1]);
+    if (!id || id>4294967295 || cat>65535 || (map.has(id) && map.get(id)!==cat)) throw Error('A12 拍卖目录编号冲突');
+    map.set(id,cat);
+  }
+  if (!map.size) throw Error('A12 拍卖目录为空');
+  auctionIndex = map;
+  return map;
+}
+
+// A12 上级菜单区间使用开区间。当前资源表的五位叶类按原值匹配。
+const auctionEnd = new Map([[0,56],[51,55],[61,108],[111,116],[121,130],[1000,1006],[10000,10001]]);
+for (const k of [1,11,21,31,41,62,71,81,91,101,131]) auctionEnd.set(k,k+6);
+for (const k of [140,250,350,450,550,750]) {
+  auctionEnd.set(k,k+98);
+  for (const d of [1,16,31,46,61,76,87]) auctionEnd.set(k+d,k+d+10);
+}
+function categoryMatch(want, actual) {
+  if (actual == null) return false;
+  const end = auctionEnd.get(want);
+  return end == null ? want === actual : want < actual && actual < end;
+}
 function search(s, q) {
+  const byId = !!(q.items && q.items.length);
+  const code = q.category;
+  const all = code == null || code === 65535 || code === 10002 || (byId && code === 0);
+  let index;
+  if (!all) {
+    try { index = readCategories(); }
+    catch (err) {
+      log.warn('A12 拍卖目录不可读，本次分类查询取消');
+      s.reply(C().AUCTION_SEARCH_BY_ITEM_KEY,writer().u8(0).u8(151));
+      return 0;
+    }
+  }
   let sql = 'SELECT ' + COLS + ' FROM auctions WHERE state = 0 AND deadline > ? AND upgrade BETWEEN ? AND ?';
   const args = [server.unix, q.minUp || 0, q.maxUp == null ? 31 : q.maxUp];
-  if (q.items && q.items.length) {
+  if (byId) {
     sql += ' AND item_id IN (' + q.items.map(() => '?').join(',') + ')';
-    for (const i of q.items) args.push(i);
+    for (const id of q.items) args.push(id);
   }
-  let rows = db.query(sql + ' ORDER BY id LIMIT 10000', ...args);
-  if (!q.items) {
-    rows = rows.filter(a => {
-      const d = pvf.items.get(Number(a.item_id));
-      if (!d) return false;
-      if (q.rarity != null && q.rarity !== 6 && d.rarity !== q.rarity) return false;
-      if ((q.minLevel || q.maxLevel) && (d.minLevel < (q.minLevel || 0) || d.minLevel > (q.maxLevel || 255))) return false;
-      return true;
-    });
+  const page = [], offset = q.offset || 0;
+  let cursor = 0, total = 0;
+  const pass = new Map();
+  function match(id) {
+    if (!all && !categoryMatch(code, index.get(id))) return false;
+    if (byId) return true;
+    const d = pvf.items.get(id);
+    if (!d || (q.rarity != null && q.rarity !== 6 && d.rarity !== q.rarity)) return false;
+    if ((q.minLevel || q.maxLevel) && (d.minLevel < (q.minLevel || 0) || d.minLevel > (q.maxLevel || 255))) return false;
+    return true;
   }
-  const total = rows.length;
-  const page = rows.slice(Math.min(q.offset || 0, total), Math.min((q.offset || 0) + 60, total));
-  s.reply(C().AUCTION_SEARCH_BY_ITEM_KEY, rowsBody('search', page, total));
+  // 每批只读 512 条；取首批时固定最高序号，防止新挂单使翻页扫描无界。
+  const bound = db.queryOne('SELECT MAX(id) AS top_id FROM auctions WHERE state = 0 AND deadline > ?', args[0]);
+  const top = bound && Number(bound.top_id);
+  while (cursor < top) {
+    const batch = db.query(sql+' AND id > ? AND id <= ? ORDER BY id LIMIT 512', ...args, cursor, top);
+    for (const row of batch) {
+      const id = Number(row.item_id);
+      if (!pass.has(id)) pass.set(id, match(id));
+      if (!pass.get(id)) continue;
+      if (total >= offset && page.length < 60) page.push(row);
+      total++;
+    }
+    if (batch.length < 512) break;
+    const last = Number(batch[batch.length-1].id);
+    if (!(last > cursor)) throw Error('拍卖分页位置异常');
+    cursor = last;
+  }
+  s.reply(C().AUCTION_SEARCH_BY_ITEM_KEY, rowsBody('search',page,total));
   return total;
 }
 
