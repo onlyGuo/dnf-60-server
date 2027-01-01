@@ -1,0 +1,15 @@
+'use strict';
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const ctx=vm.createContext({});
+vm.runInContext(fs.readFileSync(__dirname+'/../../main/resources/scripts-ch12/bridge/0x09_CHANNEL_SCRIPT.js','utf8'),ctx);
+const cfg={serverGroup:1,channels:[11,12,21,31,99,80].map(id=>({id,running:id!==80}))};
+const areas=['granfloris','sky_catle','behemoth'];
+const rows=areas.map((a,i)=>['[dungeon]','`['+a+']`','<4::channel_info_dname_'+(i+1)+'>',3+i,'[/dungeon]'].join('\n'));
+const names=[11,12,21,31].map((n,i)=>(i+100)+' <4::channel_info_cname_'+n+'> 0 `['+areas[Math.max(0,i-1)]+']` 5 // comment');
+const source=[...rows,'[server]','2','0 <4::channel_info_cname_11> 0 `[behemoth]`','[/server]','[server]','1',...names,'[/server]'].join('\r\n');
+const t=ctx.channelText(cfg,source);
+for(const [n,a] of [[11,0],[12,0],[21,1],[31,2],[99,0]])assert.ok(t.includes(n+' <4::channel_info_cname_'+n+'> 0 `['+areas[a]+']`'));
+assert.ok(!t.includes('cname_80')&&!t.includes('`elven`'));
+assert.equal(t.split('[server]').length,2);
+assert.ok(ctx.channelText(cfg,'').includes('`[granfloris]`'));
+console.log('channel tags, name keys, group, running state and fallback passed');
