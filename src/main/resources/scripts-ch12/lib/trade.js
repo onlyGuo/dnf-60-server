@@ -113,15 +113,17 @@ function reject(s, actor) {
 
 /**
  * REQ_PEER / RES_PEER 中 type 1（交易）的处理与回包（A12 Handle_PEER）。合并：10/11 号脚本中
- * `if (require('trade').handlePeer(s, pkt)) return;`。请求：u16 actor + u8 type + u32 参数（RES_PEER 拒绝时 [7] = 0x83）。
+ * `if (require('trade').handlePeer(s, pkt, cmd)) return;`。请求：u16 actor + u8 type + u32 参数（RES_PEER 拒绝时 [7] = 0x83）。
  * 回包：成功 1:10 {1}；1:11 接受 {1, u16 actor, u8 1, u8 0}；拒绝 {0, 0, 1}；失败 {0, 错误, 1}。
  * @param {Session} s
  * @param {PacketReader} pkt
+ * @param {number} cmd 外层命令号，解码后的 PacketReader 不保留该值
  * @returns {boolean} 是否交易类型
  */
-function handlePeer(s, pkt) {
+function handlePeer(s, pkt, cmd) {
   if (pkt.length() < 3 || pkt.peek(2) !== 1) return false;
-  const cmd = pkt.id();
+  // Decoded payload readers do not retain the outer command ID.
+  if (cmd !== 10 && cmd !== 11) return false;
   const actor = pkt.peek(0) | (pkt.peek(1) << 8);
   const arg = (pkt.peek(3) | (pkt.peek(4) << 8) | (pkt.peek(5) << 16) | (pkt.peek(6) << 24)) >>> 0;
   const rejected = cmd === S().C2S.RES_PEER && pkt.peek(7) === 0x83;

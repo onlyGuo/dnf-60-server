@@ -104,8 +104,8 @@ function buy(s, itemId, count, shopId) {
 }
 
 /**
- * 1:21 购买成功回包（C# SC_BUY_ITEM，DNF_test.exe 0x413651）：u8 1 + u32 金币 + u32 决斗胜点 + u32 0 + u32 点券 + u16 槽位 + u32 物品
- * + u32 该格数量（装备为品级种子）+ u8 增幅类型 + u16 增幅数值 + u32 0xFFFFFFFF + u32 0。决斗胜点写当前值（A12：0 不是“不变”标记，写 0 会清零）。
+ * 1:21 购买成功回包（A12）：u8 1 + u32 金币 + u32 决斗胜点 + u32 0 + u32 点券 + u16 槽位 + u32 物品
+ * + u32 该格数量（装备为品级种子）+ u8 增幅类型 + u16 增幅数值 + u32 期限 + u32 材料编号 + u32 材料余量。决斗胜点写当前值（A12：0 不是“不变”标记，写 0 会清零）。
  * @param {Session} s
  * @param {ItemRow|Object|null} row
  * @returns {PacketWriter}
@@ -116,6 +116,7 @@ function buyReply(s, row) {
   return writer().u8(1).u32(I.gold(s)).u32(Math.max(0, Number(s.ch.winPoint || 0))).u32(0)
     .u32(Math.max(0, Math.min(I.LIMIT.CERA, Number(s.account.cera || 0))))
     .u16(r.slot).u32(r.itemId || 0).u32(r.itemId ? I.wireCount(r) : 0).u8(r.amplifyType || 0).u16(r.amplifyValue || 0)
+    .u32(0) // 普通商店购买的物品无期限。材料变化另由 0:14 同步。
     .u32(0xFFFFFFFF).u32(0);
 }
 
