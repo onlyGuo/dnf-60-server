@@ -1421,6 +1421,7 @@ function enter(s, dungeonId, difficulty, mode) {
       s.notify(N.START_MAP, startRoomBody);
     }
   }
+  if (start) require('shop').enterSecret(s,d);
   if (!tutorial && dungeonId > 0 && dungeonId < 10000 && !ch.dungeons.has(dungeonId)) {
     ch.dungeons.put([dungeonId], { maxDifficulty: 0 });
   }
@@ -1431,7 +1432,7 @@ function enter(s, dungeonId, difficulty, mode) {
       dungeonId, difficulty: diff, mode: mode | 0, tutorial, hostSlot: d.hostSlot, actors: actors || [],
       basisLevel: inst.basisLevel, expMult: inst.expIncreasingPoint, partyId: d.partyId,
       info: bytesToArray(info.toBytes()), room: startRoomBody ? bytesToArray(startRoomBody.toBytes()) : null,
-      usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
+      secretPlan: d.secretPlan || null, usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
     });
   }
   log.info('进入副本', dungeonId, '难度', diff, '房间数', inst.rooms.length, 'Boss', inst.bossX, inst.bossY, followers.length ? '队员 ' + followers.length : '');
@@ -1510,6 +1511,7 @@ function followEnter(s, leaderSid, o) {
   if (o.room) {
     followerRoomFatigue(s, o.room[0], o.room[1]);
     s.notify(N.START_MAP, o.room);
+    require('shop').enterSecret(s,d,o.secretPlan || null);
   }
   sendStatsHideWeakness(s);
 }

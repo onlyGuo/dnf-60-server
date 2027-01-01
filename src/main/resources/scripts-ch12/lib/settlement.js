@@ -274,6 +274,8 @@ function sendClear(s) {
     'len=' + (d.lastResultLen || 0), 'hex=' + (d.lastResultHex || ''),
     '经验', baseExp, '+', rankExp, '免费卡', free.itemId, 'x', free.count, '黄金卡', gold.itemId, '费用', cost);
 
+  // 共享翻牌会在各队员的 0:35 实际送达后分别打开商店。
+  if (!d.cardTableKey) require('shop').openSecret(s, d);
   // 通关记录 + 难度解锁（持久化到 character_dungeons）
   const rec = dungeon.recordClear(ch, d.dungeonId, d.difficulty, rank, clearMs);
   if (rec.unlocked) {
