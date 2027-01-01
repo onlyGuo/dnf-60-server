@@ -29,11 +29,11 @@ function averagePrice(itemId, upgrade) {
   return r && r.a != null ? Math.floor(Number(r.a)) >>> 0 : 0;
 }
 
-/** 物品块（A12 WriteAuctionItem）：u8 封印 + u32 物品 + u8 强化 + u32 数量/品级 + u16 耐久 + u32 0 + u8 0 + u16 0 + 4×u32 0。 */
+/** 物品块（A12 WriteAuctionItem）：u8 封印 + u32 物品 + u8 强化 + u32 数量/品级 + u16 耐久 + 21 字节保留字段。物品块总计 33 字节。 */
 function writeItem(w, a) {
   w.u8(Number(a.seal) ? 1 : 0).u32(Number(a.item_id)).u8(Number(a.upgrade))
     .u32(inv().wireCount({ itemId: Number(a.item_id), count: Number(a.count), grade: Number(a.grade) }))
-    .u16(Number(a.durability)).u32(0).u8(0).u16(0).u32(0).u32(0).u32(0).u32(0);
+    .u16(Number(a.durability)).zero(21);
 }
 
 function hoursLeft(a) {
@@ -43,12 +43,15 @@ function hoursLeft(a) {
 
 /**
  * 列表回包（A12 BuildAuctionRows）。
- * 搜索：{1, u32 总数, u16 数, 行…}，行 = u64 id + u32 当前价 + u32 一口价 + u32 0xFFFFFFFF + 21 字节卖家名 + u8 剩余小时 + 物品块 + u32 0。
- * 我的上架：{1, u8 数, 行…}，行 = u64 + u32 + u32 + 13 字节名 + u8 小时 + 物品块。
- * 我的竞拍：{1, u16 数, 行…}，行 = u64 + u32 + u32 + 13 字节名 + u32 最高价 + u32 0 + u8 小时 + 物品块。
+ * 搜索：{1, u8 业务, u32 总数, u16 数, 行…}，行 = u64 id + u32 当前价 + u32 一口价 + u32 0xFFFFFFFF + 21 字节卖家名 + u8 剩余小时 + 物品块 + u32 0。
+ * 我的上架：{1, u8 业务, u8 数, 行…}，行 = u64 + u32 + u32 + 13 字节名 + u8 小时 + 物品块。
+ * 我的竞拍：{1, u8 业务, u16 数, 行…}，行 = u64 + u32 + u32 + 13 字节名 + u32 最高价 + u32 0 + u8 小时 + 物品块。
  */
 function rowsBody(kind, rows, total) {
-  const w = writer().u8(1);
+  // ch12 正常拍卖类型 0。结果行定长，含行数的包头也要携带类型。
+  const width = { search: 79, mine: 63, bids: 71 }[kind];
+  if (!width || rows.length > (kind === 'search' ? 60 : 255)) throw Error('auction rows');
+  const w = writer().u8(1).u8(0);
   if (kind === 'mine') w.u8(rows.length);
   else { if (kind === 'search') w.u32(total); w.u16(rows.length); }
   for (const a of rows) {
@@ -61,6 +64,8 @@ function rowsBody(kind, rows, total) {
     writeItem(w, a);
     if (kind === 'search') w.u32(0);
   }
+  const head = kind === 'search' ? 8 : kind === 'mine' ? 3 : 4;
+  if (w.length() !== head + width * rows.length) throw Error('auction layout');
   return w;
 }
 
@@ -69,12 +74,12 @@ const COLS = 'id, seller_id, seller_name, item_id, count, upgrade, durability, g
 /**
  * 上架（193，A12）：请求 u8 空间 + u8 槽 + u32 物品 + u32 数量 + u32 起拍价 + u32 一口价。
  * 错误：150 价格非法、146 物品不符、144 数量不足、149 不可交易/上架已满 10、145 押金不足。
- * 成功：先写 auctions 再从背包扣物品与押金并立即落库；回 {1} + 0:14（物品格 + 金币）。
+ * 成功：先写 auctions 再从背包扣物品与押金并立即落库；回 {1,0} + 0:14（物品格 + 金币）。
  * @returns {number}
  */
 function register(s, space, slot, itemId, count, bid, buyout) {
   const id = C().AUCTION_REGIST_ITEM;
-  const fail = (e) => { s.reply(id, writer().u8(0).u8(e)); return e; };
+  const fail = (e) => { s.reply(id, writer().u8(0).u8(e).u8(0)); return e; };
   if (!itemId || !(count > 0) || count > 0x7FFFFFFF || !(bid > 0) || !(buyout > 0) || bid >= MAX_PRICE || buyout >= MAX_PRICE || bid > buyout) return fail(150);
   const row = space === 0 ? s.ch.items.get(0, slot) : null;
   if (!row || row.itemId !== itemId || slot < 3) return fail(146);
@@ -93,7 +98,7 @@ function register(s, space, slot, itemId, count, bid, buyout) {
   else { row.count = row.count - count; changed = row; }
   inv().addGold(s, -DEPOSIT);
   s.flush();
-  s.reply(id, writer().u8(1));
+  s.reply(id, writer().u8(1).u8(0));
   inv().sendDelta(s, [changed, { slot: 0, itemId: 0 }]);
   ensureTimer();
   log.info('拍卖上架', itemId, '×', count, '起拍', bid, '一口价', buyout);
@@ -101,14 +106,14 @@ function register(s, space, slot, itemId, count, bid, buyout) {
 }
 
 /**
- * 取消（194）：请求 u64 拍卖 id；只能取消自己的、未到期的。物品与最高出价分别退回（押金不退，A12）。成功回 {1}。错误 151。
+ * 取消（194）：请求 u64 拍卖 id；只能取消自己的、未到期的。物品与最高出价分别退回（押金不退，A12）。成功回 {1,0}。错误 151。
  * @returns {number}
  */
 function cancel(s, auctionId) {
   const id = C().AUCTION_REGIST_CANCEL;
   const a = db.queryOne('SELECT ' + COLS + ' FROM auctions WHERE id = ? AND seller_id = ? AND state = 0 AND deadline > ?', auctionId, s.ch.id, server.unix);
-  if (!a || !close(a, STATE.CANCELLED)) { s.reply(id, writer().u8(0).u8(151)); return 151; }
-  s.reply(id, writer().u8(1));
+  if (!a || !close(a, STATE.CANCELLED)) { s.reply(id, writer().u8(0).u8(151).u8(0)); return 151; }
+  s.reply(id, writer().u8(1).u8(0));
   S().claimMailsNow(s);
   return 0;
 }
@@ -117,12 +122,12 @@ function cancel(s, auctionId) {
  * 竞拍（195）：请求 u32 出价 + u64 拍卖 id。错误：145 金币不足、154 已结束/被抢先、153 自己的拍卖、155 出价不合规
  * （低于起拍价、高于一口价、未超过当前价、非一口价时低于当前价×1.05）。
  * 先在自己存档扣金币，再按 revision 乐观锁更新；失败退回金币。原最高出价者的钱走系统邮件退回；出价 = 一口价时立即成交。
- * 成功回 {1} + 0:14 金币。
+ * 成功回 {1,0} + 0:14 金币。
  * @returns {number}
  */
 function bid(s, amount, auctionId) {
   const id = C().AUCTION_BIDDING;
-  const fail = (e) => { s.reply(id, writer().u8(0).u8(e)); return e; };
+  const fail = (e) => { s.reply(id, writer().u8(0).u8(e).u8(0)); return e; };
   if (!(amount > 0) || amount >= MAX_PRICE) return fail(150);
   if (inv().gold(s) < amount) return fail(145);
   const a = db.queryOne('SELECT ' + COLS + ' FROM auctions WHERE id = ? AND state = 0 AND deadline > ?', auctionId, server.unix);
@@ -140,7 +145,7 @@ function bid(s, amount, auctionId) {
     S().deliverMail(bidder, S().MAIL_SENDERS.AUCTION, '竞拍款退回', { gold: prev, body: '您的出价已被更高出价替代，退还 ' + prev + ' 金币。' });
     S().pokeMails(bidder);
   }
-  s.reply(id, writer().u8(1));
+  s.reply(id, writer().u8(1).u8(0));
   inv().sendDelta(s, [{ slot: 0, itemId: 0 }]);
   if (amount === buyout) {
     const cur = db.queryOne('SELECT ' + COLS + ' FROM auctions WHERE id = ?', auctionId);
@@ -248,13 +253,14 @@ function categoryMatch(want, actual) {
 function search(s, q) {
   const byId = !!(q.items && q.items.length);
   const code = q.category;
-  const all = code == null || code === 65535 || code === 10002 || (byId && code === 0);
+  // A12 的普通物品搜索也会用 0x84de 表示不限分类。
+  const all = code == null || code === 65535 || code === 0x84de || code === 10002 || (byId && code === 0);
   let index;
   if (!all) {
     try { index = readCategories(); }
     catch (err) {
       log.warn('A12 拍卖目录不可读，本次分类查询取消');
-      s.reply(C().AUCTION_SEARCH_BY_ITEM_KEY,writer().u8(0).u8(151));
+      s.reply(C().AUCTION_SEARCH_BY_ITEM_KEY,writer().u8(0).u8(151).u8(0));
       return 0;
     }
   }
@@ -312,9 +318,9 @@ function myBids(s) {
   return rows.length;
 }
 
-/** 均价（192）：请求 u32 物品 + u8 强化；回 {1, u32 均价}。 */
+/** 均价（192）：请求 u32 物品 + u8 强化；回 {1,0, u32 均价}。 */
 function askAverage(s, itemId, upgrade) {
-  s.reply(C().AUCTION_ASK_AVERAGE_PRICE, writer().u8(1).u32(averagePrice(itemId, upgrade)));
+  s.reply(C().AUCTION_ASK_AVERAGE_PRICE, writer().u8(1).u8(0).u32(averagePrice(itemId, upgrade)));
   return 0;
 }
 

@@ -411,14 +411,14 @@ function changeEmotion(s, emotion) {
 
 /**
  * 选角进城后调用（合并：1_4_SELECT_CHARACTER.js 末尾 `require('social').onEnterGame(s)`）：
- * 好友列表 0:56 并通知把我加为好友的在线玩家 0:54；公会 0:139/0:70/1:70；拍卖行开放 0:197 {1}；领取系统邮件。
+ * 好友列表 0:56 并通知把我加为好友的在线玩家 0:54；公会 0:139/0:70/1:70；标记待同步的普通拍卖状态 0:197 {0, 1}；领取系统邮件。
  * @param {Session} s
  */
 function onEnterGame(s) {
   if (!s || !s.ch) return;
   safe(() => require('friends').onEnterGame(s));
   safe(() => require('guild').sync(s));
-  safe(() => s.notify(S2C.AUCTION_SERVICE_STATE, writer().u8(1)));
+  s.data.auctionPendingCid = Number(s.ch.id); // 首次有效城镇坐标后同步普通拍卖状态。
   safe(() => claimMailsNow(s));
   safe(() => require('auction').ensureTimer());
 }

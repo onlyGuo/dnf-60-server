@@ -14,4 +14,9 @@ function handle(s, pkt) {
   const dir = r.remaining() > 0 ? r.u8() : s.ch.direction;
   const speed = r.remaining() >= 2 ? r.u16() : 0;
   require('town').move(s, x, y, dir, speed);
+  // A12 的两个字节依次为业务和开关。每次选角同步一次，避免重复提示。
+  if (s.data.auctionPendingCid === Number(s.ch.id)) {
+    s.notify(require('social').S2C.AUCTION_SERVICE_STATE, writer().u8(0).u8(1));
+    s.data.auctionPendingCid = null;
+  }
 }
