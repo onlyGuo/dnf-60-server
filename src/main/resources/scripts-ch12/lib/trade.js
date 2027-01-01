@@ -113,15 +113,17 @@ function reject(s, actor) {
 
 /**
  * REQ_PEER / RES_PEER 中 type 1（交易）的处理与回包（A12 Handle_PEER）。合并：10/11 号脚本中
- * `if (require('trade').handlePeer(s, pkt)) return;`。请求：u16 actor + u8 type + u32 参数（RES_PEER 拒绝时 [7] = 0x83）。
+ * `if (require('trade').handlePeer(s, pkt, cmd)) return;`。请求：u16 actor + u8 type + u32 参数（RES_PEER 拒绝时 [7] = 0x83）。
  * 回包：成功 1:10 {1}；1:11 接受 {1, u16 actor, u8 1, u8 0}；拒绝 {0, 0, 1}；失败 {0, 错误, 1}。
  * @param {Session} s
  * @param {PacketReader} pkt
+ * @param {number} cmd 外层命令号，解码后的 PacketReader 不保留该值
  * @returns {boolean} 是否交易类型
  */
-function handlePeer(s, pkt) {
+function handlePeer(s, pkt, cmd) {
   if (pkt.length() < 3 || pkt.peek(2) !== 1) return false;
-  const cmd = pkt.id();
+  // Decoded payload readers do not retain the outer command ID.
+  if (cmd !== 10 && cmd !== 11) return false;
   const actor = pkt.peek(0) | (pkt.peek(1) << 8);
   const arg = (pkt.peek(3) | (pkt.peek(4) << 8) | (pkt.peek(5) << 16) | (pkt.peek(6) << 24)) >>> 0;
   const rejected = cmd === S().C2S.RES_PEER && pkt.peek(7) === 0x83;
@@ -197,7 +199,7 @@ function move(s, fromSpace, fromSlot, itemId, amount, toSpace, toSlot) {
     visible = { itemId: 0, info: gold, upgrade: 0, durability: 0 };
   } else if (adding) {
     const row = s.ch.items.get(0, fromSlot);
-    if (fromSlot < 3 || !row || row.itemId !== itemId || amount > row.count || !S().tradable(row)) return { code: 23 };
+    if (fromSlot < 3 || !row || row.itemId !== itemId || amount > row.count || (row.extra && row.extra.length) || !S().tradable(row)) return { code: 23 };
     const equip = inv().isEquipment(itemId);
     if (equip && amount !== 1) return { code: 23 };
     let o = items.find(x => x.slot === fromSlot);
@@ -209,6 +211,7 @@ function move(s, fromSpace, fromSlot, itemId, amount, toSpace, toSlot) {
       while (t < TRADE_SLOT_END && items.some(x => x.tslot === t)) t++;
       if (t === TRADE_SLOT_END) return { code: 4 };
       o = { tslot: t, slot: fromSlot, itemId, count: amount, upgrade: row.upgrade || 0, grade: row.grade || 0, durability: row.durability || 0 };
+      if (equip) o.attrs = equipmentFields(row);
       items.push(o);
     }
     tslot = dest = o.tslot;
@@ -346,19 +349,31 @@ function canReceive(s, removing, incoming) {
   return true;
 }
 
+// Never infer a transferred item's seal from its rarity or current catalog.
+function equipmentFields(r) {
+  return {
+    seal: Number(r.seal || 0), amplifyType: Number(r.amplifyType || 0), amplifyValue: Number(r.amplifyValue || 0),
+    enchantCard: Number(r.enchantCard || 0), expireAt: Number(r.expireAt || 0), durability: Number(r.durability || 0)
+  };
+}
+
 /** 从本角色扣除自己的交易物品与金币，返回托管快照；校验失败返回 null（不修改）。 */
 function takeOwn(s, me) {
   const out = [];
   for (const o of me.items) {
     const r = s.ch.items.get(0, o.slot);
-    if (!r || r.itemId !== o.itemId || r.count < o.count || !S().tradable(r)) return null;
+    if (!r || r.itemId !== o.itemId || r.count < o.count || (r.extra && r.extra.length) || !S().tradable(r)) return null;
+    if (inv().isEquipment(r.itemId)) {
+      const fields = equipmentFields(r);
+      if (!o.attrs || o.count !== 1 || r.count !== 1 || (r.upgrade || 0) !== o.upgrade || (r.grade || 0) !== o.grade ||
+        Object.keys(fields).some(k => fields[k] !== o.attrs[k])) return null;
+    }
   }
   if (me.gold > inv().gold(s)) return null;
   const changed = [];
   for (const o of me.items) {
     const r = s.ch.items.get(0, o.slot);
-    out.push({ tslot: o.tslot, itemId: o.itemId, count: o.count, upgrade: r.upgrade || 0, grade: r.grade || 0, durability: r.durability || 0,
-      seal: r.seal || 0, amplifyType: r.amplifyType || 0, amplifyValue: r.amplifyValue || 0, expireAt: r.expireAt || 0 });
+    out.push(Object.assign({ tslot: o.tslot, itemId: o.itemId, count: o.count, upgrade: r.upgrade || 0, grade: r.grade || 0 }, equipmentFields(r)));
     if (r.count <= o.count) { s.ch.items.remove(0, o.slot); changed.push({ slot: o.slot, itemId: 0, count: 0 }); }
     else { r.count = r.count - o.count; changed.push(r); }
   }
@@ -371,32 +386,58 @@ function giveOwn(s, items, gold, fromName) {
   const map = [];
   if (gold > 0) { inv().addGold(s, gold); map.push([0, 0]); }
   for (const it of items) {
-    const rows = inv().addItems(s, it.itemId, it.count, { upgrade: it.upgrade, grade: it.grade, durability: it.durability || undefined, expireAt: it.expireAt });
+    const rows = inv().isEquipment(it.itemId) ? inv().storeItem(s, it).rows
+      : inv().addItems(s, it.itemId, it.count, { grade: it.grade, expireAt: it.expireAt });
     if (!rows.length) {
-      S().deliverMail(s.ch.id, S().MAIL_SENDERS.TRADE, '交易物品（背包已满）', { itemId: it.itemId, count: it.count, upgrade: it.upgrade, grade: it.grade, body: '来自 ' + fromName });
+      tradeMail(s.ch.id, '交易物品（背包已满）', Object.assign({}, it, { body: '来自 ' + fromName }));
       continue;
-    }
-    for (const r of rows) {
-      if (inv().isEquipment(it.itemId)) { r.seal = it.seal || 0; r.amplifyType = it.amplifyType || 0; r.amplifyValue = it.amplifyValue || 0; }
     }
     map.push([it.tslot, rows[0].slot]);
   }
   return map;
 }
 
-function escrowInsert(tid, fromId, toId, take) {
+// trade_escrow has no seal/durability/enchants. Pair each new row with a short-lived
+// side record in the same db.tx. The leg also disambiguates one-sided gifts.
+function escrowInsert(tid, fromId, toId, take, reverse) {
   const now = server.unix;
-  for (const it of take.items) {
-    db.exec('INSERT INTO trade_escrow (trade_key, from_id, to_id, item_id, count, upgrade, grade, gold, state, created_at) VALUES (?,?,?,?,?,?,?,0,0,?)',
-      tid, fromId, toId, it.itemId, it.count, it.upgrade, it.grade, now);
-  }
-  if (take.gold > 0) {
-    db.exec('INSERT INTO trade_escrow (trade_key, from_id, to_id, item_id, count, gold, state, created_at) VALUES (?,?,?,0,0,?,0,?)', tid, fromId, toId, take.gold, now);
+  const rows = take.items.slice();
+  if (take.gold > 0) rows.push({ gold: take.gold });
+  for (const it of rows) {
+    const id = Number(db.insert('INSERT INTO trade_escrow (trade_key, from_id, to_id, item_id, count, upgrade, grade, gold, state, created_at) VALUES (?,?,?,?,?,?,?,?,0,?)',
+      tid, fromId, toId, it.itemId || 0, it.count || 0, it.upgrade || 0, it.grade || 0, it.gold || 0, now));
+    const meta = { tid, from: fromId, to: toId, item: it.itemId || 0, reverse, fields: equipmentFields(it) };
+    if (!Number.isSafeInteger(id) || id <= 0 ||
+      db.exec('INSERT INTO server_kv (k,v) VALUES (?,?)', 'trade.meta.' + id, JSON.stringify(meta)) !== 1)
+      throw Error('trade escrow metadata');
   }
 }
 
-function escrowMark(tid, fromId, state) {
-  db.exec('UPDATE trade_escrow SET state = ? WHERE trade_key = ? AND from_id = ? AND state = 0', state, tid, fromId);
+function escrowMark(tid, fromId, state, expected) {
+  if (!expected) return;
+  const changed = db.exec('UPDATE trade_escrow SET state = ? WHERE trade_key = ? AND from_id = ? AND state = 0', state, tid, fromId);
+  if (changed !== expected) throw Error('trade escrow already settled or incomplete');
+  db.exec("DELETE sk FROM server_kv sk JOIN trade_escrow t ON sk.k=CONCAT('trade.meta.',t.id) WHERE t.trade_key=? AND t.from_id=? AND t.state=?", tid, fromId, state);
+}
+
+function tradeMail(to, title, m) {
+  if (S().deliverMail(to, S().MAIL_SENDERS.TRADE, title, m) !== 1) throw Error('trade mail');
+}
+
+// Character data lives on its own lane. Never call s.flush() inside db.tx.
+// Restore the local snapshot if a statement failed. A failure after the callback
+// can mean an unknown COMMIT result; do not automatically issue a second credit.
+function exchangeTx(s, action) {
+  const snap = inv().snapshot(s);
+  let finished = false, result;
+  try {
+    db.tx(() => { result = action(); finished = true; return true; });
+  } catch (e) {
+    if (!finished) snap.restore();
+    else log.error('交易提交状态待核，停止自动重试');
+    throw e;
+  }
+  return result;
 }
 
 function doneBody(map) {
@@ -412,9 +453,12 @@ function doneBody(map) {
 function startCommit(s, me, peer, peerS, fromSetState) {
   if (peer.peerVer !== me.ver || me.peerVer !== peer.ver) return 7;
   if (!canReceive(s, me.items, peer.items)) return failBoth(s, me, peerS, 4, fromSetState);
-  const take = takeOwn(s, me);
+  const take = exchangeTx(s, () => {
+    const result = takeOwn(s, me);
+    if (result) escrowInsert(me.tid, s.ch.id, me.peer.cid, result, false);
+    return result;
+  });
   if (!take) return failBoth(s, me, peerS, 1, fromSetState);
-  escrowInsert(me.tid, s.ch.id, me.peer.cid, take);
   s.flush();
   me.state = COMMITTING;
   me.escrow = take;
@@ -451,40 +495,41 @@ function commitPeer(s, tid, items, gold, expectVer, coordVer, coordName) {
   if (!s.ch || !me || me.tid !== tid || me.state !== 3) return bad(1);
   if (me.ver !== expectVer || me.peerVer !== coordVer) return bad(7);
   if (!canReceive(s, me.items, items)) return bad(4);
-  const take = takeOwn(s, me);
+  if (s.ch.id !== me.me.cid) return bad(1);
+  let map;
+  const take = exchangeTx(s, () => {
+    const result = takeOwn(s, me);
+    if (!result) return null;
+    escrowMark(tid, me.peer.cid, 1, items.length + (gold > 0 ? 1 : 0));
+    escrowInsert(tid, s.ch.id, me.peer.cid, result, true);
+    map = giveOwn(s, items, gold, coordName);
+    return result;
+  });
   if (!take) return bad(1);
-  const map = giveOwn(s, items, gold, coordName);
-  escrowMark(tid, me.peer.cid, 1);
-  escrowInsert(tid, s.ch.id, me.peer.cid, take);
   s.flush();
   dropSide(s);
   s.notify(S().S2C.TRADE_DONE, doneBody(map));
   inv().sendFull(s);
-  const ok = coord && server.post(coord.id, 'trade', 'commitFinish', tid, take.items, take.gold, s.ch.name);
+  const ok = coord && server.post(coord.id, 'trade', 'commitFinish', tid, take.items, take.gold, s.ch.name, me.peer.cid, s.ch.id);
   if (!ok) {
-    // 协调者已离线：物品与金币走系统邮件
-    for (const it of take.items) S().deliverMail(me.peer.cid, S().MAIL_SENDERS.TRADE, '交易物品', { itemId: it.itemId, count: it.count, upgrade: it.upgrade, grade: it.grade, body: '来自 ' + s.ch.name });
-    if (take.gold > 0) S().deliverMail(me.peer.cid, S().MAIL_SENDERS.TRADE, '交易金币', { gold: take.gold, body: '来自 ' + s.ch.name });
-    escrowMark(tid, s.ch.id, 1);
+    deliverOffline(tid, s.ch.id, me.peer.cid);
   }
   log.info('交易提交阶段 2 完成', tid);
   return 0;
 }
 
 /** 协调者线程第三阶段：放入对方物品，托管表标记已交付，回 0:18、0:13（以及延迟的 1:26 {1}）。 */
-function commitFinish(s, tid, items, gold, fromName) {
+function commitFinish(s, tid, items, gold, fromName, target, sender) {
   const me = side(s.id);
-  const cid = me && me.tid === tid ? me.me.cid : 0;
-  if (!s.ch || !me || me.tid !== tid || s.ch.id !== cid) {
-    const to = me ? me.me.cid : 0;
-    if (to) {
-      for (const it of items) S().deliverMail(to, S().MAIL_SENDERS.TRADE, '交易物品', { itemId: it.itemId, count: it.count, upgrade: it.upgrade, grade: it.grade, body: '来自 ' + fromName });
-      if (gold > 0) S().deliverMail(to, S().MAIL_SENDERS.TRADE, '交易金币', { gold, body: '来自 ' + fromName });
-    }
+  if (!s.ch || !me || me.tid !== tid || me.state !== COMMITTING || s.ch.id !== me.me.cid ||
+    (target && (target !== me.me.cid || sender !== me.peer.cid))) {
+    if (target && sender) deliverOffline(tid, sender, target);
     return;
   }
-  const map = giveOwn(s, items, gold, fromName);
-  escrowMark(tid, me.peer.cid, 1);
+  const map = exchangeTx(s, () => {
+    escrowMark(tid, me.peer.cid, 1, items.length + (gold > 0 ? 1 : 0));
+    return giveOwn(s, items, gold, fromName);
+  });
   s.flush();
   dropSide(s);
   s.notify(S().S2C.TRADE_DONE, doneBody(map));
@@ -498,8 +543,10 @@ function rollback(s, tid, code) {
   const me = side(s.id);
   if (!me || me.tid !== tid || !me.escrow) { escrowRefundOffline(tid); return; }
   if (s.ch && s.ch.id === me.me.cid) {
-    giveOwn(s, me.escrow.items, me.escrow.gold, '交易退回');
-    escrowMark(tid, s.ch.id, 2);
+    exchangeTx(s, () => {
+      escrowMark(tid, s.ch.id, 2, me.escrow.items.length + (me.escrow.gold > 0 ? 1 : 0));
+      giveOwn(s, me.escrow.items, me.escrow.gold, '交易退回');
+    });
     s.flush();
   } else {
     escrowRefundOffline(tid);
@@ -513,32 +560,44 @@ function rollback(s, tid, code) {
   log.warn('交易回滚', tid, '原因', code);
 }
 
-/** 托管表中仍为 0 的行退回卖方（离线时走邮件）。 */
-function escrowRefundOffline(tid) {
-  const rows = db.query('SELECT id, from_id, item_id, count, upgrade, grade, gold FROM trade_escrow WHERE trade_key = ? AND state = 0', tid);
-  for (const r of rows) {
-    if (db.exec('UPDATE trade_escrow SET state = 2 WHERE id = ? AND state = 0', r.id) !== 1) continue;
-    const g = Number(r.gold || 0);
-    S().deliverMail(Number(r.from_id), S().MAIL_SENDERS.TRADE, '交易退回', Number(r.item_id) > 0
-      ? { itemId: Number(r.item_id), count: Number(r.count), upgrade: Number(r.upgrade), grade: Number(r.grade) } : { gold: g });
-  }
+// Only pending rows may generate mail. Claim, enqueue and remove attribute
+// metadata together. Rows created before this patch retain their old fields.
+function settleOffline(r, delivered, title) {
+  return db.tx(() => {
+    if (db.exec('UPDATE trade_escrow SET state = ? WHERE id = ? AND state = 0', delivered ? 1 : 2, r.id) !== 1) return 0;
+    const key = 'trade.meta.' + r.id, raw = db.queryOne('SELECT v FROM server_kv WHERE k=?', key);
+    const meta = raw ? JSON.parse(String(raw.v)) : null;
+    if (meta && (meta.tid !== r.trade_key || meta.from !== Number(r.from_id) || meta.to !== Number(r.to_id) ||
+      meta.item !== Number(r.item_id) || meta.reverse !== delivered)) throw Error('trade metadata mismatch');
+    const payload = Number(r.item_id) > 0
+      ? Object.assign({ itemId: Number(r.item_id), count: Number(r.count), upgrade: Number(r.upgrade), grade: Number(r.grade) }, meta ? meta.fields : {})
+      : { gold: Number(r.gold) };
+    tradeMail(Number(delivered ? r.to_id : r.from_id), title, payload);
+    if (raw) db.exec('DELETE FROM server_kv WHERE k=?', key);
+    return 1;
+  });
 }
 
-/**
- * 崩溃恢复（可在 server.start 中调用 `require('trade').recoverEscrow(null)`）：超过 5 分钟仍为 0 的托管行，
- * 若同一交易存在反向托管（对方已完成第二阶段）则交给买方，否则退回卖方，均走系统邮件。
- * @returns {number} 处理行数
- */
+function pendingRows(filter, ...args) {
+  return db.query('SELECT id, trade_key, from_id, to_id, item_id, count, upgrade, grade, gold FROM trade_escrow WHERE state = 0 AND ' + filter, ...args);
+}
+
+function deliverOffline(tid, from, to) {
+  for (const r of pendingRows('trade_key = ? AND from_id = ? AND to_id = ?', tid, from, to))
+    settleOffline(r, true, '交易物品');
+}
+
+function escrowRefundOffline(tid) {
+  for (const r of pendingRows('trade_key = ?', tid)) settleOffline(r, false, '交易退回');
+}
+
 function recoverEscrow() {
-  const rows = db.query('SELECT id, trade_key, from_id, to_id, item_id, count, upgrade, grade, gold FROM trade_escrow WHERE state = 0 AND created_at < ?', server.unix - 300);
   let n = 0;
-  for (const r of rows) {
-    const reverse = db.queryOne('SELECT 1 AS x FROM trade_escrow WHERE trade_key = ? AND from_id = ? LIMIT 1', r.trade_key, r.to_id);
-    if (db.exec('UPDATE trade_escrow SET state = ? WHERE id = ? AND state = 0', reverse ? 1 : 2, r.id) !== 1) continue;
-    const to = reverse ? Number(r.to_id) : Number(r.from_id);
-    S().deliverMail(to, S().MAIL_SENDERS.TRADE, reverse ? '交易物品（恢复）' : '交易退回（恢复）', Number(r.item_id) > 0
-      ? { itemId: Number(r.item_id), count: Number(r.count), upgrade: Number(r.upgrade), grade: Number(r.grade) } : { gold: Number(r.gold) });
-    n++;
+  for (const r of pendingRows('created_at < ?', server.unix - 300)) {
+    const meta = db.queryOne('SELECT v FROM server_kv WHERE k=?', 'trade.meta.' + r.id);
+    const reverse = meta ? !!JSON.parse(String(meta.v)).reverse :
+      !!db.queryOne('SELECT 1 AS x FROM trade_escrow WHERE trade_key = ? AND from_id = ? LIMIT 1', r.trade_key, r.to_id);
+    n += settleOffline(r, reverse, reverse ? '交易物品（恢复）' : '交易退回（恢复）');
   }
   if (n) log.warn('交易托管恢复', n, '行');
   return n;

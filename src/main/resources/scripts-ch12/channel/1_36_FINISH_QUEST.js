@@ -17,5 +17,6 @@ function handle(s, pkt) {
   const sel = pkt.remaining() >= 2 ? pkt.i16() : -1;
   const rep = pkt.remaining() >= 2 ? pkt.u16() : 1;
   if (!questId) return;
-  require('quests').complete(s, questId, sel, rep || 1);
+  const result = require('quests').complete(s, questId, sel, rep || 1);
+  if (result && result.ok) require('fatigue').apSpecial(s,'quest',questId);
 }

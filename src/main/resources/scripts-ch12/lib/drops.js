@@ -554,11 +554,44 @@ function questEnemyRewardItems(questId, q) {
   return rules;
 }
 
+// Only the party-specific rule path uses an exact remaining quantity.
+// Keep the deployed solo/tower behavior, and all public drop tables, untouched.
+function grantRule(s, direct, q, rule, personal) {
+  const inv = require('inventory');
+  if (!personal) {
+    for (const row of inv.addItems(s, rule.itemId, Math.max(1, rule.count))) direct.push(row);
+    return;
+  }
+  const id = Number(rule.itemId), amount = Number(rule.count);
+  if (!(id > 0) || id === inv.WIN_POINT_ITEM || isGoldItem(id) || !Number.isSafeInteger(amount) || amount <= 0) return;
+  let limit = Number(rule.maxCount || 0);
+  // Same [seeking] id/quantity pairs as quests.completeCore.
+  if (String(q.questType || '').toLowerCase().includes('seeking')) {
+    const a = q.intData || [];
+    let need = 0;
+    for (let i = 0; i + 1 < a.length; i += 2) {
+      if (Number(a[i]) === id && Number(a[i + 1]) > 0) need = Math.max(need, Number(a[i + 1]));
+    }
+    if (need > 0) limit = limit > 0 ? Math.min(limit, need) : need;
+  }
+  const count = limit > 0 ? Math.min(amount, limit - inv.countOf(s, id)) : amount;
+  if (count <= 0) return;
+  const rows = inv.storeAll(s, [{ itemId: id, count }]);
+  if (rows) for (const row of rows) direct.push(row);
+}
+
+// Only personal PVF monster/enemy reward rules. Never repeat rollForKill.
+function partyQuestKill(s, m, d) {
+  const direct = [];
+  grantQuestKillItems(s, m, d, direct, true);
+  if (direct.length) require('inventory').sendChanged(s, direct, false);
+}
+
 /** 发放进行中任务的击杀奖励道具（[monster reward item] + A12 [enemy reward item]，普通副本与死亡之塔共用）。 */
-function grantQuestKillItems(s, m, d, direct) {
+function grantQuestKillItems(s, m, d, direct, personal) {
   if (!s.ch) return;
   const inv = require('inventory');
-  const enemyType = (m.kind | 0) >= 5 ? 2 : 1; // 1 = 普通怪物, 2 = APC
+  const enemyType = require('dungeon').monsterKindOf(d && d.inst ? d.inst.currentRoom() : null, m) >= 5 ? 2 : 1; // 1 = 普通怪物, 2 = APC
   for (const qr of require('quests').activeRows(s.ch)) {
     const q = pvf.quests.get(qr.questId);
     if (!q) continue;
@@ -570,7 +603,7 @@ function grantQuestKillItems(s, m, d, direct) {
         if (rule.difficulty !== -1 && rule.difficulty !== d.difficulty) continue;
         if (rule.maxCount > 0 && inv.countOf(s, rule.itemId) >= rule.maxCount) continue;
         if (rule.probPercent >= 100 || util.random(0, 99) < rule.probPercent) {
-          for (const row of inv.addItems(s, rule.itemId, Math.max(1, rule.count))) direct.push(row);
+          grantRule(s, direct, q, rule, personal);
         }
       }
     }
@@ -583,10 +616,18 @@ function grantQuestKillItems(s, m, d, direct) {
       if (rule.difficulty !== -1 && rule.difficulty !== d.difficulty) continue;
       if (rule.maxCount > 0 && inv.countOf(s, rule.itemId) >= rule.maxCount) continue;
       if (rule.probPercent >= 100 || util.random(0, 99) < rule.probPercent) {
-        for (const row of inv.addItems(s, rule.itemId, Math.max(1, rule.count))) direct.push(row);
+        grantRule(s, direct, q, rule, personal);
       }
     }
   }
+}
+
+// Only stamp freshly generated equipment. Player discards, retries and
+// transfers already carry the state of the original item.
+function sealFreshDrop(drop) {
+  if (isGoldItem(drop.itemId)) return;
+  const inv = require('inventory');
+  if (inv.isEquipment(drop.itemId)) drop.seal = inv.initialSeal(drop.itemId);
 }
 
 function rollTowerDrop(s, m, dungeonId) {
@@ -862,6 +903,7 @@ function rollRoomObjectDrops(s, d, room) {
     if (out.length >= 250) return;
     const obj = nextDropObj(s);
     const rec = { obj, itemId, count, durability: durability || 0, rarity: rarity || 0, x: entry.x, y: entry.y };
+    sealFreshDrop(rec);
     d.drops[obj] = rec;
     out.push({ binding: entry.binding, obj, itemId, count, durability: rec.durability, rarity: rec.rarity });
   };
@@ -926,7 +968,7 @@ function rollRoomObjectDrops(s, d, room) {
  * @param {DungeonMonster} m
  * @returns {{ground:Array<Object>, direct:Array<ItemRow>}}
  */
-function rollForKill(s, m) {
+function rollForKill(s, m, personal) {
   const dungeon = require('dungeon');
   const d = dungeon.state(s);
   if (d.tower) return rollTowerDrop(s, m, d.dungeonId);
@@ -1004,9 +1046,10 @@ function rollForKill(s, m) {
   }
 
   // 6. 进行中任务的 [monster reward item] + [enemy reward item]
-  grantQuestKillItems(s, m, d, direct);
+  grantQuestKillItems(s, m, d, direct, personal);
   const baseX = m.x || 550, baseY = m.y || 260;
   ground.forEach((g, i) => {
+    if (!d.altar && !d.tutorial) sealFreshDrop(g);
     g.obj = nextDropObj(s);
     g.x = baseX + i * 22;
     g.y = baseY;
@@ -1073,6 +1116,7 @@ function grant(s, drop, leaderSid) {
       durability: drop.durability > 0 ? drop.durability : undefined,
       upgrade: drop.upgrade || 0,
       grade: drop.grade != null ? drop.grade : undefined,
+      seal: drop.seal || 0,
     } : undefined;
     row = inv.addItem(s, drop.itemId, equip ? 1 : Math.max(1, drop.count), opts);
     if (!row) {
@@ -1086,7 +1130,6 @@ function grant(s, drop, leaderSid) {
       if (drop.amplifyType) row.amplifyType = drop.amplifyType;
       if (drop.amplifyValue) row.amplifyValue = drop.amplifyValue;
       if (drop.enchantCard) row.enchantCard = drop.enchantCard;
-      if (drop.seal) row.seal = drop.seal;
       if (drop.expireAt) row.expireAt = drop.expireAt;
     }
   }
@@ -1211,5 +1254,5 @@ module.exports = {
   getGlobalRates, setGlobalRates, getAccountRates, setAccountRates, effectiveRates,
   scaleRarityThresholds, hellDropTable, rollHellDrops,
   objectDropTable, dungeonObjectPools, mapSpecialObjects, rollRoomObjectDrops,
-  questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, registerDrop, dropItem,
+  partyQuestKill, questEnemyRewardItems, grantQuestKillItems, pickup, grant, grantPickup, restoreDrop, registerDrop, dropItem,
 };

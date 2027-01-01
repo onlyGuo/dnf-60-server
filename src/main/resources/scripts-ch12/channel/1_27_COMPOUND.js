@@ -20,6 +20,7 @@ function handle(s, pkt) {
   w.u8(r.delivered.length);
   for (const d of r.delivered) w.u16(d.slot).u32(d.itemId).u32(d.count).u8(d.row.amplifyType || 0).u16(d.row.amplifyValue || 0).u8(0).u16(0);
   s.reply(27, w);
+  if (mode===1) require('fatigue').apSpecial(s,'recipe',source);
   const rows = r.delivered.map(d => d.row);
   for (const c of r.consumed) rows.push(inv.liveRow(s, inv.SPACE.BAG, c.slot) || { slot: c.slot, itemId: 0, count: 0 });
   inv.sendChanged(s, rows, r.cost > 0);

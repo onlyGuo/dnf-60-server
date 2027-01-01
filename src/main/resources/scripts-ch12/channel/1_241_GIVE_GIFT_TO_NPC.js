@@ -15,6 +15,7 @@ function handle(s, pkt) {
   const r = g.give(s, npc, wire, slot, item, count);
   if (!r.ok) { s.reply(241, writer().u8(0).u8(r.error)); return; }
   s.reply(241, r.reply);
+  require('fatigue').apEvent(s,11,npc);
   require('inventory').sendChanged(s, r.rows);
   g.sendFavor(s);
 }

@@ -170,8 +170,7 @@ function syncCharacter(s, changedFields) {
 }
 
 /**
- * 点券同步（cera 属于账号，问题 #3）：借用 1:21 购买回包的余额字段（C# PushGmAccountCera）：
- * u8 1 + u32 金币 + u32 0 + u32 0 + u32 点券 + u16 0 + u32 0 + u32 0 + u8 0 + u16 0 + u32 0xFFFFFFFF + u32 0。
+ * 点券同步只推送已入账余额。复用 NPC 购买成功包（空物品），包含 period 和材料字段。
  * 只有已选角色的会话能显示，选角界面不推送。
  * @param {Session|null} s
  * @returns {string}
@@ -179,8 +178,9 @@ function syncCharacter(s, changedFields) {
 function syncAccount(s) {
   if (!s || !s.account) return '账号不在线';
   if (!s.ch) return '未进入游戏，下次选角时显示';
-  s.reply(P.C2S.BUY_ITEM, writer().u8(1).u32(Math.max(0, s.ch.gold)).u32(Math.max(0, Number(s.ch.winPoint || 0))).u32(0).u32(Math.max(0, s.account.cera))
-    .u16(0).u32(0).u32(0).u8(0).u16(0).u32(0xFFFFFFFF).u32(0));
+  // Preserve the nonnegative gold display without changing the live character.
+  const view = {ch: {gold: Math.max(0, Number(s.ch.gold || 0)), winPoint: s.ch.winPoint}, account: s.account};
+  s.reply(P.C2S.BUY_ITEM, require('shop').buyReply(view, null));
   return '已推送点券 ' + s.account.cera;
 }
 

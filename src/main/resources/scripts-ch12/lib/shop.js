@@ -104,8 +104,8 @@ function buy(s, itemId, count, shopId) {
 }
 
 /**
- * 1:21 购买成功回包（C# SC_BUY_ITEM，DNF_test.exe 0x413651）：u8 1 + u32 金币 + u32 决斗胜点 + u32 0 + u32 点券 + u16 槽位 + u32 物品
- * + u32 该格数量（装备为品级种子）+ u8 增幅类型 + u16 增幅数值 + u32 0xFFFFFFFF + u32 0。决斗胜点写当前值（A12：0 不是“不变”标记，写 0 会清零）。
+ * 1:21 购买成功回包（A12）：u8 1 + u32 金币 + u32 决斗胜点 + u32 0 + u32 点券 + u16 槽位 + u32 物品
+ * + u32 该格数量（装备为品级种子）+ u8 增幅类型 + u16 增幅数值 + u32 期限 + u32 材料编号 + u32 材料余量。决斗胜点写当前值（A12：0 不是“不变”标记，写 0 会清零）。
  * @param {Session} s
  * @param {ItemRow|Object|null} row
  * @returns {PacketWriter}
@@ -116,6 +116,7 @@ function buyReply(s, row) {
   return writer().u8(1).u32(I.gold(s)).u32(Math.max(0, Number(s.ch.winPoint || 0))).u32(0)
     .u32(Math.max(0, Math.min(I.LIMIT.CERA, Number(s.account.cera || 0))))
     .u16(r.slot).u32(r.itemId || 0).u32(r.itemId ? I.wireCount(r) : 0).u8(r.amplifyType || 0).u16(r.amplifyValue || 0)
+    .u32(0) // 普通商店购买的物品无期限。材料变化另由 0:14 同步。
     .u32(0xFFFFFFFF).u32(0);
 }
 
@@ -233,7 +234,9 @@ function setSecretShop(s, sales) {
 function secretBuy(s, item, count) {
   const I = inv();
   const shop = s.data.secretShop;
-  if (!shop || !P.inDungeon(s) || !(count > 0)) return { ok: false, error: 17 };
+  const d=s.data.dg;
+  if (!shop || !P.inDungeon(s) || !d || !d.active || !d.secretOpened || !d.clearSent || !d.bossKilled ||
+      !Number.isSafeInteger(count) || count<1 || count>I.LIMIT.COUNT) return { ok: false, error: 17 };
   const offer = shop.sales.find(x => x.item === item);
   if (!offer) return { ok: false, error: 17 };
   const used = shop.used[item] || 0;
@@ -242,6 +245,7 @@ function secretBuy(s, item, count) {
   if (!def || (def.isEquipment() && count !== 1)) return { ok: false, error: 17 };
   const cost = (offer.price || 0) * count;
   const matNeed = offer.type === 1 ? (offer.materialCount || 0) * count : 0;
+  if (!Number.isSafeInteger(cost) || cost<0 || cost>I.LIMIT.GOLD || (!cost && !(matNeed>0))) return { ok: false, error: 17 };
   if (cost > I.gold(s)) return { ok: false, error: 10 };
   if (matNeed > 0 && I.countOf(s, offer.material) < matNeed) return { ok: false, error: 10 };
   const snap = I.snapshot(s);
@@ -251,12 +255,112 @@ function secretBuy(s, item, count) {
     if (r.missing > 0) { snap.restore(); return { ok: false, error: 10 }; }
     changed = r.changed;
   }
-  const rows = I.storeAll(s, [{ itemId: item, count }]);
-  if (!rows) { snap.restore(); return { ok: false, error: 4 }; }
-  I.addGold(s, -cost);
-  shop.used[item] = used + count;
+  const seal = def.isEquipment() && ['[sealing]','[sealing trade]'].includes(String(def.attachType)) ? 1 : 0;
+  let rows;
+  try {
+    rows = I.storeAll(s, [{ itemId: item, count, seal }]);
+    if (!rows || !rows.length) { snap.restore(); return { ok: false, error: 4 }; }
+    if (!I.addGold(s, -cost)) { snap.restore(); return { ok: false, error: 10 }; }
+    shop.used[item] = used + count;
+  } catch(e) { snap.restore(); return { ok: false, error: 17 }; }
   return { ok: true, rows, changed, remaining: (offer.limit || 1) - shop.used[item],
     materialKey: offer.type === 1 ? offer.material : 0xFFFFFFFF, materialLeft: offer.type === 1 ? I.countOf(s, offer.material) : 0 };
 }
 
 module.exports = { BUY_MAX, buy, buyReply, sell, repair, repairCostOf, setSecretShop, secretBuy };
+
+// A12 secret vendor. The dungeon owns the plan. A reconnect or another run
+// must never reuse the previous offer list or spend its purchase allowance.
+let secretRules;
+function parseSecretTable(text) {
+  const cfg={levels:[],byDungeon:{},byLevel:{},pools:{},spread:0};
+  let tag='',npc=0,pool=null;
+  for (const raw of String(text||'').split(/\r?\n/)) {
+    const line=raw.split('//')[0].trim();
+    if (!line) continue;
+    if (line[0]==='[') {
+      const end=line.indexOf(']');
+      if (end<0) return null;
+      tag=line.slice(0,end+1);
+      pool=null;
+      const [x,n]=line.slice(end+1).trim().split(/\s+/).map(Number);
+      if (tag==='[npc]') npc=x;
+      if (tag==='[/npc]') npc=0;
+      if (tag==='[price random]') cfg.spread=x;
+      if (tag==='[level]' && (npc===1002 || npc===1003)) {
+        if (!Number.isInteger(n)||n<1||n>254||!Number.isInteger(x)) return null;
+        pool=cfg.pools[npc+':'+x]={n,items:[]};
+      }
+      continue;
+    }
+    if (!pool && !['[level section]','[dungeon npc]','[level npc]'].includes(tag)) continue;
+    const a=line.split(/\s+/).map(Number);
+    if (a.length<3||!a.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=2147483647)) return null;
+    if (tag==='[level section]') { cfg.levels.push(a); continue; }
+    if (pool) {
+      // This PVF uses gold prices. Do not substitute another currency when a rule is unknown.
+      const [item,type,price,materialCount,limit,weight]=a;
+      if (a.length!==6||!item||type!==0||!price||materialCount||!limit||!weight) return null;
+      pool.items.push({item,price,limit,weight});
+    } else {
+      const dst=tag==='[dungeon npc]'?cfg.byDungeon:cfg.byLevel;
+      (dst[a[0]]||(dst[a[0]]=[])).push(a);
+    }
+  }
+  return cfg.levels.length && Number.isInteger(cfg.spread) && cfg.spread>=0 && cfg.spread<100 ? cfg : null;
+}
+function secretPlan(d,size,rand) {
+  if (!secretRules) secretRules=parseSecretTable(pvf.text('etc/secretshop.etc')) || {disabled:true};
+  const c=secretRules;
+  if (c.disabled) return null;
+  const tier=c.levels.find(r=>d.basisLevel>=r[1] && d.basisLevel<=r[2]);
+  if (!tier) return null;
+  const rates=c.byDungeon[d.dungeonId]||c.byLevel[tier[0]];
+  if (!rates) return null;
+  const pick=r=>r[size+2]===undefined?r[2]:r[size+2];
+  if (rates.reduce((sum,r)=>sum+pick(r),0)!==10000) return null;
+  let x=rand(10000);
+  const row=rates.find(r=>(x-=pick(r))<0);
+  if (!row||![1002,1003].includes(row[1])) return null;
+  const npc=row[1],pool=c.pools[npc+':'+tier[0]];
+  if (!pool) return null;
+  let rest=pool.items;
+  const sales=[];
+  while (sales.length<pool.n && rest.length) {
+    const total=rest.reduce((sum,r)=>sum+r.weight,0);
+    if (total<1||total>2147483647) return null;
+    let ticket=rand(total);
+    const r=rest.find(e=>(ticket-=e.weight)<0);
+    if (!r) return null;
+    rest=rest.filter(e=>e.item!==r.item);
+    const def=pvf.items.get(r.item);
+    const price=r.price+(rand(3)-1)*Math.floor(r.price*c.spread/100);
+    if (!def||def.isQuestItem||def.space!==0||(def.isEquipment()&&r.limit!==1)||
+        price<=0||price*r.limit>2147483647) continue;
+    sales.push({item:r.item,type:0,price,limit:r.limit,material:0,materialCount:0});
+  }
+  return sales.length===pool.n?{npc,sales}:null;
+}
+function enterSecret(s,d,shared) {
+  s.data.secretShop=null;
+  if (!d || d.tutorial || d.altar || d.tower || !d.active) return;
+  try {
+    const plan=shared===undefined?secretPlan(d,1+(d.followers||[]).length,n=>Math.floor(Math.random()*n)):shared;
+    // 1000 is the stock repair NPC. Explicitly reset after any previous Gabriel run.
+    s.notify(282,writer().u32(plan?plan.npc:1000));
+    d.secretPlan=plan;
+  } catch(e) { d.secretPlan=null; log.error('A12 secret vendor entry',e); }
+}
+function openSecret(s,d) {
+  if (!s.ch || !d || d!==s.data.dg || !d.active || !d.clearSent || !d.bossKilled ||
+      !d.secretPlan || d.secretOpened || d.tutorial || d.altar || d.tower) return false;
+  try {
+    const plan=d.secretPlan;
+    if (![1002,1003].includes(plan.npc)||!plan.sales.length) return false;
+    setSecretShop(s,plan.sales);
+    d.secretOpened=true;
+    return true;
+  } catch(e) { s.data.secretShop=null; log.error('A12 secret vendor list',e); return false; }
+}
+module.exports.enterSecret=enterSecret;
+module.exports.openSecret=openSecret;

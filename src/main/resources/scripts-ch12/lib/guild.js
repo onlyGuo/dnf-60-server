@@ -70,7 +70,7 @@ function markChanged(ids) {
 
 /**
  * 同步公会状态（A12 syncGuild）：0:139 {职位，无公会 5}；有公会时 0:70 信息 + 1:70 在线成员列表。
- * 0:70：名字 + u8 是会长 + u8 等级 + u8 等级>0 + u16 人数 + u8 2 + u32 积分 + u8 排名 + u32 经验 + u16 技能点 + u8 技能数(0) + 公告 + u8 0 + u8 0 + u32 0。
+ * 0:70：名字 + u8 是会长 + u8 等级 + u8 等级>0 + u16 人数 + u8 2 + u32 积分 + u8 排名 + u32 经验 + u16 技能点 + u8 技能数(0) + 公告 + 3×u8 + u32 + 2×lenStr。
  * @param {Session} s
  */
 function sync(s) {
@@ -79,7 +79,9 @@ function sync(s) {
   s.notify(N().GUILD_MEMBER_GRADE, writer().u8(g ? g.grade : NO_GUILD));
   if (!g) return;
   s.notify(N().GUILD_INFO, writer().lenStr(g.name).u8(g.master === s.ch.id ? 1 : 0).u8(g.level).u8(g.level ? 1 : 0).u16(g.members)
-    .u8(2).u32(g.points).u8(0).u32(g.experience).u16(g.skillPoints).u8(0).lenStr(g.message).u8(0).u8(0).u32(0));
+    .u8(2).u32(g.points).u8(0).u32(g.experience).u16(g.skillPoints).u8(0).lenStr(g.message)
+    // A12 0:70 reads all six fields even for an empty announcement.
+    .u8(0).u8(0).u8(0).u32(0).lenStr('').lenStr(''));
   sendMembers(s, false);
 }
 

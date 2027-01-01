@@ -44,8 +44,8 @@
                   },
                   {
                       "path":  "plugins/core.dll",
-                      "size":  162816,
-                      "sha256":  "1c0a2c2c331a4602415e83a28b7033b6d6fcd4c997ca8ccb010f831ebdbd12cf"
+                      "size":  163328,
+                      "sha256":  "e8cb8debaee5f55ee2502d644f13ea49916cb88a7b6edbbf4c8dceda4d6c74f0"
                   },
                   {
                       "path":  "version.dll",

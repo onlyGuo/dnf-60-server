@@ -2,7 +2,7 @@
 // @name party
 // @title 组队
 // @category 组队
-// @desc A12 PartyRegistry 移植：队伍表放在 server.sharedGet（跨线程，内存）。12 设置队伍、10/11 邀请/应答（type 0 组队）、13 离队、14 踢人、131 换队长；0:9 队伍信息（C# 布局）、0:7 邀请、0:8 已接受、0:10 踢出、0:26 房主、0:11 P2P 地址（需要 SET_IP 登记地址）。队伍不持久化，断线后成员自动失效。
+// @desc A12 PartyRegistry 移植：队伍表放在 server.sharedGet（跨线程，内存）。12 设置队伍、10/11 邀请/应答（type 0 组队）、13 离队、14 踢人、131 换队长；0:9 队伍信息（A12 布局）、0:7 邀请、0:8 已接受、0:10 踢出、0:26 房主、0:11 P2P 地址（需要 SET_IP 登记地址）。队伍不持久化，断线后成员自动失效。
 
 'use strict';
 
@@ -28,7 +28,14 @@ function alive(m) {
   return !!(peer && !peer.closed && peer.characterId === m.cid);
 }
 
-function save(p) { server.sharedSet(KEY_PARTY + p.id, p); }
+// Changes to the same party can originate from different session lanes.
+// Always compare the original JSON snapshot, including the seat map.
+const MAX_RETRIES = 16;
+function cas(k, before, after) { return server.sharedCompareAndSet(k, before, after); }
+function copy(p) { return Object.assign({}, p, { members: p.members.slice() }); }
+function forget(m, id) {
+  cas(KEY_OF + m.cid, id, null);
+}
 
 /**
  * 按编号取队伍（自动清理失效成员、选新队长，没人时删除）。
@@ -37,24 +44,20 @@ function save(p) { server.sharedSet(KEY_PARTY + p.id, p); }
  */
 function byId(id) {
   if (!id) return null;
-  const p = server.sharedGet(KEY_PARTY + id, null);
-  if (!p) return null;
-  let dirty = false;
-  for (let i = 0; i < 4; i++) {
-    if (p.members[i] && !alive(p.members[i])) {
-      server.sharedSet(KEY_OF + p.members[i].cid);
-      p.members[i] = null;
-      dirty = true;
-    }
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    const prev = server.sharedGet(KEY_PARTY + id, null);
+    if (!prev) return null;
+    const gone = prev.members.filter(m => m && !alive(m));
+    if (!gone.length && prev.members[prev.leader]) return prev;
+    const p = copy(prev);
+    for (const m of gone) p.members[prev.members.indexOf(m)] = null;
+    if (!p.members[p.leader]) p.leader = p.members.findIndex(Boolean);
+    const next = p.leader < 0 ? null : p;
+    if (!cas(KEY_PARTY + id, prev, next)) continue;
+    for (const m of gone) forget(m, id);
+    return next;
   }
-  if (!p.members[p.leader]) {
-    const idx = p.members.findIndex(m => !!m);
-    if (idx < 0) { server.sharedSet(KEY_PARTY + id); return null; }
-    p.leader = idx;
-    dirty = true;
-  }
-  if (dirty) save(p);
-  return p;
+  return null;
 }
 
 /**
@@ -67,9 +70,9 @@ function of(s) {
   if (!cid) return null;
   const id = server.sharedGet(KEY_OF + cid, 0);
   const p = byId(id);
-  if (!p) { if (id) server.sharedSet(KEY_OF + cid); return null; }
-  if (!p.members.some(m => m && m.cid === cid)) { server.sharedSet(KEY_OF + cid); return null; }
-  return p;
+  // During an admission a reverse key can be reserved just before seat CAS.
+  // A reader must not erase the in-progress claim.
+  return p && p.members.some(m => m && m.cid === cid && m.sid === s.id) ? p : null;
 }
 
 /** 有效成员数。 */
@@ -119,7 +122,7 @@ function findByActor(s, actor) {
 /**
  * 0:9 队伍信息。C# 单人布局为 u16 1 + u16 队伍号 + u8 模式 + u8 标题 + u8 副本等级 + 4×(u16 actor/0xFFFF, u8 0) + u8 队长；
  * A12 Publish 按模式省略字段：模式 0 全量、1 只有标题与人数上限、2 只有成员与队长、3 解散（无后续字段）。
- * 这里按 A12 分模式、字段宽度按 C#（标题后一字节写人数上限；A12 标题为 0 时的自定义队名字符串 C# 布局没有，不下发）。
+ * 这里按 A12 分模式、字段宽度按 C#（标题为 0 时写自定义队名，再写座位标记和人数上限）。
  * @param {Object} p
  * @param {number} mode
  * @returns {PacketWriter}
@@ -129,21 +132,21 @@ function infoBody(p, mode) {
   if (mode <= 1) {
     const title = p.title || 0;
     w.u8(title);
-    if (title === 0) w.u32(0); // 2011 CN A12 sub_441EB0: sub_DC3020 读队伍名长度
-    w.u8(p.capacity || 4).u8(0).u16(0xFFFF).u8(0);
+    if (title === 0) w.lenStr(p.name || ''); // GBK length + bytes
+    w.u8(0).u8(p.capacity || 4).u16(0xFFFF).u8(0);
   }
   if (mode === 0 || mode === 2) {
     for (let i = 0; i < 4; i++) {
       const m = p.members[i];
       w.u16(m ? m.actor : 0xFFFF).u8(m ? 1 : 0xFF);
     }
-    w.u8(p.leader).u8(0);
+    w.u8(0).u8(p.leader);
   }
   return w;
 }
 
 /**
- * 下发队伍信息（A12 Publish）：模式 0/2 先让成员互相发送外观（0:2 + 0:3，town.sendIdentityTo），再发 0:9，并发 0:11 P2P 地址。
+ * 下发队伍信息（A12 Publish）：模式 0/2 在需要时补发外观（0:2 + 0:3），先发 0:11 P2P 地址，再发 0:9。
  * @param {Object|null} p
  * @param {number} mode 0 全量 1 设置 2 成员变化 3 解散
  * @param {number} [targetSid] 只发给该会话
@@ -152,12 +155,18 @@ function publish(p, mode, targetSid) {
   if (!p) return;
   const members = p.members.filter(m => !!m);
   const targets = targetSid ? [targetSid] : members.map(m => m.sid);
+  // Town peers already have each other's character records from town.join.
+  // Do not replace freshly populated peer records via late asynchronous 0:2.
   if (mode !== 3) {
-    for (const m of members) for (const t of targets) if (t !== m.sid) server.post(m.sid, 'town', 'sendIdentityTo', t);
+    for (const m of members) for (const t of targets) {
+      if (t !== m.sid && (!server.sharedGet('town.p.' + t, null) || !server.sharedGet('town.p.' + m.sid, null)))
+        server.post(m.sid, 'town', 'sendIdentityTo', t);
+    }
   }
+  // A12 starts UDP when PARTY_INFO is consumed. Bind the addresses first.
+  if (mode === 0 || mode === 2) sendNetwork(p, targetSid);
   const body = infoBody(p, mode).toBytes();
   for (const t of targets) { const peer = n(t); if (peer && !peer.closed) peer.notify(9, body); }
-  if (mode === 0 || mode === 2) sendNetwork(p, targetSid);
 }
 
 /**
@@ -203,15 +212,28 @@ function registerPeerAddress(s, pkt) {
   return true;
 }
 
-function create(s) {
-  let id = server.sharedGet(KEY_NEXT, 1);
-  if (id >= 0xFFFE) id = 1;
-  while (server.sharedGet(KEY_PARTY + id, null)) id++;
-  server.sharedSet(KEY_NEXT, id + 1);
-  const p = { id, channel: s.channelId, title: 0, capacity: 4, name: '', leader: 0, members: [memberRecord(s), null, null, null] };
-  save(p);
-  server.sharedSet(KEY_OF + s.ch.id, id);
-  return p;
+function record(s) {
+  return s.ch ? memberRecord(s) : { sid: s.id, cid: s.characterId, actor: P.actorId(s.characterId), name: s.characterName };
+}
+
+// Claim an unused id before publishing the reverse index. If two people
+// accept a solo leader's invitations together only one leader row survives.
+function create(s, batch) {
+  const leader = record(s);
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    const head = server.sharedGet(KEY_NEXT, null);
+    const id = head && head < 0xfffe ? head : 1;
+    if (!cas(KEY_NEXT, head, id + 1)) continue;
+    const p = {
+      id, channel: s.channelId, title: 0, capacity: 4, name: '', leader: 0,
+      members: [leader, null, null, null], batch: batch || 0
+    };
+    if (!cas(KEY_PARTY + id, null, p)) continue;
+    if (cas(KEY_OF + leader.cid, null, id)) return p;
+    cas(KEY_PARTY + id, p, null);
+    return of(s);
+  }
+  return null;
 }
 
 /** 正在副本或选择界面时不能操作队伍（A12）。 */
@@ -237,20 +259,18 @@ function setInfo(s, pkt) {
   }
   const capacity = pkt.u8();
   if (title > 6 || capacity < 1 || capacity > 4) return ERR.INVALID;
-  let p = of(s);
-  const existing = !!p;
-  if (p) {
-    if (!isLeader(p, s)) return ERR.INVALID;
-    if (memberCount(p) > capacity) return ERR.FULL;
-  } else {
-    p = create(s);
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    const mine = of(s);
+    const cohort = s.data.partyBatch;
+    const prev = mine || create(s, cohort && cohort.until > server.now ? cohort.id : 0);
+    if (!prev || !isLeader(prev, s)) return ERR.INVALID;
+    if (memberCount(prev) > capacity) return ERR.FULL;
+    const p = Object.assign({}, prev, { title, capacity, name });
+    if (!cas(KEY_PARTY + p.id, prev, p)) continue;
+    publish(p, mine ? 1 : 0);
+    return 0;
   }
-  p.title = title;
-  p.capacity = capacity;
-  p.name = name;
-  save(p);
-  publish(p, existing ? 1 : 0);
-  return 0;
+  return ERR.INVALID;
 }
 
 /**
@@ -273,60 +293,89 @@ function invite(s, targetActor, arg) {
     if (leader.sid !== (mine ? s.id : target.id)) return ERR.INVALID;
     if (memberCount(p) >= p.capacity) return ERR.FULL;
   }
-  const pending = server.sharedGet(KEY_INV + target.characterId, null);
-  if (pending && pending.expires > server.now) return ERR.ALREADY;
-  target.notify(7, writer().u16(P.actorId(s.ch.id)).u8(0).u32(arg >>> 0).u16(s.ch.fatigueUsed).u16(s.ch.stamina));
-  server.sharedSet(KEY_INV + target.characterId, {
-    sid: s.id, cid: s.ch.id, actor: P.actorId(s.ch.id), expires: server.now + INVITE_MS,
+  const key = KEY_INV + target.characterId;
+  // Invitations initiated before the first acceptance share the same
+  // cohort. Never follow the sender into an unrelated or re-created team.
+  if (!mine && (!s.data.partyBatch || s.data.partyBatch.until <= server.now)) {
+    s.data.partyBatch = { id: server.now, until: server.now + INVITE_MS };
+  }
+  const entry = {
+    sid: s.id, cid: s.ch.id, actor: P.actorId(s.ch.id), targetSid: target.id,
+    expires: server.now + INVITE_MS, batch: mine ? 0 : s.data.partyBatch.id,
     sourceParty: mine ? mine.id : 0, targetParty: theirs ? theirs.id : 0,
-  });
+  };
+  // One leader can receive more than one join request. Only actual seats count.
+  for (let i = 0; ; i++) {
+    const old = server.sharedGet(key, null);
+    const rows = pendingRows(old, target.id);
+    if (i >= MAX_RETRIES || rows.length >= 16 || rows.some(x => x.actor === entry.actor)) return ERR.ALREADY;
+    if (cas(key, old, { targetSid: target.id, rows: rows.concat([entry]) })) break;
+  }
+  target.notify(7, writer().u16(entry.actor).u8(0).u32(arg >>> 0).u16(s.ch.fatigueUsed).u16(s.ch.stamina));
   return 0;
+}
+
+function pendingRows(old, sid) {
+  if (!old || old.targetSid !== sid || !Array.isArray(old.rows)) return [];
+  return old.rows.filter(x => x.expires > server.now && alive(x));
+}
+function takeInvite(s, actor) {
+  const key = KEY_INV + s.ch.id;
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    const old = server.sharedGet(key, null);
+    const rows = pendingRows(old, s.id);
+    const pos = rows.findIndex(x => x.actor === actor);
+    if (pos < 0) return null;
+    const selected = rows.splice(pos, 1)[0];
+    if (cas(key, old, rows.length ? { targetSid: s.id, rows } : null)) return selected;
+  }
+  return null;
 }
 
 /**
  * 11 RES_PEER type 0 接受（A12 PartyRegistry::Accept）：加入（或与对方组成）队伍，邀请方收到 0:8 {u16 应答者 actor, u8 0, u32 邀请方 actor}，
- * 全队收到 0:9（新建模式 0、加入模式 2）。
+ * 全队收到 0:9 模式 0，确保新队员也能获得队名和人数上限。
  * @param {Session} s 应答方
  * @param {number} sourceActor 邀请方 actor
  * @returns {number} 错误码
  */
 function accept(s, sourceActor) {
   if (!s.ch || busy(s)) return ERR.INVALID;
-  const pending = server.sharedGet(KEY_INV + s.ch.id, null);
-  if (!pending || pending.expires <= server.now || pending.actor !== sourceActor) return ERR.INVALID;
-  server.sharedSet(KEY_INV + s.ch.id);
+  const pending = takeInvite(s, sourceActor);
+  if (!pending) return ERR.INVALID;
   const source = n(pending.sid);
-  if (!source || source.closed || source.characterId !== pending.cid) return ERR.OFFLINE;
+  if (!source || source.closed || source.characterId !== pending.cid || source.channelId !== s.channelId) return ERR.OFFLINE;
   const sp = of(source), tp = of(s);
-  if ((sp ? sp.id : 0) !== pending.sourceParty || (tp ? tp.id : 0) !== pending.targetParty) return ERR.INVALID;
+  const sameBatch = sp && pending.sourceParty === 0 && pending.batch &&
+    sp.batch === pending.batch && isLeader(sp, source);
+  if (((sp ? sp.id : 0) !== pending.sourceParty && !sameBatch) ||
+    (tp ? tp.id : 0) !== pending.targetParty) return ERR.INVALID;
   if (sp && tp) return ERR.ALREADY;
-  let p = sp || tp;
-  const created = !p;
-  let joining;
-  if (!p) {
-    // 由邀请方建队（在本线程创建，邀请方座位 0）
-    let id = server.sharedGet(KEY_NEXT, 1);
-    while (server.sharedGet(KEY_PARTY + id, null)) id++;
-    server.sharedSet(KEY_NEXT, id + 1);
-    p = { id, channel: s.channelId, title: 0, capacity: 4, name: '', leader: 0,
-      members: [{ sid: source.id, cid: source.characterId, actor: P.actorId(source.characterId), name: source.characterName }, null, null, null] };
-    server.sharedSet(KEY_OF + source.characterId, id);
-    joining = memberRecord(s);
-  } else if (tp) {
-    if (!isLeader(tp, s)) return ERR.INVALID;
-    joining = { sid: source.id, cid: source.characterId, actor: P.actorId(source.characterId), name: source.characterName };
-  } else {
-    if (p.members[p.leader].sid !== source.id) return ERR.INVALID;
-    joining = memberRecord(s);
+  const initial = sp || tp || create(source, pending.batch);
+  const leader = tp ? s : source;
+  const joining = record(tp ? source : s);
+  if (!initial || !isLeader(initial, leader) || (!sp && !tp && initial.batch !== (pending.batch || 0))) return ERR.INVALID;
+  if (!cas(KEY_OF + joining.cid, null, initial.id)) return ERR.ALREADY;
+  let committed = false;
+  try {
+    for (let i = 0; i < MAX_RETRIES; i++) {
+      const prev = byId(initial.id);
+      if (!prev || !isLeader(prev, leader) || prev.channel !== s.channelId || !alive(joining)) return ERR.INVALID;
+      const free = prev.members.findIndex(m => !m);
+      if (memberCount(prev) >= prev.capacity || free < 0) return ERR.FULL;
+      const p = copy(prev);
+      p.members[free] = joining;
+      if (!cas(KEY_PARTY + p.id, prev, p)) continue;
+      committed = true;
+      source.notify(8, writer().u16(P.actorId(s.ch.id)).u8(0).u32(pending.actor));
+      // The newcomer has no previous team metadata. Send one full snapshot.
+      publish(byId(p.id), 0);
+      return 0;
+    }
+    return ERR.INVALID;
+  } finally {
+    if (!committed) forget(joining, initial.id);
   }
-  const free = p.members.findIndex(m => !m);
-  if (memberCount(p) >= p.capacity || free < 0) return ERR.FULL;
-  p.members[free] = joining;
-  save(p);
-  server.sharedSet(KEY_OF + joining.cid, p.id);
-  source.notify(8, writer().u16(P.actorId(s.ch.id)).u8(0).u32(pending.actor));
-  publish(p, created ? 0 : 2);
-  return 0;
 }
 
 /**
@@ -337,37 +386,51 @@ function accept(s, sourceActor) {
  */
 function reject(s, sourceActor) {
   if (!s.ch) return ERR.INVALID;
-  const pending = server.sharedGet(KEY_INV + s.ch.id, null);
-  if (!pending || pending.actor !== sourceActor) return ERR.INVALID;
-  server.sharedSet(KEY_INV + s.ch.id);
+  const pending = takeInvite(s, sourceActor);
+  if (!pending) return ERR.INVALID;
   const source = n(pending.sid);
-  if (!source || source.closed) return ERR.OFFLINE;
+  if (!source || source.closed || source.characterId !== pending.cid || source.channelId !== s.channelId) return ERR.OFFLINE;
   source.reply(11, writer().u8(0).u8(0x83).u8(0));
   return 0;
 }
 
 /** 从队伍移除会话（A12 LeaveLocked）：剩余成员收到 0:9 模式 2，离开者收到模式 2；最后一人离开时解散（模式 3）。 */
-function removeMember(p, sid) {
-  const seat = seatOf(p, sid);
-  if (seat < 0) return ERR.INVALID;
-  const m = p.members[seat];
-  p.members[seat] = null;
-  server.sharedSet(KEY_OF + m.cid);
-  if (!p.members[p.leader]) {
-    const idx = p.members.findIndex(x => !!x);
-    if (idx < 0) {
-      const tmp = Object.assign({}, p);
-      server.sharedSet(KEY_PARTY + p.id);
-      const peer = n(sid);
-      if (peer) peer.notify(9, infoBody(tmp, 3).toBytes());
-      return 0;
+function removeMember(p, sid, kickBy) {
+  for (let i = 0; i < MAX_RETRIES; i++) {
+    const prev = server.sharedGet(KEY_PARTY + p.id, null);
+    if (!prev || (kickBy && !isLeader(prev, kickBy))) return ERR.INVALID;
+    const seat = seatOf(prev, sid);
+    if (seat < 0) return ERR.INVALID;
+    const next = copy(prev), m = prev.members[seat];
+    next.members[seat] = null;
+    if (!next.members[next.leader]) next.leader = next.members.findIndex(Boolean);
+    if (!cas(KEY_PARTY + p.id, prev, next.leader < 0 ? null : next)) continue;
+    forget(m, p.id);
+    if (kickBy) for (const member of prev.members) {
+      const peer = member && n(member.sid);
+      if (peer && !peer.closed) peer.notify(10, writer().u8(seat).u8(0));
     }
-    p.leader = idx;
+    const peer = n(sid);
+    if (peer && !peer.closed && peer.characterId === m.cid) peer.notify(9, infoBody(next, next.leader < 0 ? 3 : 2).toBytes());
+    if (next.leader >= 0) publish(byId(p.id), 2);
+    return 0;
   }
-  save(p);
-  publish(p, 2, sid);
-  publish(p, 2);
-  return 0;
+  return ERR.INVALID;
+}
+
+/**
+ * 副本内放弃回城时离队（A12）：绕过 busy()，仅从匹配 partyId 的队伍移除自己，
+ * 给自己发 0:9 模式 2，给剩余成员发 0:11 + 0:9 模式 2（副本内客户端会同时移除离队者实体与地图标记）。
+ * @param {Session} s
+ * @param {number} [partyId] 仅当当前队伍 id 匹配时离队
+ * @returns {number} 错误码，0 表示成功离队
+ */
+function leaveDungeon(s, partyId) {
+  if (!s.ch) return ERR.INVALID;
+  const p = of(s);
+  if (!p || (partyId && p.id !== partyId)) return ERR.INVALID;
+  s.data.partyBatch = null;
+  return removeMember(p, s.id);
 }
 
 /**
@@ -379,6 +442,7 @@ function leave(s) {
   if (!s.ch || busy(s)) return ERR.INVALID;
   const p = of(s);
   if (!p) return ERR.INVALID;
+  s.data.partyBatch = null;
   return removeMember(p, s.id);
 }
 
@@ -395,50 +459,116 @@ function control(s, seat, kick) {
   const p = of(s);
   if (!p) return ERR.INVALID;
   if (!isLeader(p, s)) return ERR.NOT_LEADER;
-  if (seat >= 4 || !p.members[seat]) return ERR.FULL;
+  if (seat >= 4 || !p.members[seat]) return ERR.INVALID;
   if (p.members[seat].sid === s.id) return ERR.ALREADY;
-  const body = kick ? writer().u8(seat).u8(0).toBytes() : writer().u8(seat).toBytes();
-  for (const m of p.members) { if (!m) continue; const peer = n(m.sid); if (peer) peer.notify(kick ? 10 : 26, body); }
-  if (kick) return removeMember(p, p.members[seat].sid);
-  p.leader = seat;
-  save(p);
-  publish(p, 2);
+  if (kick) return removeMember(p, p.members[seat].sid, s);
+  const next = Object.assign({}, p, { leader: seat });
+  if (!cas(KEY_PARTY + p.id, p, next)) return ERR.INVALID;
+  const body = writer().u8(seat).toBytes();
+  for (const m of p.members) { if (!m) continue; const peer = n(m.sid); if (peer) peer.notify(26, body); }
+  publish(next, 2);
   return 0;
 }
 
+function details(s) {
+  const bytes = require('charstats').buildStats(s.ch, 1).toBytes();
+  return Array.from(bytes, v => v & 255);
+}
+function stamp(p) {
+  return p && JSON.stringify([p.id, p.leader, p.members.map(m => m && [m.sid, m.cid])]);
+}
 /**
- * 队长打开地下城选择（A12 PartyRegistry::BeginSelection）：全队收到 0:3 {u8 人数, N×(u16 actor, u8 1)}、0:26 {队长座位}、0:27 选择界面，
+ * 队长打开地下城选择（A12 PartyRegistry::BeginSelection）：全队收到 0:3 {u8 人数, N×(u16 actor, u8 1)}、全员 0:2 资料、0:26 {队长座位}、0:27 选择界面，
  * 队员线程记录进图入口并离开城镇。
  * @param {Session} s 队长
  * @param {Object} p
  */
 function beginSelection(s, p) {
-  const dungeon = require('dungeon');
-  const members = p.members.filter(m => !!m);
-  const state = writer().u8(members.length);
-  for (const m of members) state.u16(m.actor).u8(1);
-  const stateBytes = state.toBytes();
-  const host = writer().u8(p.leader).toBytes();
-  const sel = dungeon.selectionBody(s, actors(p)).toBytes();
+  const members = p.members.filter(Boolean);
+  const token = s.data.selectionSeq = (s.data.selectionSeq || 0) + 1;
+  const sel = s.data.partySelect = { partyId: p.id, leaderSid: s.id, cid: s.ch.id, token, stamp: stamp(p), details: {} };
+  sel.details[s.id] = details(s);
+  const dg = require('dungeon');
+  dg.setNamedTimer(s, 'partyRoster', () => {
+    if (s.data.partySelect === sel && sel.details && s.data.inSelect) dg.leaveSelect(s);
+  }, 5000);
+  for (const m of members) if (m.sid !== s.id)
+    server.post(m.sid, 'party', 'memberSelection', p.id, s.id, m.cid, token, sel.stamp);
+}
+function memberSelection(s, partyId, leaderSid, cid, token, expected) {
+  if (!s.ch || s.ch.id !== cid) return;
+  const p = of(s);
+  if (!p || p.id !== partyId || p.members[p.leader].sid !== leaderSid || stamp(p) !== expected) return;
+  const dg = require('dungeon');
+  if (dg.active(s)) {
+    if (!s.data.dg.clearSent || s.data.dg.leaderSid !== leaderSid) return;
+    dg.endRun(s);
+  }
+  s.data.partySelect = { partyId, leaderSid, cid, token };
+  dg.saveEntrance(s);
+  s.data.inSelect = true;
+  require('town').leave(s, p);
+  server.post(leaderSid, 'party', 'selectionDetail', token, s.id, cid, JSON.stringify(details(s)));
+}
+function sendDetails(peer, p, rows) {
+  const state = writer().u8(memberCount(p));
+  for (const m of p.members) if (m) state.u16(m.actor).u8(1);
+  peer.notify(3, state.toBytes());
+  for (const m of p.members) if (m) peer.notify(2, writer().bytes(rows[m.sid]).toBytes());
+}
+function selectionDetail(s, token, sid, cid, serialized) {
+  const r = s.data.partySelect;
+  if (!r || !r.details || !s.ch || !s.data.inSelect || r.cid !== s.ch.id || r.token !== token || r.leaderSid !== s.id) return;
+  const p = of(s);
+  if (!p || stamp(p) !== r.stamp || !p.members.some(m => m && m.sid === sid && m.cid === cid)) return;
+  r.details[sid] = JSON.parse(serialized);
+  const members = p.members.filter(Boolean);
+  if (members.some(m => !r.details[m.sid] || !alive(m))) return;
+  const dg = require('dungeon');
+  dg.clearNamedTimer(s, 'partyRoster');
+  const host = writer().u8(p.leader).toBytes(), sel = dg.selectionBody(s, actors(p)).toBytes();
+  const rows = r.details;
+  r.details = null;
   for (const m of members) {
     const peer = n(m.sid);
-    if (!peer) continue;
-    peer.notify(3, stateBytes);
+    if (!peer || peer.closed || peer.characterId !== m.cid) continue;
+    sendDetails(peer, p, rows);
     peer.notify(26, host);
     peer.notify(27, sel);
-    if (m.sid !== s.id) server.post(m.sid, 'party', 'memberSelection');
   }
 }
 
-/** 队员线程：进入选择界面（记录回城点、离开城镇存在表）。 */
-function memberSelection(s) {
+// Channel disconnect and return-to-selection must also remove members
+// when ordinary leave is blocked by inSelect / inDungeon.
+function exit(s) {
   if (!s.ch) return;
-  require('dungeon').saveEntrance(s);
-  s.data.inSelect = true;
-  require('town').leave(s);
+  const cid = s.ch.id;
+  const pending = server.sharedGet(KEY_INV + cid, null);
+  if (pending && (!pending.targetSid || pending.targetSid === s.id)) cas(KEY_INV + cid, pending, null);
+  const id = server.sharedGet(KEY_OF + cid, 0);
+  const p = id && server.sharedGet(KEY_PARTY + id, null);
+  const dg = s.data.dg;
+  const sel = s.data.partySelect;
+  if (dg && dg.leaderSid) server.post(dg.leaderSid, 'dungeon', 'dropFollower', s.id);
+  if (dg && dg.followers) {
+    for (const sid of dg.followers) server.post(sid, 'dungeon', 'leaderLeft', s.id, dg.partyId);
+  }
+  if (sel && sel.leaderSid === s.id) {
+    const members = p && p.members || [];
+    for (const m of members) if (m && m.sid !== s.id) server.post(m.sid, 'dungeon', 'selectionEnded', sel.partyId, s.id);
+  }
+  s.data.partyBatch = null;
+  s.data.partySelect = null;
+  s.data.partyEntry = null;
+  s.data.inSelect = false;
+  s.data.inDungeon = false;
+  s.data.dg = null;
+  if (p && seatOf(p, s.id) >= 0) removeMember(p, s.id);
 }
 
 module.exports = {
+  stamp, selectionDetail, sendDetails, details,
+  exit,
   ERR, INVITE_MS, byId, of, memberCount, isLeader, actors, otherSessions, hostSlot, findByActor, infoBody, publish,
-  sendNetwork, registerPeerAddress, setInfo, invite, accept, reject, leave, control, beginSelection, memberSelection,
+  sendNetwork, registerPeerAddress, setInfo, invite, accept, reject, leave, leaveDungeon, control, beginSelection, memberSelection,
 };

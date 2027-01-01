@@ -35,6 +35,7 @@ function handle(s, pkt) {
   quests.normalize(ch);
   require('skills').normalize(ch);
   inv.ensureCoins(ch);
+  inv.normalizeArtifacts(s);
   inv.clearTowerItems(s, false);
   fatigue.dailyReset(s, false);
   if (!(ch.fatigueMax > 0)) ch.fatigueMax = pvf.rules.maxFatigue;
@@ -88,9 +89,11 @@ function handle(s, pkt) {
   s.notify(P.S2C.UNLOCK_INPUT);
   // A12: 仅同步个人仓库（space 2），跳过未确认的账号金库 space 12
   hook('个人仓库', () => require('cargo').sendCargo(s));
+  if (Number(ch.expertJob) === 1) hook('附魔师配方', () => require('expert').sendInfo(s));
   require('town').join(s);
   // 同步账号当前有效的契约（霸王/达人等），使重登后契约图标与效果保持。
   try { require('cashshop').sendPremiums(s); } catch (e) { log.error('契约同步出错', e); }
+  fatigue.apEvent(s,'login');
   hook('社交上线', () => require('social').onEnterGame(s));
   log.info('进入游戏', ch.name, 'Lv' + ch.level, '城镇', ch.village, '区域', ch.area);
 }

@@ -615,7 +615,7 @@ function settle(r) {
     const cur = chars[i];
     const participant = deltas[i] !== undefined;
     if (participant) {
-      if (p) p.post('pvp', 'applyResult', x.cid, deltas[i], cur.grade, points[i], outcomes[i]);
+      if (p) p.post('pvp', 'applyResult', x.cid, deltas[i], cur.grade, points[i], outcomes[i], r.mode);
       else applyOffline(x.cid, deltas[i], cur.grade, points[i], outcomes[i]);
     }
     if (!p) continue;
@@ -636,13 +636,14 @@ function settle(r) {
  * 在角色自己的线程写入结算（决斗经验 pvp_point、段位 pvp_grade、胜点 win_point、character_pvp 胜负场），并推 0:37（含胜点）。
  * @param {Session} s
  */
-function applyResult(s, cid, delta, grade, points, outcome) {
+function applyResult(s, cid, delta, grade, points, outcome, mode) {
   if (!s.ch || s.ch.id !== cid) { applyOffline(cid, delta, grade, points, outcome); return; }
   s.ch.pvpPoint = Math.max(0, Number(s.ch.pvpPoint || 0) + delta);
   s.ch.pvpGrade = grade;
   s.ch.winPoint = Number(s.ch.winPoint || 0) + points;
   recordOutcome(cid, outcome);
   require('exp').sendExpUp(s);
+  if (outcome===1 && [1,2,3].includes(mode)) require('fatigue').apEvent(s,17+mode);
 }
 
 function applyOffline(cid, delta, grade, points, outcome) {

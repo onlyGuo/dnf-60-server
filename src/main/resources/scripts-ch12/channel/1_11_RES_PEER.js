@@ -26,5 +26,5 @@ function handle(s, pkt) {
 function delegateTrade(s, pkt) {
   let trade = null;
   try { trade = require('trade'); } catch (e) { return false; }
-  return !!(trade && typeof trade.handlePeer === 'function' && trade.handlePeer(s, pkt));
+  return !!(trade && typeof trade.handlePeer === 'function' && trade.handlePeer(s, pkt, 11));
 }

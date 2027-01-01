@@ -13,6 +13,15 @@ const GRADE_TAG_ALL = /\[grade=\d\]/g;
 /** 每次打开邮箱下发的封数（A12 page 20）。 */
 const PAGE = 20;
 
+/** 交易、拍卖和摆摊转交已有实例。未记录封装的历史物品保持原状。 */
+function writeItemMail(characterId, sender, title, body, gold, it, count) {
+  return db.exec('INSERT INTO mails (character_id, sender_name, title, body, gold, item_id, item_count, item_upgrade, item_durability, item_grade,' +
+    ' item_amplify_type, item_amplify_value, item_seal, item_expire_at, item_enchant_card) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    characterId, sender, title, body, gold, it.itemId || 0, count, Math.max(0, Math.min(31, it.upgrade || 0)),
+    it.durability == null ? -1 : it.durability, it.grade == null ? -1 : it.grade,
+    it.amplifyType || 0, it.amplifyValue || 0, it.seal || 0, it.expireAt || 0, it.enchantCard || 0);
+}
+
 /**
  * 写一封 GM 邮件（离线发放）。
  * @param {number} characterId
@@ -21,6 +30,7 @@ const PAGE = 20;
  */
 function sendGmMail(characterId, m) {
   const body = (m.body || '') + (m.grade != null ? '[grade=' + m.grade + ']' : '');
+  if (m.itemId > 0 && m.seal != null) return writeItemMail(characterId, 'GM', m.title || 'GM 发放', body, m.gold || 0, m, m.count || 0);
   return db.exec('INSERT INTO mails (character_id, sender_name, title, body, gold, item_id, item_count, item_upgrade) VALUES (?,?,?,?,?,?,?,?)',
     characterId, 'GM', m.title || 'GM 发放', body, m.gold || 0, m.itemId || 0, m.count || 0, m.upgrade || 0);
 }
@@ -161,9 +171,15 @@ function buildList(rows, append, remaining) {
  * @param {Session} s
  */
 function openMailbox(s) {
+  let brief=null;
+  try { brief=require('fatigue').apInbox(s); } catch(e) { log.error('AP briefing skipped',e); }
   const loaded = new Set(s.data.mailLoaded || []);
   const all = listMails(s).filter(m => !loaded.has(Number(m.id)));
-  const page = all.slice(0, PAGE);
+  const page = all.slice(0, PAGE).map(row=>{
+    if(!brief || Number(row.sender_id)!==0 || row.sender_name!=='活跃度' || row.title!==brief.title ||
+       Number(row.item_id)!==0 || Number(row.gold)!==0)return row;
+    return Object.assign({},row,{body:brief.body});
+  });
   const remaining = all.length - page.length;
   s.notify(97, buildList(page, true, remaining));
   for (const m of page) loaded.add(Number(m.id));
@@ -267,7 +283,7 @@ function send(s, req) {
     const row = I.liveRow(s, I.SPACE.BAG, e.slot);
     if (!row || row.itemId !== e.itemId || row.count < e.count || e.slot < 3) return { ok: false, error: 17 };
     const def = I.itemDef(row.itemId);
-    if (!def || I.isLocked(row) || def.isQuestItem || Number(row.seal) || Number(row.expireAt) ||
+    if (!def || I.isLocked(row) || !require('social').tradable(row, 'mailOrStall') ||
       (def.isEquipment() && e.count !== 1)) return { ok: false, error: 23 };
     taken.push({ e, item: I.copyFields(row) });
   }
@@ -317,7 +333,7 @@ function handleSend(s, pkt, multi, id) {
 }
 
 module.exports = {
-  GRADE_TAG, handleSend, sendGmMail, claimGmMails,
+  GRADE_TAG, handleSend, writeItemMail, sendGmMail, claimGmMails,
   autoClaimEnabled, attachmentItem, applyAttachment, listMails, buildList, openMailbox, notifyNew, claim, changeState,
   findRecipient, postage, readSend, send,
 };

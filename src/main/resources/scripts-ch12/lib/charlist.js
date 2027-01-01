@@ -46,10 +46,20 @@ function writeRecord(w, mode, index, c, worn) {
     const e = worn[i];
     w.u8(e.slot).u32(e.itemId).u8((((e.upgrade || 0) & 31) << 1) | 0).u32(0).u32(0);
   }
-  w.u8(0).u32(0).u8(0); // guild flag, guild id, private store
+  // mode 0 is rebuilt on login, equipment changes and for town peers.
+  // One snapshot for id, level and name. Level 0 is a valid newly created guild.
+  let guild = null;
+  try {
+    guild = db.queryOne('SELECT g.id, g.name, g.level FROM guild_members m '
+      + 'JOIN guilds g ON g.id = m.guild_id WHERE m.character_id = ?', c.id);
+  } catch (e) {
+    // An unavailable social table must not abort character selection.
+    log.error('公会外观查询失败，继续发送基础角色信息', e);
+  }
+  w.u8(0).u32(guild ? Number(guild.id) : 0).u8(0); // reserved, guild id, private store
   w.u32(0).u32(0).u8(0); // pet item, pet name len 0, pet alive
   w.u8(0).u32(0).u8(0).u32(0); // blackDiamond, blacklistPoints
-  w.u8(0).u32(0); // guild level, guild name len 0
+  w.u8(guild ? Number(guild.level) : 0).lenStr(guild ? String(guild.name) : '');
   w.u32(0).u8(0).u8(0).u8(0);
   w.u8(c.expertJob || 0).u32(c.expertExp || 0);
   w.u8(0).u16(0).u8(1).u32(0).u32(0).u32(0); // cof

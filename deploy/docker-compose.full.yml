@@ -26,7 +26,7 @@ services:
       retries: 20
 
   dnf60-server:
-    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.13-full}
+    image: ${DNF_IMAGE:-guoshengkai/dnf60-server:1.2.14-full}
     container_name: dnf60-server
     restart: unless-stopped
     depends_on:
@@ -41,6 +41,7 @@ services:
       - "10001:10001"
       - "10002:10002"
       - "5063:5063/udp"
+      - "5064:5064"
     environment:
       DNF_DB_HOST: mysql
       DNF_DB_PORT: "3306"

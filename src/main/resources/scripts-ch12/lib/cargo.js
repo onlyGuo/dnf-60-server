@@ -15,6 +15,15 @@ const VAULT_DEFAULT = 120;
 
 function inv() { return require('inventory'); }
 
+// RowSet.move exchanges the payloads into new rows. Consume a seal only
+// on the item which actually arrived in a worn slot after all checks.
+function wearSwap(s, space, slot, equipSlot) {
+  const I = inv(), items = s.ch.items;
+  items.move([space, slot], [I.SPACE.WORN, equipSlot]);
+  const worn = items.get(I.SPACE.WORN, equipSlot);
+  if (worn && worn.seal && I.initialSeal(worn.itemId)) worn.seal = 0;
+}
+
 /** 个人仓库格数。 */
 function cargoCapacity(s) {
   const c = Number(s.ch.kv.get('cargoCapacity', CARGO_DEFAULT));
@@ -59,6 +68,7 @@ function bagSlotOk(slot, itemId) {
   if (!itemId) return slot >= 3 && slot <= 168;
   const d = I.itemDef(itemId);
   if (!d) return false;
+  if (I.isArtifact(itemId)) return false;
   if (I.isAvatarItem(itemId)) return false; // 时装只能放在时装栏（space 4）
   const [a, b] = I.rangeOf(itemId);
   if (slot >= a && slot <= b) return true;
@@ -74,6 +84,10 @@ function bagSlotOk(slot, itemId) {
 function container(s, wire) {
   const I = inv();
   if (wire === I.WIRE.BAG) return rowContainer(s, I.SPACE.BAG, wire, bagSlotOk);
+  if (wire === I.WIRE.CREATURE) {
+    return rowContainer(s, I.SPACE.CREATURE, wire, (slot,id) =>
+      I.artifactSlot(slot) && (!id || I.isArtifact(id)));
+  }
   if (wire === I.WIRE.AVATAR) {
     return rowContainer(s, I.SPACE.AVATAR, wire, (slot, itemId) => slot >= I.SLOTS.AVATAR[0] && slot <= I.SLOTS.AVATAR[1] && (!itemId || I.isAvatarItem(itemId)));
   }
@@ -173,6 +187,39 @@ function move(s, m) {
   const I = inv();
   const fail = { ok: false, srcWire: m.srcWire, dstWire: m.dstWire };
   const W = I.WIRE;
+  // Native tab 7 can only move identified gear within 140..188, to/from
+  // personal cargo, or to/from a matching pet equipment slot by manual request.
+  if (m.srcWire === W.CREATURE || m.dstWire === W.CREATURE) {
+    const fromPet = m.srcWire === W.CREATURE;
+    const other = fromPet ? m.dstWire : m.srcWire;
+    const p = fromPet ? m.srcSlot : m.dstSlot;
+    const q = fromPet ? m.dstSlot : m.srcSlot;
+    if (!I.artifactSlot(p)) return fail;
+    if (other === W.WORN) {
+      if (q < 20 || q > 22) return fail;
+      const held = I.liveRow(s,I.SPACE.CREATURE,p);
+      const worn = I.liveRow(s,I.SPACE.WORN,q);
+      if (!(fromPet ? held : worn)) return fail;
+      if ((fromPet ? m.srcItem : m.dstItem) && (!held || held.itemId !== (fromPet ? m.srcItem : m.dstItem))) return fail;
+      if ((fromPet ? m.dstItem : m.srcItem) && (!worn || worn.itemId !== (fromPet ? m.dstItem : m.srcItem))) return fail;
+      if (worn && (!I.isArtifact(worn.itemId) || I.itemDef(worn.itemId).wearSlot !== q)) return fail;
+      const eq = require('equip');
+      if (held && (!I.isArtifact(held.itemId) || eq.wearError(s.ch,held.itemId,q,eq.monarchLevelAllowance(s.account)))) return fail;
+      s.ch.items.move([I.SPACE.CREATURE,p],[I.SPACE.WORN,q]);
+      return {ok:true,srcWire:W.CREATURE,srcSlot:p,count:1,dstWire:W.WORN,dstSlot:q,worn:true};
+    }
+    if (other !== W.CARGO && other !== W.CREATURE) return fail;
+    if (other === W.CREATURE && !I.artifactSlot(q)) return fail;
+    if (other === W.CARGO && (q < 0 || q >= cargoCapacity(s))) return fail;
+    if (P.inDungeon(s)) return fail;
+    const srcSpace = I.wireToSpace(m.srcWire), dstSpace = I.wireToSpace(m.dstWire);
+    let a = s.ch.items.get(srcSpace,m.srcSlot), b = s.ch.items.get(dstSpace,m.dstSlot);
+    if ((m.srcItem && (!a || a.itemId !== m.srcItem)) || (m.dstItem && (!b || b.itemId !== m.dstItem))) return fail;
+    if ((!a && !b) || (other === W.CARGO && (!a || b)) || (other === W.CREATURE && p === q)) return fail;
+    for (const r of [a,b]) if (r && (!I.isArtifact(r.itemId) || r.count !== 1 || I.isExpired(r))) return fail;
+    s.ch.items.move([srcSpace,m.srcSlot],[dstSpace,m.dstSlot]);
+    return {ok:true,srcWire:m.srcWire,srcSlot:a?m.srcSlot:m.dstSlot,count:1,dstWire:m.dstWire,dstSlot:a?m.dstSlot:m.srcSlot,worn:false};
+  }
   // ---- 穿戴 / 卸下（背包 0 / 时装栏 1 ↔ 穿戴栏 3） ----
   const holds = (w) => w === W.BAG || w === W.AVATAR;
   if ((holds(m.srcWire) && m.dstWire === W.WORN) || (m.srcWire === W.WORN && holds(m.dstWire))) {
@@ -200,15 +247,18 @@ function move(s, m) {
     // C#：源格没有该物品时按物品编号在源空间里找（客户端界面与服务端槽位不同步时）
     if (equipping && wantHeld && (!heldRow || heldRow.itemId !== wantHeld)) {
       const alt = s.ch.items.where(space).find(r => r.itemId === wantHeld && r.slot >= slotLo && !I.isExpired(r));
-      if (!alt) return fail;
+      // A stale request must not unseal a different copy of the same item.
+      if (!alt || alt.seal) return fail;
       heldRow = alt;
     }
     if (!heldRow && !wornRow) return fail;
+    if ((heldRow && I.isArtifact(heldRow.itemId)) || (wornRow && I.isArtifact(wornRow.itemId))) return fail;
     // 霸王之契约有效期内放宽穿戴等级（客户端详情面板同样会把需求等级显示为降低后的绿色数值）。
     if (heldRow && require('equip').wearError(s.ch, heldRow.itemId, equipSlot, require('equip').monarchLevelAllowance(s.account))) return fail;
     if (wornRow && space === I.SPACE.BAG && !bagSlotOk(heldRow ? heldRow.slot : slot, wornRow.itemId)) return fail;
     const realSlot = heldRow ? heldRow.slot : slot;
-    s.ch.items.move([space, realSlot], [I.SPACE.WORN, equipSlot]);
+    if (heldRow && heldRow.seal && heldRow.itemId !== wantHeld) return fail;
+    wearSwap(s, space, realSlot, equipSlot);
     // C# 0x413140：回包固定为 (背包/时装栏, 槽) ↔ (3, 穿戴槽)
     return { ok: true, srcWire: I.spaceToWire(space), srcSlot: realSlot, count: 1, dstWire: W.WORN, dstSlot: equipSlot, worn: true };
   }

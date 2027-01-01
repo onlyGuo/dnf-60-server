@@ -18,6 +18,25 @@ function handle(s, pkt) {
   for (const x of r.rewards) w.u32(x.itemId).u32(x.count);
   s.reply(170, w);
   const rows = r.entries.filter(e => e.row).map(e => e.row);
-  rows.push(inv.liveRow(s, inv.SPACE.BAG, slot) || { slot, itemId: 0, count: 0 });
+  // Empty slot deltas with itemId=0 can leave the booster icon stuck (or flash a coin)
+  // in A12, whether opened from the quickbar or the bag. Omit the emptied slot from 0:14
+  // and refresh tab 0 with 0:13 + 0:270 whenever the source slot is depleted.
+  const currentSlot = inv.liveRow(s, inv.SPACE.BAG, slot);
+  if (currentSlot) rows.push(currentSlot);
   inv.sendChanged(s, rows, r.entries.some(e => e.itemId === 0));
+  if (r.remaining === 0 || !currentSlot) {
+    // Success has already been settled. Refresh only tab 0. Do not run the
+    // expiry/normalization side effects of sendFull or retry the grant.
+    try {
+      const current = inv.toClientRows(s).map(row =>
+        row.slot <= inv.SLOTS.WIN_POINT ? row : s.ch.items.get(inv.SPACE.BAG, row.slot)
+      ).filter(row => row && !inv.isExpired(row)).sort((a,b) => a.slot-b.slot);
+      const list = writer().u8(inv.WIRE.BAG).u16(current.length);
+      for (const row of current) inv.writeRow(list,row);
+      s.notify(require('proto').S2C.ITEM_LIST,list);
+      inv.sendLockList(s);
+    } catch (e) {
+      log.error('Booster bag refresh failed after completed opening',e);
+    }
+  }
 }

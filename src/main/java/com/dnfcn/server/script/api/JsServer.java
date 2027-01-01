@@ -45,6 +45,7 @@ public final class JsServer extends ApiObject {
             m.put("webUrl", cfg.webUrl());
             m.put("serverGroup", p.getChannel().getServerGroup());
             m.put("udpPort", p.getUdp().getPort());
+            m.put("relayTcpPort", p.getRelay().isEnabled() ? p.getRelay().getPort() : 0);
             m.put("bridgePorts", ProxyArray.fromList(new ArrayList<>(p.getBridge().getPorts())));
             List<Object> chs = new ArrayList<>();
             for (ServerConfigService.ChannelConfig c : cfg.channels()) {

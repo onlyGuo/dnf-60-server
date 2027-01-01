@@ -2,7 +2,7 @@
 // @name inventory
 // @title 背包与物品
 // @category 公共库
-// @desc 存档模型约定（space/slot 与客户端页签/槽位映射，按 C#）、背包全量 0:13 / 增量 0:14（每项 21 字节）、放入/移除/计数/金币。
+// @desc 存档模型约定（space/slot 与客户端页签/槽位映射，按 C#）、背包全量 0:13 / 增量 0:14（普通行 25 字节）、放入/移除/计数/金币。
 
 'use strict';
 
@@ -19,19 +19,27 @@ const P = require('proto');
  *    角色库的 space 号与网络 tab 号不完全相同，对应关系见 WIRE / wireToSpace / spaceToWire。
  * 说明：C# 数据库主背包 tab=1、穿戴 tab=3，网络上主背包 tab=0（MapClientTabToDbTab）；这里直接用客户端页签号作 space。
  */
-const SPACE = Object.freeze({ BAG: 0, STORAGE: 1, VAULT: 2, WORN: 3, AVATAR: 4 });
+const SPACE = Object.freeze({ BAG: 0, STORAGE: 1, VAULT: 2, WORN: 3, AVATAR: 4, CREATURE: 7 });
 
 /** 主背包槽位区间（C#）。AVATAR 是时装栏（space 4）的槽位区间（A12：0..104）。 */
 const SLOTS = Object.freeze({
   GOLD: 0, COIN: 1, WIN_POINT: 2, QUICK_START: 3, QUICK_END: 8,
   EQUIP: [9, 40], CONSUMABLE: [41, 72], MATERIAL: [73, 104], EXPERT: [105, 136], QUEST: [137, 168],
-  AVATAR: [0, 104],
+  AVATAR: [0, 104], ARTIFACT: [140, 188],
 });
 
 /** 复活币物品编号（coin.stk）、决斗胜点编号（medal.stk）与新角色默认复活币数量（C# GetOrInitLifeCoins）。 */
 const COIN_ITEM = 1;
 const WIN_POINT_ITEM = 2;
 const COIN_DEFAULT = 10;
+
+// Explicit opt-in for newly generated equipment. Never derive a transfer,
+// buyback, GM, quest, or previously stored item's state from rarity.
+function initialSeal(itemId) {
+  const def = defOf(itemId);
+  if (!def || !def.isEquipment() || def.isQuestItem) return 0;
+  return def.attachType === '[sealing]' || def.attachType === '[sealing trade]' ? 1 : 0;
+}
 
 function defOf(itemId) {
   return itemId > 0 ? pvf.items.get(itemId) : null;
@@ -91,12 +99,51 @@ function clearTowerItems(s, notify) {
 }
 
 /**
- * 物品放入时的归属空间：时装 → space 4（时装栏），其余 → space 0（主背包）。
+ * 物品放入时的归属空间：时装 → space 4（时装栏），宠物装备 → space 7，其余 → space 0（主背包）。
  * @param {number} itemId
  * @returns {number}
  */
 function homeSpace(itemId) {
-  return isAvatarItem(itemId) ? SPACE.AVATAR : SPACE.BAG;
+  return isAvatarItem(itemId) ? SPACE.AVATAR : isArtifact(itemId) ? SPACE.CREATURE : SPACE.BAG;
+}
+
+// A12: pet gear only. Never treat pets (0..139) or feed (189..237) as gear.
+function isArtifact(id) {
+  const d = defOf(Number(id));
+  return !!(d && d.isEquipment() && d.category === 'artifact' && d.space === WIRE.CREATURE &&
+    d.spaceSlotStart === SLOTS.ARTIFACT[0] && d.spaceSlotEnd === SLOTS.ARTIFACT[1] &&
+    d.wearSlot >= 20 && d.wearSlot <= 22);
+}
+function artifactSlot(slot) {
+  return Number.isInteger(slot) && slot >= SLOTS.ARTIFACT[0] && slot <= SLOTS.ARTIFACT[1];
+}
+function nextArtifact(ch) {
+  return firstEmptyIn(ch, SPACE.CREATURE, SLOTS.ARTIFACT[0], SLOTS.ARTIFACT[1]);
+}
+function artifactRoom(ch, n) {
+  for (let i=SLOTS.ARTIFACT[0]; i<=SLOTS.ARTIFACT[1] && n>0; i++)
+    if (!ch.items.has(SPACE.CREATURE,i)) n--;
+  return n === 0;
+}
+// Called once at selection, before the initial inventory snapshot, never on a timer.
+function normalizeArtifacts(s) {
+  const ch = s.ch;
+  let moved = 0;
+  for (const r of Array.from(ch.items.where(SPACE.BAG))) {
+    if (r.slot < SLOTS.QUICK_START || r.count !== 1 || isExpired(r) || !isArtifact(r.itemId)) continue;
+    const slot = nextArtifact(ch);
+    if (slot < 0) break;
+    ch.items.move([SPACE.BAG,r.slot],[SPACE.CREATURE,slot]);
+    moved++;
+  }
+  return moved;
+}
+function sendArtifactFull(s) {
+  const rows = s.ch.items.where(SPACE.CREATURE).filter(r =>
+    artifactSlot(r.slot) && isArtifact(r.itemId) && !isExpired(r));
+  const w = writer().u8(WIRE.CREATURE).u16(rows.length);
+  for (const r of rows) writeRow(w,r);
+  s.notify(P.S2C.ITEM_LIST,w);
 }
 
 /**
@@ -161,7 +208,10 @@ function toClientRows(s) {
   out.push({ slot: 2, itemId: WIN_POINT_ITEM, count: Math.max(0, Number(ch.winPoint || 0)), upgrade: 0, durability: 0, grade: 0 });
   for (const r of rows) {
     if (r.slot <= SLOTS.WIN_POINT || r.itemId <= 0) continue;
-    out.push({ slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade });
+    out.push({
+      slot: r.slot, itemId: r.itemId, count: r.count, upgrade: r.upgrade, durability: r.durability, grade: r.grade,
+      seal: r.seal, enchantCard: r.enchantCard, amplifyType: r.amplifyType, amplifyValue: r.amplifyValue
+    });
   }
   return out;
 }
@@ -214,6 +264,7 @@ function sendFull(s) {
   for (const r of rows) writeRow(w, r);
   s.notify(P.S2C.ITEM_LIST, w);
   sendAvatarFull(s);
+  if (s.ch.items.where(SPACE.CREATURE).length) sendArtifactFull(s);
 }
 
 /** 只发时装栏全量（tab 1）。 */
@@ -226,17 +277,19 @@ function sendAvatarFull(s) {
 }
 
 /**
- * 发送增量（cls=0 id=14，弹左下角“获得 xxx”提示）。行按所在空间分组：时装栏的行（row.space === 4）发 tab 1，其余发 tab 0。
+ * 发送增量（cls=0 id=14，弹左下角“获得 xxx”提示）。行按所在空间分组：时装发 tab 1，宠物装备发 tab 7，其余发 tab 0。
  * rows 可以是 ItemRow，或 {slot, itemId:0} 表示该格已清空；金币变化可传 {slot:0, itemId:0, count:gold}。
  * @param {Session} s
  * @param {Array<ItemRow|Object>} rows
  */
 function sendDelta(s, rows) {
   if (!s.ch || !rows || rows.length === 0) return;
-  const bag = [], avatar = [];
+  const bag = [], avatar = [], pet = [];
   for (const r of rows) {
     if (!r) continue;
-    (r.space === SPACE.AVATAR ? avatar : bag).push(r);
+    if (r.space === SPACE.CREATURE) {
+      if (artifactSlot(r.slot) && (!r.itemId || isArtifact(r.itemId))) pet.push(r);
+    } else (r.space === SPACE.AVATAR ? avatar : bag).push(r);
   }
   if (bag.length) {
     const w = writer().u8(0).u16(bag.length);
@@ -245,6 +298,11 @@ function sendDelta(s, rows) {
       else writeRow(w, r);
     }
     s.notify(P.S2C.UPDATE_ITEM_LIST, w);
+  }
+  if (pet.length) {
+    const w = writer().u8(WIRE.CREATURE).u16(pet.length);
+    for (const r of pet) writeRow(w,r);
+    s.notify(P.S2C.UPDATE_ITEM_LIST,w);
   }
   if (avatar.length) {
     const w = writer().u8(WIRE.AVATAR).u16(avatar.length);
@@ -310,7 +368,7 @@ function rangeOf(itemId) {
  * @param {Session} s 已选角色的会话
  * @param {number} itemId 物品编号（0 = 金币，等同 addGold）
  * @param {number} [count=1] 数量（装备为件数）
- * @param {{upgrade?:number, grade?:number, durability?:number, expireAt?:number, locked?:number}} [opts]
+ * @param {{upgrade?:number, grade?:number, durability?:number, expireAt?:number, locked?:number, seal?:number}} [opts]
  * @returns {ItemRow|null} 放入的行（装备多件时为最后一件；全部行用 addItems）；背包满返回 null
  */
 function addItem(s, itemId, count, opts) {
@@ -341,11 +399,15 @@ function addItems(s, itemId, count, opts) {
   if (def.isEquipment()) {
     const dur = opts.durability != null ? opts.durability : def.durability;
     const grade = opts.grade != null ? Math.max(0, Math.min(4, opts.grade)) : 4;
-    const avatar = isAvatarItem(itemId);
+    const avatar = isAvatarItem(itemId), artifact = isArtifact(itemId);
     for (let i = 0; i < n; i++) {
       let space = SPACE.BAG;
       let slot;
-      if (avatar) {
+      if (artifact) {
+        space = SPACE.CREATURE;
+        slot = nextArtifact(ch);
+        if (slot < 0) break;
+      } else if (avatar) {
         space = SPACE.AVATAR;
         slot = firstEmptyIn(ch, SPACE.AVATAR, SLOTS.AVATAR[0], SLOTS.AVATAR[1]);
         if (slot < 0) break;
@@ -356,7 +418,7 @@ function addItems(s, itemId, count, opts) {
       }
       out.push(ch.items.put([space, slot], {
         itemId, count: 1, upgrade: Math.max(0, Math.min(31, opts.upgrade || 0)), durability: dur, grade,
-        amplifyType: 0, amplifyValue: 0, seal: 0, locked: opts.locked || 0, expireAt: opts.expireAt || 0,
+        amplifyType: 0, amplifyValue: 0, seal: Number(opts.seal) === 1 ? 1 : 0, locked: opts.locked || 0, expireAt: opts.expireAt || 0,
       }));
     }
     return out;
@@ -480,7 +542,7 @@ const LIMIT = Object.freeze({ GOLD: 2147483647, CERA: 2147483647, COUNT: 2147483
 
 /**
  * 网络空间号（客户端 itemspace）：0 主背包、1 时装栏（A12 itemspace 1，存 character_items space 4）、2 个人仓库（A12 cargo）、3 穿戴栏、
- * 7 宠物栏（未用）；12 = 账号金库（未确认，DNF_test.exe 是否有账号金库界面与其空间号均未抓包确认，暂定 12）。
+ * 7 宠物栏（仅 140..188 宠物装备）；12 = 账号金库（未确认，DNF_test.exe 是否有账号金库界面与其空间号均未抓包确认，暂定 12）。
  */
 const WIRE = Object.freeze({ BAG: 0, AVATAR: 1, CARGO: 2, WORN: 3, CREATURE: 7, VAULT: 12 });
 
@@ -493,6 +555,7 @@ function wireToSpace(wire) {
   if (wire === WIRE.BAG) return SPACE.BAG;
   if (wire === WIRE.AVATAR) return SPACE.AVATAR;
   if (wire === WIRE.CARGO) return SPACE.STORAGE;
+  if (wire === WIRE.CREATURE) return SPACE.CREATURE;
   if (wire === WIRE.WORN) return SPACE.WORN;
   return -1;
 }
@@ -506,6 +569,7 @@ function spaceToWire(space) {
   if (space === SPACE.BAG) return WIRE.BAG;
   if (space === SPACE.AVATAR) return WIRE.AVATAR;
   if (space === SPACE.STORAGE) return WIRE.CARGO;
+  if (space === SPACE.CREATURE) return WIRE.CREATURE;
   if (space === SPACE.WORN) return WIRE.WORN;
   return -1;
 }
@@ -636,8 +700,15 @@ function storeItem(s, item, opts) {
     const base = putValues(Object.assign({ upgrade: 0, grade: 4, durability: d.durability }, item, { count: 1 }));
     if (item.durability == null) base.durability = d.durability;
     if (item.grade == null) base.grade = 4;
-    const avatar = isAvatarItem(item.itemId);
+    const avatar = isAvatarItem(item.itemId), artifact = isArtifact(item.itemId);
     while (left > 0) {
+      if (artifact) {
+        const slot = nextArtifact(ch);
+        if (slot < 0) break;
+        rows.push(ch.items.put([SPACE.CREATURE, slot], Object.assign({},base)));
+        left--;
+        continue;
+      }
       if (avatar) {
         const aslot = firstEmptyIn(ch, SPACE.AVATAR, SLOTS.AVATAR[0], SLOTS.AVATAR[1]);
         if (aslot < 0) break;
@@ -762,6 +833,7 @@ function sendChanged(s, rows, withGold) {
   const m = new Map();
   for (const r of rows || []) {
     if (!r) continue;
+    if (r.space === SPACE.CREATURE) { m.set('p'+r.slot,r); continue; }
     if (r.space != null && r.space !== SPACE.BAG && r.space !== SPACE.AVATAR) continue;
     m.set((r.space === SPACE.AVATAR ? 'a' : 'b') + r.slot, r);
   }
@@ -828,8 +900,9 @@ function purgeExpiredAndSync(s) {
 }
 
 module.exports = {
-  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT,
+  SPACE, SLOTS, COIN_ITEM, WIN_POINT_ITEM, COIN_DEFAULT, initialSeal,
   isEquipment, isAvatarItem, isTowerItem, clearTowerItems, homeSpace, wireCount, avatarRemainingSeconds, writeRow, toClientRows, avatarClientRows, sendFull, sendAvatarFull, sendDelta,
+  isArtifact, artifactSlot, artifactRoom, normalizeArtifacts, sendArtifactFull,
   normalizeAvatars, sortAvatar, ensureCoins, firstEmpty, firstEmptyIn, rangeOf,
   addItem, addItems, removeItem, removeCount, countOf, addGold, gold, sendLockList,
   // 追加

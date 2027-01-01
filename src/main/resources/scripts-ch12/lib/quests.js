@@ -437,6 +437,19 @@ function completeCore(s, questId, selectIdx, repeatCount, opts) {
   if (!repeatable) rep = 1;
   const sel = selectIdx == null ? -1 : selectIdx;
 
+  // Check the actual chosen rewards before marking complete or consuming materials.
+  const grants = q ? Array.from(q.rewardItems).map(r => ({ itemId: r.itemId, count: r.count })) : [];
+  if (q && q.selectRewardItems.length) {
+    const a = q.selectRewardItems;
+    const g = a[sel >= 0 && sel < a.length ? sel : 0];
+    grants.push({ itemId: g.itemId, count: g.count });
+  }
+  let needed = 0;
+  for (const g of grants) if (inv.isArtifact(g.itemId)) needed += Math.max(1,g.count)*rep;
+  if (needed && !inv.artifactRoom(ch,needed)) {
+    return { ok:false, questId, error:4, exp:0, gold:0, consumed:[], changed:[], rewards:[], levels:0 };
+  }
+
   // 先校验 [seeking] 所需金币（itemId=0）、决斗胜点（itemId=2）或背包物品是否足够（GM 强制完成时跳过材料校验与扣除）
   const isSeeking = !gmForce && !!(q && String(q.questType || '').toLowerCase().indexOf('seeking') >= 0);
   if (isSeeking) {
@@ -528,12 +541,6 @@ function completeCore(s, questId, selectIdx, repeatCount, opts) {
       growTypeChanged = true;
       require('skills').grant(ch, Array.from(pvf.jobs.growTypeSkills(ch.job, ch.growType)));
     } else {
-      const grants = Array.from(q.rewardItems).map(r => ({ itemId: r.itemId, count: r.count }));
-      const selects = q.selectRewardItems;
-      if (selects.length > 0) {
-        const idx = sel >= 0 && sel < selects.length ? sel : 0;
-        grants.push({ itemId: selects[idx].itemId, count: selects[idx].count });
-      }
       for (const g of grants) {
         if (g.itemId === 0) {
           gold += Number(pvf.quests.goldReward(q, ch.level, g.count)) * rep;
@@ -579,7 +586,9 @@ function complete(s, questId, selectIdx, repeatCount, opts) {
     w.u8(3);
   } else {
     w.u8(0);
-    const rewards = r.rewards.slice(0, 250);
+    // 1:36 has no tab field. Slot 140 on tab 0 belongs to quest items.
+    // Deliver pet gear via the ordinary tab-aware inventory notification.
+    const rewards = r.rewards.filter(x => x.row.space !== inv.SPACE.CREATURE).slice(0, 250);
     w.u8(rewards.length);
     for (const x of rewards) {
       w.u16(x.row.slot).u32(x.row.itemId).u32(inv.isEquipment(x.row.itemId) ? inv.wireCount(x.row) : x.count)
@@ -587,6 +596,8 @@ function complete(s, questId, selectIdx, repeatCount, opts) {
     }
   }
   s.reply(P.C2S.FINISH_QUEST, w);
+  const gear = r.rewards.filter(x => x.row.space === inv.SPACE.CREATURE).map(x => x.row);
+  if (gear.length) inv.sendChanged(s,gear,false);
   const exp = require('exp');
   exp.sendExpUp(s);
   if (r.winPointChanged) inv.sendDelta(s, [inv.winPointRow(s)]);

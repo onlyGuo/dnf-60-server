@@ -5,7 +5,7 @@ FROM eclipse-temurin:27-jre
 
 LABEL org.opencontainers.image.title="dnf60-server" \
       org.opencontainers.image.description="DNF 国服 60 版本服务端（A5/A12 双版本，默认激活 A12）：Netty + GraalJS 协议脚本 + MySQL + Web 控制台 + MCP" \
-      org.opencontainers.image.version="1.2.13"
+      org.opencontainers.image.version="1.2.14"
 
 ENV TZ=Asia/Shanghai \
     LANG=C.UTF-8 \
@@ -33,7 +33,7 @@ RUN chmod +x /app/entrypoint.sh && mkdir -p /app/data /app/logs /app/config /app
 VOLUME ["/app/game-files", "/app/data", "/app/logs"]
 
 # Web/门户/控制台/MCP、网关、频道（运行时可在控制台增删改）、UDP
-EXPOSE 8080 7000-7004 7101 7200 10001 10002 5063/udp
+EXPOSE 8080 7000-7004 7101 7200 10001 10002 5063/udp 5064/tcp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /api/portal/status HTTP/1.0\r\n\r\n" >&3 && head -1 <&3 | grep -q 200'

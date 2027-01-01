@@ -328,7 +328,7 @@ function purchase(s, sel) {
     if (require('cargo').cargoCapacity(s) !== need) return fail(1);
     cargoInc = 16;
   } else if (g.category === 1) {
-    if (g.item !== 1) return fail(1);
+    if (g.item !== 1 || !Number.isSafeInteger(g.count) || g.count <= 0) return fail(1);
     coin = g.count;
   } else if (g.category === 2 || g.category === 3) {
     if (!I.itemDef(g.item)) return fail(1);
@@ -349,9 +349,17 @@ function purchase(s, sel) {
     if (!rows) return fail(4);
   }
   if (coin) {
-    I.ensureCoins(s.ch);
+    // A12: only charge for a complete grant. Keep existing rows and default initialization.
+    if (!Number.isSafeInteger(coin) || coin <= 0 || coin > I.LIMIT.COUNT) return fail(1);
+    const oldCoin = s.ch.items.get(I.SPACE.BAG, I.SLOTS.COIN);
+    if (oldCoin && oldCoin.itemId !== I.COIN_ITEM) return fail(4);
+    if (!oldCoin) I.ensureCoins(s.ch);
     const c = s.ch.items.get(I.SPACE.BAG, I.SLOTS.COIN);
-    if (c && c.itemId === I.COIN_ITEM) { c.count = Math.min(I.LIMIT.COUNT, Number(c.count) + coin); rows.push(c); }
+    const count = c && Number(c.count);
+    if (!c || c.itemId !== I.COIN_ITEM || !Number.isSafeInteger(count) ||
+        count < 0 || count > I.LIMIT.COUNT - coin) return fail(4);
+    c.count = count + coin;
+    rows.push(c);
   }
   let newCargoCapacity = 0;
   if (cargoInc) {

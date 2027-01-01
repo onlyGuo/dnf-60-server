@@ -372,6 +372,7 @@ function settle(s, cleared) {
 
   const rounds = Math.max(0, Math.min(d.altarMaxRounds || 15, d.altarCompletedRounds || 0));
   const maxRounds = d.altarMaxRounds || 15;
+  if (maxRounds>0 && rounds===maxRounds) require('fatigue').apEvent(s,26);
   const totalMs = rounds > 0 ? Math.max(1000, d.altarTotalMs || 0) : 0;
   const rr = rewardRules();
   const expW = rounds < rr.expWeights.length ? rr.expWeights[rounds] : 0;

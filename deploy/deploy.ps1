@@ -3,7 +3,7 @@
 param(
     [string]$Target = "root@192.168.1.25",
     [string]$PublicHost = "192.168.1.25",
-    [string]$Version = "1.2.13",
+    [string]$Version = "1.2.14",
     [switch]$SkipBuild,
     [switch]$SkipGameFiles,
     [switch]$BuildFull,
@@ -23,6 +23,26 @@ if (-not $SkipBuild) {
     Step "Build web UI"
     Push-Location (Join-Path $root "webui"); & npm run build | Out-Null; Pop-Location
     if (-not (Test-Path (Join-Path $root "launcher\dist\DNFLauncher.exe"))) { throw "launcher\dist is empty; run launcher\build.cmd first" }
+}
+
+Step "Refresh client patch manifests"
+foreach ($patchDir in @("client-patch", "client-patch-ch12")) {
+    $mk = Join-Path $root "$patchDir\make-manifest.ps1"
+    if (-not (Test-Path $mk)) { throw "Missing $mk" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $mk
+    if ($LASTEXITCODE -ne 0) { throw "make-manifest.ps1 failed for $patchDir" }
+    $mfPath = Join-Path $root "$patchDir\manifest.json"
+    $mf = [IO.File]::ReadAllText($mfPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    foreach ($f in $mf.files) {
+        $fp = Join-Path (Join-Path $root $patchDir) $f.path
+        if (-not (Test-Path $fp)) { throw "Missing patch file: $patchDir/$($f.path)" }
+        $len = (Get-Item $fp).Length
+        $hash = (Get-FileHash -Algorithm SHA256 $fp).Hash.ToLower()
+        if ($len -ne $f.size -or $hash -ne $f.sha256) {
+            throw "Manifest mismatch after refresh: $patchDir/$($f.path) (actual $len/$hash vs manifest $($f.size)/$($f.sha256))"
+        }
+    }
+    Write-Host ("    OK: {0}/manifest.json ({1} files)" -f $patchDir, $mf.files.Count) -ForegroundColor Green
 }
 
 Step "Stage build context"
@@ -82,7 +102,7 @@ if (-not $NoRestart) {
     & ssh @ssh "cd /opt/dnf-server && docker compose up -d --force-recreate && docker compose ps"
 
     Step "Open firewall ports"
-    & ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
+    & ssh @ssh "if systemctl is-active --quiet firewalld; then for p in 8080/tcp 7000-7004/tcp 7101/tcp 7200/tcp 10001-10002/tcp 5063/udp 5064/tcp; do firewall-cmd -q --permanent --add-port=`$p; done; firewall-cmd -q --reload; firewall-cmd --list-ports; fi"
     Step "Done. Portal: http://$PublicHost`:8080/  Console: http://$PublicHost`:8080/admin"
 } else {
     Step "Skipped container restart (-NoRestart). Built images: dnf60-server:$Version$(if ($BuildFull) { ", dnf60-server:$Version-full" })"

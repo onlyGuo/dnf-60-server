@@ -175,10 +175,10 @@ function sendPartyInfo(s) {
   }
   // 2011 CN A12 0:9 PARTY_INFO (IDA sub_441EB0):
   //   u16 count(1) + u16 partyId(1) + u8 infoType(0)
-  //   + u8 titleIdx(0) + u32 titleLen(0) + u8 maxMembers(4) + u8 flag(0) + u16 dungeonIdx(0xFFFF) + u8 dungeonDiff(0)
-  //   + 4×(u16 actorId, u8 sex/state) + u8 leaderSeat(0) + u8 flag2(0)  = 29 bytes
+  //   + u8 titleIdx(0) + u32 titleLen(0) + u8 seatFlag(0) + u8 maxMembers(4) + u16 dungeonIdx(0xFFFF) + u8 dungeonDiff(0)
+  //   + 4×(u16 actorId, u8 sex/state) + u8 seatFlag(0) + u8 leaderSeat(0)  = 29 bytes
   const w = writer().u16(1).u16(1).u8(0)
-    .u8(0).u32(0).u8(4).u8(0).u16(0xFFFF).u8(0);
+    .u8(0).u32(0).u8(0).u8(4).u16(0xFFFF).u8(0);
   for (let i = 0; i < 4; i++) {
     if (i === 0) w.u16(P.actorId(s.ch.id)).u8(1);
     else w.u16(0xFFFF).u8(0xFF);
@@ -240,7 +240,7 @@ function enterRoomBody(room, revisit, objectDrops) {
     const hw = m.hellWave || 0;
     const hid = hw > 0 ? 1 : 0;
     w.u16(hw).u32(m.spawnIndex >>> 0).u16(m.objId).u16(m.monsterId)
-      .u8(Math.max(1, Math.min(255, m.level))).u8(m.kind !== undefined ? m.kind : m.role).u8(hid).u8(0);
+      .u8(Math.max(1, Math.min(255, m.level))).u8(monsterKindOf(room, m)).u8(hid).u8(0);
   }
   // 2011 CN A12 0:29 (0x0044E5B8): u8 count + N×(u8 binding, u16 uid, u32 itemId, u32 addInfo, u16 dur, u8 upg, u16 upgVal) + u8 hellEnabled
   const dropsList = objectDrops && objectDrops.length ? objectDrops.slice(0, 250) : [];
@@ -429,15 +429,18 @@ function openSelect(s) {
     s.data.afterClearSelectOpened = true;
     clearNamedTimer(s, 'afterClear');
   }
+  const party = require('party');
+  const p = party.of(s);
+  if (p && party.memberCount(p) > 1 && !party.isLeader(p, s)) {
+    s.reply(P.C2S.START_GAME, writer().u8(0).u8(0x15));
+    return;
+  }
   if (ch.tutorialDone && !s.data.inDungeon) saveEntrance(s);
   s.reply(P.C2S.START_GAME, writer().u8(0).u8(0x15));
   if (!ch.tutorialDone) return;
   s.data.inSelect = true;
-  require('town').leave(s);
-  const party = require('party');
-  const p = party.of(s);
+  require('town').leave(s, p);
   if (p && party.memberCount(p) > 1) {
-    if (!party.isLeader(p, s)) return;
     party.beginSelection(s, p);
     return;
   }
@@ -460,6 +463,13 @@ function saveEntrance(s) {
   ch.lastDgnY = safe.y;
 }
 
+function selectionEnded(s, partyId, leaderSid) {
+  const sel = s.data.partySelect;
+  if (!s.ch || !sel || sel.cid !== s.ch.id || sel.partyId !== partyId || sel.leaderSid !== leaderSid ||
+    active(s) || !s.data.inSelect) return;
+  returnToTown(s, false, 'party-left-select');
+}
+
 /**
  * 142 离开地下城选择（C# HandleLeaveDungeonSelect）：回到进图前的城镇区域。副本进行中忽略（A12）。
  * @param {Session} s
@@ -468,6 +478,13 @@ function leaveSelect(s) {
   if (!s.ch) return;
   if (active(s)) return;
   stopRewardTimers(s);
+  const sel = s.data.partySelect;
+  if (sel) {
+    const p = require('party').of(s);
+    if (p && p.id === sel.partyId) {
+      for (const m of p.members) if (m && m.sid !== s.id) server.post(m.sid, 'dungeon', 'selectionEnded', sel.partyId, sel.leaderSid);
+    }
+  }
   returnToTown(s, false, 'leave-select');
 }
 
@@ -817,6 +834,86 @@ function apcLevelOf(tplId) {
   }
   _apcLevelCache[tplId] = lv;
   return lv;
+}
+
+// ---------------------------------------------------------------------------
+// 普通副本走 Java pvf.dungeons.buildInstance，它只解析 .map 的 [monster]，
+// 不解析 [ai character]。这里按地图原始段落补齐敌方 APC（如神殿外围 3016 的
+// 21400 罗特斯的傀儡），并给注入的 Java Monster 提供 kind 分类。
+// ---------------------------------------------------------------------------
+const _mapAiEntryCache = {};
+
+function enemyAiEntriesOf(mapId) {
+  if (_mapAiEntryCache[mapId]) return _mapAiEntryCache[mapId];
+  const out = [];
+  try {
+    const md = pvf.dungeons.map(mapId);
+    if (md && md.path) {
+      const raw = String(pvf.text(md.path) || '').replace(/\/\/[^\r\n]*/g, '');
+      const am = raw.match(/(?:^|\n)\s*\[ai character\]([\s\S]*?)\[\/ai character\]/i);
+      if (am) {
+        for (const ln of am[1].split(/\r?\n/)) {
+          const s = ln.trim();
+          if (!s) continue;
+          const mm = s.match(/^(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`(\[[^\]]+\])`\s+`(\[[^\]]+\])`/i);
+          if (!mm) continue;
+          const tplId = parseInt(mm[1], 10);
+          if (!(tplId > 0 && tplId <= 65535)) continue;
+          const campTag = mm[5].toLowerCase();
+          // [character] 是友方；其余为敌方/中立，可被攻击并计入清房。
+          if (campTag === '[character]') continue;
+          let kind = 5;
+          const kt = mm[6].toLowerCase();
+          if (kt === '[boss]') kind = 8;
+          else if (kt === '[super champion]') kind = 7;
+          else if (kt === '[champion]') kind = 6;
+          out.push({ tplId, kind, role: kind - 5, x: parseInt(mm[2], 10), y: parseInt(mm[3], 10) });
+        }
+      }
+    }
+  } catch (e) {
+    log.warn('解析地图 [ai character] 失败 mapId=' + mapId + ':', String(e));
+  }
+  _mapAiEntryCache[mapId] = out;
+  return out;
+}
+
+/** 怪物在 0:29 中应使用的 kind（5..8=APC 类，0..3=普通/Boss 角色）。 */
+function monsterKindOf(room, m) {
+  if (!m) return 0;
+  if (m.kind !== undefined && m.kind !== null) return m.kind | 0;
+  if (room) {
+    const es = enemyAiEntriesOf(room.mapId);
+    for (const e of es) {
+      if (e.tplId === m.monsterId && e.x === m.x && e.y === m.y) return e.kind;
+    }
+  }
+  return m.role | 0;
+}
+
+/**
+ * 给 Java 构建的普通副本房间补入被忽略的敌方 [ai character] APC。
+ * JS buildQuestMazeInstance 生成的房间已有 apcs 字段并自带这些实体，跳过以免重复。
+ * @returns {number} 新增的 APC 数量
+ */
+function injectEnemyAiCharacters(inst) {
+  if (!inst) return 0;
+  let added = 0;
+  for (const room of Array.from(inst.rooms || [])) {
+    if (room.apcs !== undefined) continue; // 已由 JS 任务迷宫构造器处理
+    const entries = enemyAiEntriesOf(room.mapId);
+    for (const e of entries) {
+      if (room.aliveCount() >= 250) break;
+      let exists = false;
+      for (const m of Array.from(room.aliveMonsters)) {
+        if (m.monsterId === e.tplId && m.x === e.x && m.y === e.y) { exists = true; break; }
+      }
+      if (exists) continue;
+      room.addMonster(e.tplId, apcLevelOf(e.tplId), e.role, e.x, e.y);
+      added++;
+    }
+  }
+  return added;
 }
 
 function mapHasStartArea(mapId) {
@@ -1195,7 +1292,61 @@ function applyDungeonChampions(inst, def, diff) {
   }
 }
 
-function enter(s, dungeonId, difficulty, mode) {
+function cancelPartyEntry(s, request, error, seat) {
+  if (s.data.partyEntry !== request) return;
+  s.data.partyEntry = null;
+  clearNamedTimer(s, 'partyEntry');
+  if (!s.ch || s.ch.id !== request.cid) return;
+  s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(error));
+  if (error === 0x16) s.reply(P.C2S.START_GAME, writer().u8(0).u8(0x16).u8(seat));
+}
+
+function checkPartyMember(s, leaderSid, token, stamp, member, dungeonId, diff, mode) {
+  const party = require('party');
+  const p = s.ch && party.of(s);
+  let code = 8;
+  if (p && require('party').stamp(p) === stamp && p.members[p.leader].sid === leaderSid &&
+    s.ch.id === member && !active(s)) {
+    const bad = entryCheck(s, pvf.dungeons.get(dungeonId), diff, mode);
+    code = bad ? bad.code : 0;
+  }
+  server.post(leaderSid, 'dungeon', 'partyMemberChecked', token, s.id, code, code ? '' : JSON.stringify(party.details(s)));
+}
+
+function partyMemberChecked(s, token, sid, code, payload) {
+  const r = s.data.partyEntry;
+  if (!r || r.token !== token || !s.ch || s.ch.id !== r.cid || !Object.prototype.hasOwnProperty.call(r.waiting, sid)) return;
+  if (code) return cancelPartyEntry(s, r, code, r.waiting[sid]);
+  r.details[sid] = JSON.parse(payload);
+  delete r.waiting[sid];
+  if (Object.keys(r.waiting).length) return;
+  if (require('party').stamp(require('party').of(s)) !== r.stamp) return cancelPartyEntry(s, r, 8, 0);
+  s.data.partyEntry = null;
+  clearNamedTimer(s, 'partyEntry');
+  enter(s, r.dungeonId, r.diff, r.mode, r);
+}
+
+function requestPartyEntry(s, p, dungeonId, diff, mode) {
+  if (s.data.partyEntry) return false;
+  s.data.partyCheckSeq = (s.data.partyCheckSeq || 0) + 1;
+  const r = { token: s.data.partyCheckSeq, cid: s.ch.id, stamp: require('party').stamp(p), waiting: {}, dungeonId, diff, mode };
+  r.details = {};
+  r.details[s.id] = require('party').details(s);
+  s.data.partyEntry = r;
+  setNamedTimer(s, 'partyEntry', () => cancelPartyEntry(s, r, 8, 0), 5000);
+  for (let i = 0; i < p.members.length; i++) {
+    const m = p.members[i];
+    if (!m || m.sid === s.id) continue;
+    r.waiting[m.sid] = i;
+    if (!server.post(m.sid, 'dungeon', 'checkPartyMember', s.id, r.token, r.stamp, m.cid, dungeonId, diff, mode)) {
+      cancelPartyEntry(s, r, 8, i);
+      break;
+    }
+  }
+  return false;
+}
+
+function enter(s, dungeonId, difficulty, mode, checked) {
   const ch = s.ch;
   if (!ch || !dungeonId) return false;
   s.data.afterClearSelectOpened = false;
@@ -1203,6 +1354,10 @@ function enter(s, dungeonId, difficulty, mode) {
   const party = require('party');
   const p = party.of(s);
   if (p && party.memberCount(p) > 1 && !party.isLeader(p, s)) return false; // A12：只有队长能选副本
+  if (checked && checked.stamp !== require('party').stamp(p)) {
+    s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(8));
+    return false;
+  }
   const tutId = tutorialId();
   const tutorial = dungeonId === tutId;
   let diff = Math.max(0, Math.min(3, difficulty | 0));
@@ -1224,6 +1379,9 @@ function enter(s, dungeonId, difficulty, mode) {
       log.info('拒绝进入副本', dungeonId, '代码', bad.code);
       return false;
     }
+  }
+  if (!tutorial && p && party.memberCount(p) > 1 && !checked) {
+    return requestPartyEntry(s, p, dungeonId, diff, mode | 0);
   }
   const tower = isTower ? require('tower') : null;
   const reqHell = !tutorial && !isTower && !isAltar && ((mode | 0) === 1);
@@ -1338,6 +1496,13 @@ function enter(s, dungeonId, difficulty, mode) {
   if (!tutorial && !isTower && !isAltar) {
     if (!questMaze) applyMapMonsterLevels(inst, def);
     applyDungeonChampions(inst, def, diff);
+    // 放在精英怪筛选之后，避免随机精英晋升覆盖刚注入的敌方 APC role；Java 选图实例会忽略 .map 的 [ai character]。
+    const injected = injectEnemyAiCharacters(inst);
+    if (injected > 0) log.info('补齐敌方 APC dungeon=' + dungeonId + ' mapAiCharacters=' + injected);
+  }
+  if (checked && checked.stamp !== party.stamp(party.of(s))) {
+    s.reply(P.C2S.SELECT_DUNGEON, writer().u8(0).u8(8));
+    return false;
   }
   const ticketRows = tutorial ? [] : consumeTicket(s, def);
   if (reqHell && hellSpec && hellSpec.costs) {
@@ -1376,16 +1541,23 @@ function enter(s, dungeonId, difficulty, mode) {
   s.data.dg = d;
   s.data.inDungeon = true;
   s.data.inSelect = false;
-  require('town').leave(s);
+  s.data.partySelect = null;
+  s.data.partyEntry = null;
+  require('town').leave(s, p);
 
   const followers = p && party.memberCount(p) > 1 ? party.otherSessions(p, s) : [];
   d.partyId = p ? p.id : 0;
   d.hostSlot = p && party.memberCount(p) > 1 ? p.leader : 0;
   d.followers = followers;
+  d.partyRunKey = String(s.id) + '/' + String(checked ? checked.token : 0) + '/' + String(server.now);
 
   // A12: send 0:3 USER_STATE(actor, 1) so client transitions to dungeon state
-  s.notify(P.S2C.USER_STATE, writer().u8(1).u16(P.actorId(ch.id)).u8(1));
-  sendPartyInfo(s);
+  if (followers.length && checked) {
+    party.sendDetails(s, p, checked.details);
+  } else {
+    s.notify(P.S2C.USER_STATE, writer().u8(1).u16(P.actorId(ch.id)).u8(1));
+    sendPartyInfo(s);
+  }
   s.notify(N.HOST_INFO, writer().u8(d.hostSlot));
   if (isTower) {
     // 2011 CN A12 死亡之塔/迷妄之塔入场序列：0:3 → 0:9 → 0:26 → 0:154 (7字节) → 0:155 (第1层，无 0:27/0:28/0:29)
@@ -1421,6 +1593,7 @@ function enter(s, dungeonId, difficulty, mode) {
       s.notify(N.START_MAP, startRoomBody);
     }
   }
+  if (start) require('shop').enterSecret(s,d);
   if (!tutorial && dungeonId > 0 && dungeonId < 10000 && !ch.dungeons.has(dungeonId)) {
     ch.dungeons.put([dungeonId], { maxDifficulty: 0 });
   }
@@ -1428,10 +1601,12 @@ function enter(s, dungeonId, difficulty, mode) {
   // 组队：把进入序列转给队员（A12 party_dungeon，队员线程设置跟随状态）
   for (const sid of followers) {
     server.post(sid, 'dungeon', 'followEnter', s.id, {
+      memberCid: p.members.find(m => m && m.sid === sid).cid,
+      partyRunKey: d.partyRunKey, roster: checked ? JSON.stringify(checked.details) : '', partyStamp: require('party').stamp(p),
       dungeonId, difficulty: diff, mode: mode | 0, tutorial, hostSlot: d.hostSlot, actors: actors || [],
       basisLevel: inst.basisLevel, expMult: inst.expIncreasingPoint, partyId: d.partyId,
       info: bytesToArray(info.toBytes()), room: startRoomBody ? bytesToArray(startRoomBody.toBytes()) : null,
-      usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
+      secretPlan: d.secretPlan || null, usesFatigue: d.usesFatigue, weaknessExempt: d.weaknessExempt,
     });
   }
   log.info('进入副本', dungeonId, '难度', diff, '房间数', inst.rooms.length, 'Boss', inst.bossX, inst.bossY, followers.length ? '队员 ' + followers.length : '');
@@ -1485,10 +1660,19 @@ function consumeRoomFatigue(s, room) {
  */
 function followEnter(s, leaderSid, o) {
   if (!s.ch) return;
-  stopRewardTimers(s);
+  const p = require('party').of(s);
   const def = pvf.dungeons.get(o.dungeonId);
+  if (!p || p.id !== o.partyId || (o.partyStamp && require('party').stamp(p) !== o.partyStamp) || p.members[p.leader].sid !== leaderSid ||
+    (o.memberCid && o.memberCid !== s.ch.id) || active(s) ||
+    (!o.tutorial && entryCheck(s, def, o.difficulty, o.mode))) {
+    server.post(leaderSid, 'dungeon', 'dropFollower', s.id);
+    if (!active(s)) selectionEnded(s, o.partyId, leaderSid);
+    return;
+  }
+  stopRewardTimers(s);
   const d = newRun(s, null, def, o.dungeonId, o.difficulty, o.mode, o.tutorial);
   d.leaderSid = leaderSid;
+  d.partyRunKey = o.partyRunKey;
   d.partyId = o.partyId;
   d.hostSlot = o.hostSlot;
   d.basisLevel = o.basisLevel;
@@ -1499,10 +1683,14 @@ function followEnter(s, leaderSid, o) {
   s.data.dg = d;
   s.data.inDungeon = true;
   s.data.inSelect = false;
+  s.data.partySelect = null;
+  s.data.partyEntry = null;
   saveEntrance(s);
-  require('town').leave(s);
+  require('town').leave(s, p);
   s.reply(P.C2S.SELECT_DUNGEON, writer().u8(1));
-  require('party').publish(require('party').byId(o.partyId), 0, s.id);
+  if (o.roster) {
+    require('party').sendDetails(s, p, JSON.parse(o.roster));
+  } else require('party').publish(p, 0, s.id);
   s.notify(N.HOST_INFO, writer().u8(o.hostSlot));
   const actors = o.actors && o.actors.length ? Array.from(o.actors) : null;
   s.notify(N.SELECTION_INFO, selectionBody(s, actors));
@@ -1510,6 +1698,7 @@ function followEnter(s, leaderSid, o) {
   if (o.room) {
     followerRoomFatigue(s, o.room[0], o.room[1]);
     s.notify(N.START_MAP, o.room);
+    require('shop').enterSecret(s,d,o.secretPlan || null);
   }
   sendStatsHideWeakness(s);
 }
@@ -1533,6 +1722,11 @@ function followerRoomFatigue(s, x, y) {
  */
 function followMove(s, o) {
   if (!active(s)) return;
+  const run = state(s);
+  if (o.lootRoomSeq) {
+    if ((run.partyRunKey || '') !== o.lootRun || (run.lootRoomSeq || 0) >= o.lootRoomSeq) return;
+    run.lootRoomSeq = o.lootRoomSeq;
+  }
   followerRoomFatigue(s, o.x, o.y);
   s.notify(N.HOST_INFO, writer().u8(o.host));
   s.reply(P.C2S.MOVE_MAP, writer().u8(1));
@@ -1552,8 +1746,11 @@ function forwardToLeader(s, id, pkt) {
   const d = state(s);
   if (!d || !d.leaderSid) return false;
   const leader = server.session(d.leaderSid);
-  if (!leader || leader.closed) return true;
-  server.post(d.leaderSid, 'dungeon', 'memberPacket', s.id, id, bytesToArray(pkt.raw()));
+  if (!leader || leader.closed) {
+    leaderLeft(s, d.leaderSid, d.partyId);
+    return true;
+  }
+  server.post(d.leaderSid, 'dungeon', 'memberPacket', s.id, id, bytesToArray(pkt.raw()), d.partyRunKey || '', d.lootRoomSeq || 0, s.ch ? s.ch.id : 0);
   return true;
 }
 
@@ -1564,12 +1761,23 @@ function forwardToLeader(s, id, pkt) {
  * @param {number} id 协议号
  * @param {number[]} raw 载荷
  */
-function memberPacket(s, memberSid, id, raw) {
+function memberPacket(s, memberSid, id, raw, sourceRun, sourceRoom, sourceCid) {
   if (!active(s)) return;
   const d = state(s);
   if (!d.followers || d.followers.indexOf(memberSid) < 0) return; // 只接受本次副本的队员
   const pkt = reader(raw);
-  if (id === P.C2S.DIE_MONSTER) require('combat').dieMonster(s, pkt, memberSid);
+  if (id === P.C2S.DIE_MONSTER) {
+    const m = server.session(memberSid);
+    if (!m || m.closed || !sourceCid || m.characterId !== sourceCid) return;
+    const p = require('party').of(s);
+    if (!p || p.id !== d.partyId || !p.members[p.leader] || p.members[p.leader].sid !== s.id ||
+      !p.members.some(x => x && x.sid === memberSid && x.cid === sourceCid)) return;
+    if (d.returning || !sourceRun || d.partyRunKey !== sourceRun || (d.lootRoomSeq || 0) !== sourceRoom) {
+      m.reply(P.C2S.DIE_MONSTER, writer().u8(1));
+      return;
+    }
+    require('combat').dieMonster(s, pkt, memberSid);
+  }
   else if (id === P.C2S.MOVE_MAP) moveRoom(s, pkt.u8(), pkt.u8(), memberSid);
   else if (id === P.C2S.GET_ITEM) require('drops').pickup(s, pkt, memberSid);
 }
@@ -1640,6 +1848,7 @@ function moveRoom(s, x, y, fromSid) {
     else s.reply(P.C2S.MOVE_MAP, writer().u8(0).u8(19));
     return;
   }
+  d.lootRoomSeq = (d.lootRoomSeq || 0) + 1;
   d.drops = {};
   const revisit = !!room.visited;
   inst.currentX = room.x;
@@ -1669,7 +1878,7 @@ function moveRoom(s, x, y, fromSid) {
     // A12: 0:225 is Altar START_MAP, do not send ROOM_CLEAR_GATE
   }
   if (d.followers && d.followers.length) {
-    const o = { x: room.x, y: room.y, host, room: bytesToArray(body.toBytes()), destroyed, cleared };
+    const o = { lootRun: d.partyRunKey || '', lootRoomSeq: d.lootRoomSeq, x: room.x, y: room.y, host, room: bytesToArray(body.toBytes()), destroyed, cleared };
     for (const sid of d.followers) server.post(sid, 'dungeon', 'followMove', o);
   }
 }
@@ -1720,20 +1929,23 @@ function endRun(s) {
   stopRewardTimers(s);
   s.data.inDungeon = false;
   s.data.inSelect = false;
+  s.data.partySelect = null;
+  s.data.partyEntry = null;
   if (d) d.active = false;
   s.data.dg = null;
   try { return require('inventory').clearTowerItems(s, false); } catch (e) { return 0; }
 }
 
 /**
- * 回到进入副本前的城镇（C# ReturnToSavedDungeonTown）：0:9 解散单人队伍（组队时改为发队伍信息）→ 角色位置改为 ch.lastDgn*（安全坐标）
+ * 回到进入副本前的城镇（C# ReturnToSavedDungeonTown）：0:9 解散单人队伍（多人队伍保留已有队伍信息）→ 角色位置改为 ch.lastDgn*（安全坐标）
  * → 0:24 进城（town.enterTown，含同区域玩家）→ 0:2 外观 → 0:2 属性 → 0:33 虚弱 → 0:36 疲劳 → 0:19 技能 → 0:13 背包 →
  * [0:5 难度列表] → 强制 0:21 → 0:136 解锁输入，之后重新加入城镇多人同步。
  * @param {Session} s
  * @param {boolean} sendClearList 是否发 0:5
  * @param {string} reason 日志
+ * @param {boolean} [skipDisband] 放弃回城前已通过 party.leaveDungeon 发过 0:9 模式 2 时跳过单人解散包
  */
-function returnToTown(s, sendClearList, reason) {
+function returnToTown(s, sendClearList, reason, skipDisband) {
   const ch = s.ch;
   if (!ch) return;
   endRun(s);
@@ -1742,8 +1954,9 @@ function returnToTown(s, sendClearList, reason) {
   clearNamedTimer(s, 'afterClear');
   const party = require('party');
   const p = party.of(s);
-  if (p && party.memberCount(p) > 1) party.publish(p, 2, s.id);
-  else sendDisbandParty(s);
+  // The team remains intact during normal return. Avoid asynchronous identity
+  // updates or another UDP start while the client still owns the previous room.
+  if (!skipDisband && (!p || party.memberCount(p) <= 1)) sendDisbandParty(s);
   const v = pvf.towns.normalizeVillage(ch.lastDgnVillage || 1);
   const area = ch.lastDgnArea == null ? 2 : ch.lastDgnArea;
   const safe = pvf.towns.safeReturn(v, area, ch.lastDgnX || 565, ch.lastDgnY || 250);
@@ -1775,9 +1988,11 @@ function giveUp(s) {
   const ch = s.ch;
   if (!ch) return;
   const d = state(s);
+  let leftParty = false;
   if (d && d.leaderSid) {
-    // 队员放弃：从队长的跟随列表移除
+    // 队员放弃：从队长的跟随列表移除，并退出当前队伍（向剩余成员广播 0:9 模式 2，移除副本内地图与队伍状态）
     server.post(d.leaderSid, 'dungeon', 'dropFollower', s.id);
+    leftParty = require('party').leaveDungeon(s, d.partyId) === 0;
   }
   let weak = false;
   if (active(s) && ch.level >= 6 && !d.tutorial && !d.bossKilled && !d.weaknessExempt) {
@@ -1792,9 +2007,9 @@ function giveUp(s) {
     log.info('放弃副本虚弱惩罚 stamina=10');
   }
   if (d && d.followers && d.followers.length) {
-    for (const sid of d.followers) server.post(sid, 'dungeon', 'leaderLeft');
+    for (const sid of d.followers) server.post(sid, 'dungeon', 'leaderLeft', s.id, d.partyId);
   }
-  returnToTown(s, false, 'give-up');
+  returnToTown(s, false, 'give-up', leftParty);
 }
 
 /** 队长线程：移除跟随的队员。 */
@@ -1805,9 +2020,18 @@ function dropFollower(s, sid) {
 }
 
 /** 队员线程：队长离开副本后，队员也回城（A12 partyReturnTogether 的简化）。 */
-function leaderLeft(s) {
-  if (!active(s)) return;
+function leaderLeft(s, leaderSid, partyId) {
+  if (!s.ch || !active(s)) return;
+  const run = state(s);
+  if (leaderSid && (run.leaderSid !== leaderSid || run.partyId !== partyId)) return;
   returnToTown(s, false, 'leader-left');
+}
+
+function partyReturn(s, leaderSid, partyId, cid, key) {
+  const d = state(s);
+  if (!s.ch || s.ch.id !== cid || !d || !active(s) || d.leaderSid !== leaderSid ||
+    d.partyId !== partyId || d.partyRunKey !== key || d.returning) return;
+  afterClear(s, 1, 2, true);
 }
 
 /**
@@ -1816,14 +2040,22 @@ function leaderLeft(s) {
  * @param {Session} s
  * @param {number} action
  * @param {number} cmd
+ * @param {boolean} [fromLeader] 队长已确认回城
  */
-function afterClear(s, action, cmd) {
+function afterClear(s, action, cmd, fromLeader) {
+  const d = state(s);
+  if (d && (d.returning || (cmd === 2 && action === 1 && d.leaderSid && !fromLeader))) return;
   s.reply(P.C2S.EPLP_COMMAND, writer().u8(1).u8(action).u8(cmd));
   if (action !== 1) return;
   stopRewardTimers(s);
-  const d = state(s);
-  if (d && d.followers && d.followers.length && cmd === 2) {
-    for (const sid of d.followers) server.post(sid, 'dungeon', 'leaderLeft');
+  if (!d) return;
+  if (cmd === 2) {
+    d.returning = true;
+    const p = require('party').of(s);
+    if (p && p.id === d.partyId && !d.leaderSid && p.members[p.leader].sid === s.id) {
+      for (const m of p.members) if (m && (d.followers || []).includes(m.sid))
+        server.post(m.sid, 'dungeon', 'partyReturn', s.id, d.partyId, m.cid, d.partyRunKey);
+    }
   }
   if (cmd === 0 || cmd === 1) {
     const clearedTower = endRun(s);
@@ -1839,16 +2071,19 @@ function afterClear(s, action, cmd) {
     }
     return;
   }
-  setNamedTimer(s, 'eplpReturn', () => returnToTown(s, true, 'after-clear'), 1000);
+  setNamedTimer(s, 'eplpReturn', () => {
+    if (state(s) === d && active(s)) returnToTown(s, true, 'after-clear');
+  }, 1000);
 }
 
 module.exports = {
+  monsterKindOf, injectEnemyAiCharacters,
   N, DROP_OBJ_START, tutorialId, state, active, currentRoom, roomKey, runInfo, canUseItem,
   sendToRun, relayExcept, hostSlot, sendPartyInfo, sendDisbandParty, selectionBody, dungeonInfoBody, enterRoomBody, deathNoDropBody, applyMapMonsterLevels, selectQuestMaze, pickQuestAppearRule, hellWorldInfo, readHellSeal, hellPartyData, buildQuestMazeInstance,
   roomClearBody, sendStatsHideWeakness, setNamedTimer, clearNamedTimer, stopRewardTimers,
   worldmapRequirements, questAccess, maxDifficulty, entryCheck, openSelect, saveEntrance, leaveSelect, enter,
   consumeRoomFatigue, followEnter, followMove, forwardToLeader, memberPacket, finishLoading, adjacent, moveRoom,
-  recordClear, endRun, returnToTown, giveUp, dropFollower, leaderLeft, afterClear, bytesToArray,
+  checkPartyMember, partyMemberChecked, selectionEnded, recordClear, endRun, returnToTown, giveUp, dropFollower, leaderLeft, partyReturn, afterClear, bytesToArray,
 };
 
 

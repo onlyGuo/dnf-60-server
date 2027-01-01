@@ -70,7 +70,7 @@ function sendIdentityTo(s, targetSessionId) {
   const target = server.session(targetSessionId);
   if (!target || target.closed) return;
   target.raw(require('charlist').frame(s, 0));
-  target.notify(P.S2C.USER_STATE, userState(P.actorId(s.ch.id), 0));
+  target.notify(P.S2C.USER_STATE, userState(P.actorId(s.ch.id), s.data.inSelect || s.data.inDungeon ? 1 : 0));
 }
 
 /**
@@ -171,8 +171,9 @@ function sendToArea(s, id, body, includeSelf) {
 /**
  * 离开城镇（断线、返回选角、进副本）：同频道玩家收到 0:6 u16 actor（A12 LeaveLocked），移除存在记录。
  * @param {Session} s
+ * @param {Object} [enteringParty] 一同进图的队伍
  */
-function leave(s) {
+function leave(s, enteringParty) {
   const me = presenceOf(s.id);
   if (!me) return;
   server.sharedSet(KEY + s.id);
@@ -180,6 +181,9 @@ function leave(s) {
   for (const peer of server.sessions()) {
     if (peer.id === s.id || peer.closed) continue;
     const p = presenceOf(peer.id);
+    // Ordinary town observers lose visibility. Co-travellers retain their
+    // player records for the party HUD and get USER_STATE in the group burst.
+    if (enteringParty && enteringParty.members.some(m => m && m.sid === peer.id && m.cid === peer.characterId)) continue;
     if (p && p.c === me.c) peer.notify(P.S2C.USER_LEAVE, body);
   }
 }

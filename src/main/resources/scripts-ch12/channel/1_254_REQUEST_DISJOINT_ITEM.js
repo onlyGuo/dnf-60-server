@@ -13,4 +13,5 @@ function handle(s, pkt) {
   const owner = pkt.u16(), slot = pkt.u16(), wire = pkt.u8();
   const r = require('expert').requestDisjoint(s, owner, slot, wire);
   s.reply(254, r.ok ? r.reply : writer().u8(0).u8(r.error));
+  if (r.ok && owner===require('proto').actorId(s.ch.id) && Number(s.ch.expertJob)===3) require('fatigue').apEvent(s,32);
 }
