@@ -12,6 +12,10 @@ function handle(s, pkt) {
   if (!s.ch) return;
   const inv = require('inventory');
   const slot = pkt.u16();
+  // Remember the source before the reward can reuse the same shortcut.
+  const quick = slot >= inv.SLOTS.QUICK_START && slot <= inv.SLOTS.QUICK_END;
+  const source = quick && s.ch.items.get(inv.SPACE.BAG, slot);
+  const refreshAP = source && [2680773,2680774,2680775,2680776].includes(Number(source.itemId));
   const r = require('lottery').openBooster(s, slot);
   if (!r.ok) { s.reply(170, writer().u8(0).u8(r.error)); return; }
   const w = writer().u8(1).u16(slot).u32(r.remaining).u16(r.rewards.length);
@@ -20,4 +24,19 @@ function handle(s, pkt) {
   const rows = r.entries.filter(e => e.row).map(e => e.row);
   rows.push(inv.liveRow(s, inv.SPACE.BAG, slot) || { slot, itemId: 0, count: 0 });
   inv.sendChanged(s, rows, r.entries.some(e => e.itemId === 0));
+  if (refreshAP && r.remaining === 0) {
+    // Success has already been settled. Refresh only tab 0. Do not run the
+    // expiry/normalization side effects of sendFull or retry the grant.
+    try {
+      const current = inv.toClientRows(s).map(row =>
+        row.slot <= inv.SLOTS.WIN_POINT ? row : s.ch.items.get(inv.SPACE.BAG, row.slot)
+      ).filter(row => row && !inv.isExpired(row)).sort((a,b) => a.slot-b.slot);
+      const list = writer().u8(inv.WIRE.BAG).u16(current.length);
+      for (const row of current) inv.writeRow(list,row);
+      s.notify(require('proto').S2C.ITEM_LIST,list);
+      inv.sendLockList(s);
+    } catch (e) {
+      log.error('AP quickbar refresh failed after completed opening',e);
+    }
+  }
 }
