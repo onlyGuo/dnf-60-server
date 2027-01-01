@@ -6,7 +6,7 @@
 
 function handle(s) {
   hook('社交下线', () => require('social').onLeaveGame(s));
-  hook('离开队伍', () => { if (s.ch) require('party').leave(s); });
+  hook('离开队伍', () => { if (s.ch) require('party').exit(s); });
   hook('关闭个人商店', () => require('privatestore').close(s));
   hook('关闭分解店', () => require('expert').closeStore(s));
   try {

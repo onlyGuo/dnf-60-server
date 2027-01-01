@@ -9,6 +9,10 @@
 
 function handle(s, pkt) {
   pkt = require('proto').a12Decrypt(pkt);
+  if (pkt.remaining() < 2) {
+    s.reply(74, writer().u8(0).u8(19));
+    return;
+  }
   const type = pkt.u8();
   const idx = pkt.u8();
   require('settlement').selectCard(s, type, idx);

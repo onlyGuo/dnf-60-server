@@ -11,7 +11,7 @@ function handle(s, pkt) {
   const P = require('proto');
   if (s.ch) {
     try { require('social').onLeaveGame(s); } catch (e) { log.error('社交下线钩子出错', e); }
-    try { require('party').leave(s); } catch (e) { log.error('离队钩子出错', e); }
+    try { require('party').exit(s); } catch (e) { log.error('离队钩子出错', e); }
     require('town').leave(s);
     require('fatigue').stopTownTicker(s);
     require('gm').revokeAuth(s);

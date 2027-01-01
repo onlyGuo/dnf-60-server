@@ -66,7 +66,12 @@ function dieMonster(s, pkt, memberSid) {
 
   // ---- 掉落（教程副本不掉落；死亡之塔按 [death tower item]） ----
   const drops = require('drops');
-  const roll = d.tutorial ? { ground: [], direct: [] } : drops.rollForKill(s, killed);
+  const personal = !d.tutorial && !d.tower && !d.altar && d.partyRunKey && d.partyId &&
+    d.followers && d.followers.length && typeof drops.partyQuestKill === 'function';
+  const party = personal && require('party').of(s);
+  const team = party && party.id === d.partyId && party.members[party.leader] &&
+    party.members[party.leader].sid === s.id && party.members[party.leader].cid === s.ch.id;
+  const roll = d.tutorial ? { ground: [], direct: [] } : drops.rollForKill(s, killed, !!team);
   const w = writer().u16(killed.objId);
   const ground = roll.ground.slice(0, 32);
   w.u8(ground.length);
@@ -103,7 +108,16 @@ function dieMonster(s, pkt, memberSid) {
     winPts,
   };
   grantKill(s, kill);
-  for (const sid of d.followers || []) server.post(sid, 'combat', 'grantKill', kill);
+  if (team) {
+    const followers = party.members.filter(m => m && d.followers.includes(m.sid));
+    const msg = JSON.stringify(Object.assign({}, kill, {
+      kind: killed.kind | 0, run: d.partyRunKey,
+      room: d.lootRoomSeq || 0, leader: s.id, party: d.partyId, seq: inst.killCount
+    }));
+    for (const m of followers) server.post(m.sid, 'combat', 'grantKill', msg, m.cid);
+  } else {
+    for (const sid of d.followers || []) server.post(sid, 'combat', 'grantKill', kill);
+  }
 
   // ---- Boss 清屏（C#：击杀 Boss 立即清掉 Boss 房剩余小怪） ----
   if (killed.isBoss() && room && room.isBossRoom && room.aliveCount() > 0) {
@@ -143,9 +157,13 @@ function checkRoomCleared(s, room) {
   const finalRoom = room.isBossRoom || (!inst.hasBossRoom && inst.clearedRoomCount() >= inst.rooms.length);
   if (finalRoom && !inst.cleared) {
     inst.cleared = true;
-    markBossKilled(s);
-    for (const sid of d.followers || []) server.post(sid, 'combat', 'markBossKilled');
-    dungeon.sendToRun(s, N.BOSS_DIE_RANK_REQ);
+    d.bossKilled = true;
+    const table = (d.followers || []).length && !d.tutorial ? require('settlement').openCardTable(s, d) : null;
+    for (const sid of d.followers || []) {
+      const m = table && table.seats.find(x => x && x.sid === sid);
+      server.post(sid, 'combat', 'markBossKilled', s.id, d.partyRunKey, d.partyId, m ? m.cid : 0, m ? d.cardTableKey : '');
+    }
+    s.notify(N.BOSS_DIE_RANK_REQ);
     log.info('Boss 房清空，发 0:31 请求评分');
   } else if (!room.isBossRoom) {
     // A12: client opens room gate locally on last monster 0:38; 0:225 is Altar START_MAP
@@ -153,9 +171,15 @@ function checkRoomCleared(s, room) {
 }
 
 /** 标记 Boss 已击杀（队员线程也调用，供 49 结算判断）。 */
-function markBossKilled(s) {
-  const d = require('dungeon').state(s);
-  if (d) d.bossKilled = true;
+function markBossKilled(s, leaderSid, key, pid, cid, tableKey) {
+  const dungeon = require('dungeon'), d = dungeon.state(s);
+  if (!s.ch || !d || !dungeon.active(s) || d.bossKilled || d.returning ||
+    !key || d.partyRunKey !== key || d.leaderSid !== leaderSid ||
+    d.partyId !== pid || (cid && s.ch.id !== cid)) return;
+  d.bossKilled = true;
+  if (tableKey) d.cardTableKey = tableKey;
+  // The reply to 0:31 can no longer beat the follower's boss flag.
+  s.notify(dungeon.N.BOSS_DIE_RANK_REQ);
 }
 
 /**
@@ -164,9 +188,23 @@ function markBossKilled(s) {
  * @param {Session} s
  * @param {{monsterId:number, level:number, role:number, dungeonId:number, difficulty:number, expMult:number, tutorial:boolean}} k
  */
-function grantKill(s, k) {
+function grantKill(s, k, recipient) {
   const ch = s.ch;
   if (!ch) return;
+  if (typeof k === 'string') {
+    k = JSON.parse(k);
+    const dungeon = require('dungeon'), d = dungeon.state(s);
+    if (s.closed || ch.id !== recipient || !d || !dungeon.active(s) || d.returning ||
+      d.tutorial || d.tower || d.altar || !k.run || d.partyRunKey !== k.run || d.partyId !== k.party ||
+      d.dungeonId !== k.dungeonId || d.difficulty !== k.difficulty || d.leaderSid !== k.leader ||
+      (d.lootRoomSeq || 0) !== k.room || !Number.isSafeInteger(k.seq) || k.seq <= (d.lastPartyKill || 0)) return;
+    const p = require('party').of(s);
+    if (!p || p.id !== k.party || !p.members[p.leader] || p.members[p.leader].sid !== k.leader ||
+      !p.members.some(m => m && m.sid === s.id && m.cid === recipient)) return;
+    // One leader lane posts confirmed kills in increasing order, before followMove.
+    d.lastPartyKill = k.seq;
+    require('drops').partyQuestKill(s, k, d);
+  }
   let n = k.tutorial ? 15 : Number(pvf.dungeons.monsterExp(k.level, k.role, k.difficulty, k.expMult, ch.level));
   const cof = Number(ch.kv.get('cofPoints', 0)) || 0;
   if (cof > 0 && n > 0) n = Number(pvf.rules.applyCofPenalty(n, cof));

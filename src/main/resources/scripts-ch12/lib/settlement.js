@@ -166,7 +166,7 @@ function normalizeRank(rawGrade, score) {
 function playResult(s, pkt) {
   const dungeon = require('dungeon');
   const d = dungeon.state(s);
-  if (d && pkt) {
+  if (d && pkt && !d.cards && !d.clearSent) {
     const raw = typeof pkt.raw === 'function' ? pkt.raw() : [];
     const len = raw ? raw.length : pkt.length();
     d.lastResultLen = len;
@@ -184,7 +184,7 @@ function playResult(s, pkt) {
     }
   }
   s.reply(P.C2S.SET_PLAY_RESULT, writer().u8(1));
-  if (d && dungeon.active(s) && d.bossKilled && !d.cards && !d.tutorial) sendClear(s);
+  if (d && dungeon.active(s) && d.bossKilled && !d.cards && !d.clearSent && !d.returning && !d.tutorial) sendClear(s);
 }
 
 /**
@@ -200,6 +200,7 @@ function sendClear(s) {
   const dungeon = require('dungeon');
   const inv = require('inventory');
   const d = dungeon.state(s);
+  if (!ch || !d || !dungeon.active(s) || !d.bossKilled || d.clearSent || d.cards || d.returning || d.tutorial) return;
   const basisLv = Math.max(1, d.basisLevel || 1);
   const clearMs = Math.max(5000, server.now - (d.startMs || server.now));
   let score;
@@ -263,19 +264,23 @@ function sendClear(s) {
   }
   const freeBonusGold = 80 + 40 * basisLv;
   inv.addGold(s, freeBonusGold);
-  for (let i = 0; i < 4; i++) {
-    if (i === 0) {
-      if (free.itemId > 0) w.u8(2).u32(0).u32(freeBonusGold).u32(free.itemId).u32(free.count);
-      else w.u8(1).u32(0).u32(freeBonusGold);
-    } else {
-      w.u8(0);
+  if (d.cardTableKey) {
+    queuePartyReward(s, d, w, freeBonusGold, elapsedU32);
+  } else {
+    for (let i = 0; i < 4; i++) {
+      if (i === 0) {
+        if (free.itemId > 0) w.u8(2).u32(0).u32(freeBonusGold).u32(free.itemId).u32(free.count);
+        else w.u8(1).u32(0).u32(freeBonusGold);
+      } else {
+        w.u8(0);
+      }
     }
+    w.u32(cost);
+    for (let i = 0; i < 4; i++) w.u8(0);
+    for (let i = 0; i < 4; i++) w.u8(0);
+    w.u32(elapsedU32).u8(0);
+    s.notify(dungeon.N.CLEAR_REWARD, w);
   }
-  w.u32(cost);
-  for (let i = 0; i < 4; i++) w.u8(0);
-  for (let i = 0; i < 4; i++) w.u8(0);
-  w.u32(elapsedU32).u8(0);
-  s.notify(dungeon.N.CLEAR_REWARD, w);
   log.info('通关结算 副本', d.dungeonId, '难度', d.difficulty, '评分', rank, '分数', score,
     'a12(' + a12Pr.rankByte + '+' + a12Pr.timeBonus + ')',
     'len=' + (d.lastResultLen || 0), 'hex=' + (d.lastResultHex || ''),
@@ -328,6 +333,8 @@ function clearRewardItems(s, d) {
 
 /** 72 SCORE_SCROLL_STATE：评分滚动动画结束，回 1:72 {1}（C#）。 */
 function scoreScroll(s) {
+  const d = require('dungeon').state(s);
+  if (d && d.cardTableKey && d.cards && (d.cards.presented || d.cards.pending35)) d.cards.scrolled = true;
   s.reply(P.C2S.SCORE_SCROLL_STATE, writer().u8(1));
 }
 
@@ -343,6 +350,8 @@ function goldBonusGold(d) {
  */
 function cardRightState(s) {
   const dungeon = require('dungeon');
+  const run = dungeon.state(s);
+  if (run && run.cardTableKey) return partyRights(s, run.cardTableKey);
   s.reply(P.C2S.CARD_SELECT_RIGHT_STATE, writer().u8(1).u16(1).u16(0xFFFF).u16(0xFFFF).u16(0xFFFF));
   dungeon.stopRewardTimers(s);
   const d = dungeon.state(s);
@@ -362,7 +371,9 @@ function cardRightState(s) {
 /** 60s 自动回城（C# StartEplpWaitTimer）。 */
 function startEplpWait(s, captured) {
   const dungeon = require('dungeon');
+  const run = dungeon.state(s);
   dungeon.setNamedTimer(s, 'eplpWait', () => {
+    if (!run || run !== dungeon.state(s) || run.returning) return;
     const cur = dungeon.state(s);
     if (!dungeon.active(s) || !cur || !cur.bossKilled || cur.dungeonId !== captured) return;
     dungeon.returnToTown(s, true, 'after-clear-60s');
@@ -405,6 +416,7 @@ function selectCard(s, type, idx) {
   const inv = require('inventory');
   const d = dungeon.state(s);
   if (!d || !d.cards) { s.reply(P.C2S.SELECT_CARD, writer().u8(0).u8(19)); return; }
+  if (d.cardTableKey) return choosePartyCard(s, d.cardTableKey, type, idx, false);
   if (idx > 3) idx = 0;
   const c = d.cards;
   const bonus = goldBonusGold(d);
@@ -429,7 +441,206 @@ function selectCard(s, type, idx) {
   }
 }
 
+// One ephemeral table per run. Only a session's own lane can touch its inventory.
+// 0:35 commits the free reward exactly as in solo. 1:74 only reveals its owner.
+const CARD_READY_WAIT_MS = 900;
+function cardKey(d) { return 'party.cards.' + d.partyId + '.' + d.partyRunKey; }
+function openCardTable(s, d) {
+  const p = require('party').of(s);
+  if (!p || p.id !== d.partyId || !d.partyRunKey || !p.members[d.hostSlot] ||
+    p.members[d.hostSlot].sid !== s.id || p.members[d.hostSlot].cid !== s.ch.id) return null;
+  const key = cardKey(d);
+  const seats = p.members.map(m => m && (m.sid === s.id || d.followers.includes(m.sid))
+    ? { sid: m.sid, cid: m.cid } : null);
+  const table = { seats, free: [255, 255, 255, 255], paid: [255, 255, 255, 255], rev: 0, deadline: 0 };
+  if (!server.sharedCompareAndSet(key, null, table)) return null;
+  server.setTimeout(() => server.sharedSet(key), 180000);
+  d.cardTableKey = key;
+  return table;
+}
+function tableFor(s, key) {
+  const dungeon = require('dungeon'), d = dungeon.state(s);
+  if (!key || !s.ch || !d || d.cardTableKey !== key || cardKey(d) !== key ||
+    !d.bossKilled || d.returning || !dungeon.active(s)) return null;
+  const table = server.sharedGet(key, null);
+  if (!table) return null;
+  const seat = table.seats.findIndex(m => m && m.sid === s.id && m.cid === s.ch.id);
+  if (seat < 0) return null;
+  return { d, table, seat, c: d.cards };
+}
+function writePrize(w, prize) {
+  if (!prize) w.u8(0);
+  else if (prize.itemId > 0) w.u8(2).u32(0).u32(prize.bonus).u32(prize.itemId).u32(prize.count);
+  else w.u8(1).u32(0).u32(prize.bonus);
+}
+function postCards(s, table, key, fn) {
+  for (const m of table.seats) {
+    if (m && m.free && m.sid !== s.id) server.post(m.sid, 'settlement', fn, key);
+  }
+}
+// Preserve personal EXP/quest/AP and free inventory writes immediately on 49.
+// Only the wire presentation waits briefly for the other players' personal rolls.
+function queuePartyReward(s, d, w, bonus, elapsed) {
+  const key = d.cardTableKey, c = d.cards;
+  c.pending35 = { prefix: Array.from(w.toBytes(), x => x & 255), elapsed };
+  for (let attempt = 0; attempt < 16; ++attempt) {
+    const state = tableFor(s, key);
+    if (!state) break;
+    const { table, seat } = state;
+    const next = JSON.parse(JSON.stringify(table));
+    const m = next.seats[seat];
+    m.free = { itemId: c.free.itemId, count: c.free.count, bonus };
+    m.right = s.ch.fatigueUsed >= require('fatigue').maxOf(s.ch) ? 0 : 1;
+    if (!server.sharedCompareAndSet(key, table, next)) continue;
+    if (next.seats.every(x => !x || x.free)) {
+      postCards(s, next, key, 'deliverCards');
+      deliverCards(s, key);
+    } else {
+      s.setTimeout(() => deliverCards(s, key), CARD_READY_WAIT_MS);
+    }
+    return;
+  }
+  log.warn('组队翻牌未登记，保留个人通关奖励', d.dungeonId);
+}
+function deliverCards(s, key) {
+  const state = tableFor(s, key);
+  if (!state) return;
+  const { d, table, c, seat } = state;
+  if (!c || !c.pending35 || !table.seats[seat].free) return;
+  const w = writer();
+  for (const b of c.pending35.prefix) w.u8(b);
+  for (const m of table.seats) writePrize(w, m && m.free);
+  w.u32(c.cost);
+  for (let i = 0; i < 8; ++i) w.u8(0);
+  w.u32(c.pending35.elapsed).u8(0);
+  c.pending35 = null;
+  c.presented = true;
+  s.notify(require('dungeon').N.CLEAR_REWARD, w);
+  const shop = require('shop');
+  if (typeof shop.openSecret === 'function') shop.openSecret(s, d);
+  if (c.earlyRights) partyRights(s, key);
+}
+function refreshCards(s, key, force) {
+  const state = tableFor(s, key);
+  if (!state) return;
+  const { table, c } = state;
+  if (!c || !c.started || (!force && table.rev <= (c.seen || 0))) return;
+  const w = writer().u8(1);
+  for (let i = 0; i < 4; ++i) {
+    const paid = table.paid[i];
+    w.u8(table.free[i]).u8(paid);
+    writePrize(w, paid === 255 ? null : table.seats[paid].prize);
+    w.u8(0); // local A12 extraFlag
+  }
+  c.seen = table.rev;
+  s.reply(P.C2S.SELECT_CARD, w);
+}
+function finishCards(s, d) {
+  if (d.cards.closed) return;
+  d.cards.closed = true;
+  require('dungeon').clearNamedTimer(s, 'card');
+  startEplpWait(s, d.dungeonId);
+}
+function expireCards(s, key) {
+  const state = tableFor(s, key);
+  if (!state || !state.c || !state.c.started || state.c.closed) return;
+  const left = state.table.deadline - server.now;
+  if (left > 0) {
+    require('dungeon').setNamedTimer(s, 'card', () => expireCards(s, key), left);
+    return;
+  }
+  if (state.c.freeIdx === 255) choosePartyCard(s, key, 0, 0, true);
+  finishCards(s, state.d);
+}
+function partyRights(s, key) {
+  for (let attempt = 0; attempt < 16; ++attempt) {
+    const state = tableFor(s, key);
+    if (!state || !state.c || !state.c.scrolled) return;
+    if (!state.c.presented) { state.c.earlyRights = true; return; }
+    const { table, c } = state;
+    if (c.closed) return;
+    if (!table.deadline) {
+      const next = Object.assign({}, table, { deadline: server.now + CARD_TIMEOUT_MS });
+      if (!server.sharedCompareAndSet(key, table, next)) continue;
+      table.deadline = next.deadline;
+    }
+    const w = writer().u8(1);
+    for (const m of table.seats) w.u16(m && m.free ? m.right : 0xFFFF);
+    s.reply(P.C2S.CARD_SELECT_RIGHT_STATE, w);
+    if (!c.started) {
+      c.started = true;
+      expireCards(s, key);
+    }
+    refreshCards(s, key, false);
+    return;
+  }
+}
+// Apply only local synchronous changes before CAS. No packet, AP or mail is
+// emitted until the ownership claim succeeds. Roll back on full bag/CAS loss.
+function buyAndClaim(s, key, table, next, d) {
+  const inv = require('inventory'), c = d.cards, prize = c.gold;
+  if (c.goldBought || !prize || !Number.isSafeInteger(c.cost) || c.cost < 0 ||
+    inv.gold(s) < c.cost || !Number.isSafeInteger(prize.count) || prize.count < 1 ||
+    !Number.isSafeInteger(prize.itemId) || prize.itemId < 0) return false;
+  const bonus = goldBonusGold(d) + (prize.itemId === 0 ? prize.count : 0);
+  if (inv.gold(s) - c.cost + bonus > inv.LIMIT.GOLD) return false;
+  const snap = inv.snapshot(s);
+  let committed = false;
+  try {
+    if (prize.itemId > 0) {
+      const equip = inv.isEquipment(prize.itemId);
+      const item = { itemId: prize.itemId, count: equip ? 1 : prize.count };
+      if (equip && typeof inv.initialSeal === 'function') item.seal = inv.initialSeal(prize.itemId);
+      const stored = inv.storeItem(s, item);
+      if (stored.left || !stored.rows.length) return false;
+    }
+    if (!inv.addGold(s, -c.cost) || !inv.addGold(s, bonus) || server.now >= table.deadline) return false;
+    committed = server.sharedCompareAndSet(key, table, next);
+    return committed ? true : null;
+  } finally {
+    if (!committed) snap.restore();
+  }
+}
+function choosePartyCard(s, key, type, idx, auto) {
+  for (let attempt = 0; attempt < 16; ++attempt) {
+    const state = tableFor(s, key);
+    if (!state || !state.c || !state.c.started) return;
+    const { table, c, d, seat } = state;
+    if (c.closed || (type !== 0 && type !== 1) || !Number.isInteger(idx) || idx < 0 || idx > 3) break;
+    if (!auto && server.now >= table.deadline) { expireCards(s, key); return; }
+    const owners = type ? table.paid : table.free;
+    if (auto) idx = owners.indexOf(255);
+    if (idx < 0 || owners[idx] !== 255 || owners.includes(seat)) break;
+    const next = JSON.parse(JSON.stringify(table));
+    (type ? next.paid : next.free)[idx] = seat;
+    next.rev++;
+    if (type) {
+      if (!c.gold || auto) break;
+      next.seats[seat].prize = { itemId: c.gold.itemId, count: c.gold.count, bonus: goldBonusGold(d) };
+      const result = buyAndClaim(s, key, table, next, d);
+      if (result === null) continue;
+      if (!result) break;
+      c.goldBought = true;
+      c.goldIdx = idx;
+    } else {
+      if (!server.sharedCompareAndSet(key, table, next)) continue;
+      c.freeIdx = idx;
+    }
+    if (c.freeIdx !== 255 && c.goldIdx !== 255) finishCards(s, d);
+    postCards(s, next, key, 'refreshCards');
+    if (type) {
+      const inv = require('inventory');
+      const fatigue = require('fatigue');
+      if (typeof fatigue.apEvent === 'function') fatigue.apEvent(s, c.gold.itemId > 0 && inv.isEquipment(c.gold.itemId) ? [8, 21] : 8);
+      inv.sendFull(s);
+    }
+    break;
+  }
+  refreshCards(s, key, true);
+}
+
 module.exports = {
+  openCardTable, deliverCards, refreshCards,
   N_PLAY_RESULT, CARD_TIMEOUT_MS, EPLP_WAIT_MS, loadRankConfig, buildA12PlayResult, normalizeRank, playResult, sendClear, clearRewardItems, scoreScroll, goldBonusGold,
   cardRightState, startEplpWait, sendCardState, selectCard,
 };
