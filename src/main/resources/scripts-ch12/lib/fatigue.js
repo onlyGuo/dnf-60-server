@@ -237,6 +237,7 @@ function apSummary(st,guide) {
     '下档 '+tier[0]+' 点，还差 '+(tier[0]-st.total)+' 点。';
   const body=['活跃度 '+st.total+'/100  '+line,'10 / 60 / 80 / 100 点礼盒可在活跃度窗口或邮件领取一次。'];
   if(st.total<100){
+    if(st.total>=80)body.push('普通通关额外 +5，今日还可计 '+Math.max(0,4-(st.catchUpClears||0))+' 次。');
     const labels=guide?left:left.slice(0,6);
     if(labels.length)body.push('可继续挑战（下次得分）');
     for(let i=0;i<labels.length;i+=3)body.push(labels.slice(i,i+3).join('  '));
@@ -304,7 +305,7 @@ function apInbox(s) {
     return {title,body};
   }catch(e){log.error('AP inbox unavailable',e);return null;}
 }
-function apEvent(s,actions,arg) {
+function apEvent(s,actions,arg,ordinaryClear) {
   try {
     const ch=s && s.ch;
     if (!ch || !ch.id) return;
@@ -332,6 +333,13 @@ function apEvent(s,actions,arg) {
     if (cmd==='login' || cmd==='day' || fresh) events.push(1);
     if ((cmd==='login'||cmd==='day'||events.includes(14)||cmd==='job') && ch.expertJob>0) apCount(st,34);
     for (const action of events) if (Number.isInteger(action)) apCount(st,action,arg);
+    // Optional catch-up. The clear that first reaches 80 is not eligible.
+    const used=st.catchUpClears===undefined?0:st.catchUpClears;
+    if (ordinaryClear===true && previous>=80 && previous<100 && st.total<100 &&
+        Number.isInteger(used) && used>=0 && used<4) {
+      st.catchUpClears=used+1;
+      st.total=Math.min(100,st.total+5);
+    }
     apQueue(st);
     if (changed || previous!==st.total || st.boxQueue.length)ch.kv.set(AP_KEY,st);
     if(st.boxQueue.length || st.pending.length)
@@ -358,7 +366,12 @@ function apClear(s,d,rank) {
     if (def && Number(d.dungeonId)===100 && def.folderKey==='grimseeker') a.push(25);
     if (def && def.isAncient) a.push(27);
     if (def && def.dimensionGroup>0) a.push(28);
-    apEvent(s,a);
+    // Only server-confirmed clears from the normal settlement handler qualify.
+    const ordinary=!!(def && d.active && d.clearSent && !d.altar && !d.tower &&
+      !def.isAltar && !def.isTower && !def.isEvent && !def.isAncient && !def.isHell &&
+      !def.dimensionGroup && d.dungeonId>0 && d.dungeonId<10000 &&
+      ![100,3503].includes(Number(d.dungeonId)));
+    apEvent(s,a,undefined,ordinary);
   } catch(e) { log.error('A12 AP clear failed',e); }
 }
 function apSpecial(s,kind,id) {
