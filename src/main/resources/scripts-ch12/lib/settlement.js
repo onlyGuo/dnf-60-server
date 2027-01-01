@@ -278,6 +278,7 @@ function sendClear(s) {
   if (!d.cardTableKey) require('shop').openSecret(s, d);
   // 通关记录 + 难度解锁（持久化到 character_dungeons）
   const rec = dungeon.recordClear(ch, d.dungeonId, d.difficulty, rank, clearMs);
+  require('fatigue').apClear(s,d,rank);
   if (rec.unlocked) {
     require('quests').sendDungeonList(s);
     log.info('解锁难度', d.dungeonId, rec.maxDifficulty);
@@ -409,6 +410,7 @@ function selectCard(s, type, idx) {
       if (c.gold.itemId === 0) inv.addGold(s, Math.max(0, c.gold.count));
       else inv.addItem(s, c.gold.itemId, inv.isEquipment(c.gold.itemId) ? 1 : Math.max(1, c.gold.count));
       c.goldBought = true;
+      require('fatigue').apEvent(s,c.gold.itemId > 0 && inv.isEquipment(c.gold.itemId) ? [8,21] : 8);
       c.goldIdx = idx;
       inv.sendFull(s);
     }

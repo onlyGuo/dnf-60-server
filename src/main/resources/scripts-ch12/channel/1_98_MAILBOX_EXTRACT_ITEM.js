@@ -15,4 +15,6 @@ function handle(s, pkt) {
   if (!r.ok) { s.reply(98, writer().u8(0).u8(r.error)); return; }
   require('inventory').sendChanged(s, r.rows, r.gold > 0);
   s.reply(98, writer().u8(1).u32(id));
+  const ap=require('fatigue');
+  if(ap.apNativeAfterMail)ap.apNativeAfterMail(s,id);
 }

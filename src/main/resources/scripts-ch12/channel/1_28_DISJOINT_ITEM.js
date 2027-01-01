@@ -17,4 +17,5 @@ function handle(s, pkt) {
   const r = dj.disjointRow(s, slot);
   if (!r.ok) { s.reply(28, writer().u8(0).u8(r.error)); return; }
   s.reply(28, dj.reply(slot, wire, r.yields));
+  require('fatigue').apEvent(s,7);
 }

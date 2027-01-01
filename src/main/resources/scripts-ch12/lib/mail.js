@@ -161,9 +161,15 @@ function buildList(rows, append, remaining) {
  * @param {Session} s
  */
 function openMailbox(s) {
+  let brief=null;
+  try { brief=require('fatigue').apInbox(s); } catch(e) { log.error('AP briefing skipped',e); }
   const loaded = new Set(s.data.mailLoaded || []);
   const all = listMails(s).filter(m => !loaded.has(Number(m.id)));
-  const page = all.slice(0, PAGE);
+  const page = all.slice(0, PAGE).map(row=>{
+    if(!brief || Number(row.sender_id)!==0 || row.sender_name!=='活跃度' || row.title!==brief.title ||
+       Number(row.item_id)!==0 || Number(row.gold)!==0)return row;
+    return Object.assign({},row,{body:brief.body});
+  });
   const remaining = all.length - page.length;
   s.notify(97, buildList(page, true, remaining));
   for (const m of page) loaded.add(Number(m.id));

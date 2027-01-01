@@ -397,6 +397,7 @@ function changeEmotion(s, emotion) {
     return false;
   }
   s.ch.kv.set('emotion', emotion);
+  require('fatigue').apEvent(s,3);
   s.reply(C2S.CHANGE_EMOTION, writer().u8(1).u16(emotion));
   const frame = require('charlist').frame(s, 0);
   s.raw(frame);

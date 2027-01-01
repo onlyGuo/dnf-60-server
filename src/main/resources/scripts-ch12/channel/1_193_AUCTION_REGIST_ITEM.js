@@ -12,5 +12,5 @@ function handle(s, pkt) {
   if (!s.ch) return;
   const space = pkt.u8(), slot = pkt.u8();
   const itemId = pkt.u32(), count = pkt.u32(), bid = pkt.u32(), buyout = pkt.u32();
-  require('auction').register(s, space, slot, itemId, count, bid, buyout);
+  if (require('auction').register(s, space, slot, itemId, count, bid, buyout) === 0) require('fatigue').apEvent(s,9);
 }

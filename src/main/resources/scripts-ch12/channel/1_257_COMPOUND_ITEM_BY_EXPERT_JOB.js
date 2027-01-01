@@ -28,6 +28,7 @@ function handle(s, pkt) {
   for (const c of r.consumed) w.u8(c.space).u16(c.slot).u32(c.count);
   w.u8(0);
   s.reply(257, w);
+  if (r.successes>0 && [2,4].includes(Number(s.ch.expertJob))) require('fatigue').apEvent(s,Number(s.ch.expertJob)===2?29:30);
   const rows = r.delivered.map(d => d.row);
   for (const c of r.consumed) rows.push(inv.liveRow(s, inv.SPACE.BAG, c.slot) || { slot: c.slot, itemId: 0, count: 0 });
   inv.sendChanged(s, rows, true);

@@ -15,6 +15,7 @@ function handle(s, pkt) {
   const r = require('lottery').openLottery(s, slot);
   if (r.ok) {
     const x = r.result;
+    require('fatigue').apSpecial(s,'jar',r.source);
     s.reply(29, writer().u8(1).u16(slot).u16(x.slot).u32(x.itemId).u32(x.itemId ? inv.wireCount(x) : x.count)
       .u16(x.durability || 0).u8(x.upgrade || 0).u8(x.amplifyType || 0).u16(x.amplifyValue || 0));
     const rows = r.entries.filter(e => e.row && e.slot !== 1).map(e => e.row);

@@ -16,5 +16,6 @@ function handle(s, pkt) {
   const r = up.upgrade(s, req);
   if (!r.ok) { s.reply(83, writer().u8(0).u8(r.error)); return; }
   s.reply(83, up.upgradeReply(r));
+  require('fatigue').apEvent(s,12);
   inv.sendDelta(s, [inv.goldRow(s)]);
 }
