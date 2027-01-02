@@ -40,51 +40,26 @@ var stateNames = map[int]string{
 }
 
 // World bounds matching a Hendon Myre / tutorial side-scrolling lane.
-// Physics constants verified directly from unpacked D:\DNF\国服\A12\DNF.exe
-// and Script.pvf etc/etcparameter.etc (lines 54-57):
-//   Walk (0x5082BB..0x508315, flt_10D65B8..10D65C4, 0x50932F..0x50937E):
-//     X=143 (0x8F), X_slant=119 (0x77), Y=114 (0x72), Y_slant=95 (0x5F)
-//   Dash (0x7D0419..0x7D046C, 0x7D076D..0x7D07B8, flt_10D9C48..10D9C4C):
-//     X=286 (0x11E), X_slant=238 (0xEE), Y=136 (0x88), Y_slant=114 (0x72)
-//   Normal Jump Air Control (0x5095CF..0x50967B):
-//     X=143, X_slant=119, Y=114>>1 (57), Y_slant=95>>1 (47)
-//   Dash Jump (0x509497..0x5094BB):
-//     X=286 (0x11E), Y=0
-//   Standard Z gravity accel (0x6ED352, 0x6EE2C3, 0x6FA932): -1500 px/s^2 (0xFFFFFA24)
-//   NOTE: Player takeoff vz (sub_1FB4D77) and getGravity (sub_1FCE845) live in .tvmp;
-//         we use real PVF [jump power] (430) with EXE -1500 px/s^2 (peak h=61.6 px).
-//   Hit delay / recovery (0x5062F0..0x5064BA, etc/etcparameter.etc):
-//     PvE hitRecoveryMax=2000 (0x182C0D8), hitDelayMax=500ms (0x182C0E8),
-//     hitDelayMin=0ms (0x182C0F8), standUpInvuln=500ms (0x182C108)
-//     knockback linear decel = -speed * 1000 / hitDelayMs (0x5064AF: imul -1000)
+//
+// 线 A（t12）起，速度/重力/受击/判定参数不再以 Go 常量写死在本文件：
+// 统一由 PhysicsProfile（core/sim/profile.go；嵌入 profiles/ch12.profile.json + ch12.lineA.json，
+// 与 TS 的 web-client/src/data/physicsProfile.ts 同源）驱动。t1/t2 实证出处：
+//   Walk (0x5082BB..0x508315, flt_10D65B8..10D65C4, 0x50932F..0x50937E): X=143, X_slant=119, Y=114, Y_slant=95
+//   Dash (0x7D0419..0x7D046C, flt_10D9C48..10D9C4C): X=286, X_slant=238, Y=136, Y_slant=114
+//   Normal Jump Air Control (0x5095CF..0x50967B): X=143/119, Y=114>>1=57, Y_slant=95>>1=47
+//   Dash Jump (0x509497..0x5094BB): X=286, Y=0
+//   Standard Z gravity accel (0x6ED352, 0x6EE2C3, 0x6FA932): -1500 px/s^2
+//   NOTE: Player takeoff vz (sub_1FB4D77) / getGravity (sub_1FCE845) live in .tvmp and are NOT
+//         dynamically verified (t4 blocked): [jump power] 430 is a provisional profile default only.
+//   Hit recovery (sub_5062F0 0x5062F0, t1 §5.2):
+//     reaction 1 (damage) → 800 px/s, delay=trunc(s*333); reaction 2 (down) → 400 px/s, delay=trunc(s*333);
+//     else → base 150 + interpolation min; v2[3]/v2[6]/v2[2]==-1 handled; accel = -1000*speed/delay.
+//     PvE etcparameter.etc 2000/500/0/500 (t6 provenance); PvP values provisional.
 const (
 	WorldMinX = 60.0
 	WorldMaxX = 1140.0
 	WorldMinY = 300.0 // depth lane back (screen upper)
 	WorldMaxY = 510.0 // depth lane front (screen lower)
-	TickMs    = 1000.0 / 60.0
-	Gravity   = 1500.0 // px/s^2 (0x6ED352 / 0x6EE2C3 / 0x6FA932: push -1500; push 2)
-
-	ExeWalkSpeedX      = 143.0 // 0x8F,  flt_10D65C0
-	ExeWalkSpeedXSlant = 119.0 // 0x77,  flt_10D65C4
-	ExeWalkSpeedY      = 114.0 // 0x72,  flt_10D65B8
-	ExeWalkSpeedYSlant = 95.0  // 0x5F,  flt_10D65BC
-
-	ExeDashSpeedX      = 286.0 // 0x11E, flt_10D9C4C (2 * 143)
-	ExeDashSpeedXSlant = 238.0 // 0xEE               (2 * 119)
-	ExeDashSpeedY      = 136.0 // 0x88,  flt_10D9C48
-	ExeDashSpeedYSlant = 114.0 // 0x72
-
-	ExeAirSpeedY      = float64(int(ExeWalkSpeedY) >> 1)      // 57 (0x509663: sar eax, 1)
-	ExeAirSpeedYSlant = float64(int(ExeWalkSpeedYSlant) >> 1) // 47 (0x509644: sar eax, 1)
-
-	ExeHitRecoveryMaxPvE   = 2000 // 0x182C0D8, etcparameter.etc line 54
-	ExeHitDelayTimeMaxPvE  = 500  // 0x182C0E8, etcparameter.etc line 55 (ms)
-	ExeHitDelayTimeMinPvE  = 0    // 0x182C0F8, etcparameter.etc line 56 (ms)
-	ExeStandUpInvulnMsPvE  = 500  // 0x182C108, etcparameter.etc line 57 (ms)
-	ExeKnockbackDefaultSpd = 400  // 0x190, 0x506350 / 0x506378 (px/s)
-	ExeKnockbackHeavySpd   = 800  // 0x320, 0x50632D (px/s)
-	ExeHitstopScaleMs      = 333.0
 )
 
 // Deterministic LCG RNG (matching zero external state for exact replay).
@@ -186,78 +161,75 @@ type Snapshot struct {
 
 type World struct {
 	Data   *CoreData
+	// Profile 为线 A 版本化物理/受击 profile（默认嵌入 ch12；可由 NewWorldWithProfile / wasm init 注入覆盖）。
+	Profile *PhysicsProfile
+	TickHz  float64
+	TickMs  float64
 	Frame  int
 	RNG    LCG
 	Player Actor
 	Goblin Actor
 	Events []Event
 
-	// Derived real physics speeds from unpacked A12 DNF.exe + swordman.chr
-	walkSpeedX      float64
-	walkSpeedXSlant float64
-	walkSpeedY      float64
-	walkSpeedYSlant float64
-	dashSpeedX      float64
-	dashSpeedXSlant float64
-	dashSpeedY      float64
-	dashSpeedYSlant float64
-	airSpeedY       float64
-	airSpeedYSlant  float64
-	jumpVelZ        float64
+	// Warnings 运行期去重告警（hit.Warnings、hurtBox 回退等）；由 wasm warnings() 导出供测试/启动输出。
+	Warnings []string
+	warnSeen map[string]bool
+
+	// jumpVelZ 为起跳初速 px/s（provisional：[jump power] 430 或 lineA fallback；t4 动态校准前非原版实测）。
+	jumpVelZ float64
 }
 
 func NewWorld(data *CoreData) *World {
-	w := &World{Data: data}
-	jp := data.Swordman.Physics.JumpPower
-	if jp <= 0 {
-		jp = 430
+	prof, err := LoadEmbeddedCh12Profile()
+	if err != nil {
+		panic("ch12 physics profile 加载失败: " + err.Error())
 	}
-	// Exact A12 DNF.exe base movement speeds (getMoveSpeedRate = 1.0 baseline).
-	w.walkSpeedX = ExeWalkSpeedX
-	w.walkSpeedXSlant = ExeWalkSpeedXSlant
-	w.walkSpeedY = ExeWalkSpeedY
-	w.walkSpeedYSlant = ExeWalkSpeedYSlant
-	w.dashSpeedX = ExeDashSpeedX
-	w.dashSpeedXSlant = ExeDashSpeedXSlant
-	w.dashSpeedY = ExeDashSpeedY
-	w.dashSpeedYSlant = ExeDashSpeedYSlant
-	w.airSpeedY = ExeAirSpeedY
-	w.airSpeedYSlant = ExeAirSpeedYSlant
-	// Real PVF swordman.chr [jump power] = 430 px/s takeoff (sub_1FB4D77 is .tvmp).
+	return NewWorldWithProfile(data, prof)
+}
+
+// NewWorldWithProfile 以指定 profile 构造 World（供 t24 ch5 覆盖或测试注入；不得用 A12 profile 顶替 ch5）。
+func NewWorldWithProfile(data *CoreData, prof *PhysicsProfile) *World {
+	if prof == nil {
+		panic("NewWorldWithProfile: nil profile")
+	}
+	w := &World{Data: data, Profile: prof, Warnings: []string{}, warnSeen: map[string]bool{}}
+	if prof.TickHz > 0 {
+		w.TickHz = prof.TickHz
+	} else {
+		w.TickHz = 60
+	}
+	w.TickMs = 1000.0 / w.TickHz
+	// 起跳初速：profile.physics.jumpVzFromPvf=true 时取 PVF [jump power]（.tvmp sub_1FB4D77 静态不可读；
+	// 430 为 provisional/待 t4 动态校准，不是原版实测）；缺失时用 profile lineA 的显式 fallback。
+	jp := w.Data.Swordman.Physics.JumpPower
+	if !prof.Physics.JumpVzFromPvf || jp <= 0 {
+		jp = prof.LineA.JumpVzFallback
+	}
 	w.jumpVelZ = jp
 	w.Reset()
 	return w
 }
 
-// exeHitDelayMs implements DNF.exe 0x5063D9..0x50647C (PvE mode) using etcparameter.etc constants.
-func exeHitDelayMs(effectiveHitRecovery int, scale float64) int {
-	hMin := ExeHitDelayTimeMinPvE
-	hMax := ExeHitDelayTimeMaxPvE
-	hRecMax := ExeHitRecoveryMaxPvE
-	denom := hRecMax
-	if denom < 1 {
-		denom = 1
+// warnOnce 记录一次去重告警（同一消息只保留一次）。
+func (w *World) warnOnce(msg string) {
+	if msg == "" || w.warnSeen == nil {
+		return
 	}
-	delta := (hMax - hMin) * (hRecMax - effectiveHitRecovery) / denom
-	if delta < 0 {
-		delta = 0
+	if w.warnSeen[msg] {
+		return
 	}
-	rawMs := hMin + delta
-	// x87 __ftol truncation (0x506476..0x50647C: fild; fmul; call sub_F16A1C)
-	return int(float64(rawMs) * scale)
+	w.warnSeen[msg] = true
+	w.Warnings = append(w.Warnings, msg)
 }
 
-// exeKnockbackAccel implements DNF.exe 0x5064AF..0x5064BA (linear decel to 0 over hitDelayMs).
-func exeKnockbackAccel(speed float64, hitDelayMs int) float64 {
-	if hitDelayMs <= 0 {
-		return 0
-	}
-	return float64(int(speed)*(-1000)/hitDelayMs)
-}
 
 func (w *World) Reset() {
 	w.Frame = 0
 	w.RNG = LCG(0x1337A120)
+	// 线 A（t46/R2-A6）：Warnings 是 per-world 运行期诊断，Reset 必须一并清空（含 warnSeen 去重表），
+	// 否则上一局/上一段重放累积的告警会泄漏到新一局，warnSeen 还会抑制新一局应有的去重告警。
+	w.Warnings = []string{}
+	w.warnSeen = map[string]bool{}
 	hp := int(w.Data.Swordman.Physics.HpMax)
 	if hp <= 0 {
 		hp = 180
@@ -325,8 +297,13 @@ func (w *World) activeAttackBox(a *Actor, isPlayer bool) *Rect3D {
 	if len(f.AttackBoxes) > 0 {
 		bx = f.AttackBoxes[0]
 	} else if isPlayer && (a.State == StateAttack1 || a.State == StateAttack2) && a.AnimFrame >= 2 && a.AnimFrame <= 5 {
-		// Swordman basic attack1/2 weapon slash box (attack1/2.ani delegate hitbox to weapon slash overlay).
-		bx = Box3D{X: 16, Y: -16, Z: 0, W: 112, H: 32, D: 92}
+		// 剑士 attack1/2 的 .ani 无 0x0F 攻击框（t2 §4）：来源未定位（可能由武器判定/引擎默认盒生成），
+		// 用 profile lineA.hitboxes 的可配置 fallback 表（provisional）；attack3 帧 2/3 用 .ani 真实 0x0F 框。
+		if a.State == StateAttack1 {
+			bx = w.Profile.LineA.PlayerAttack1Box
+		} else {
+			bx = w.Profile.LineA.PlayerAttack2Box
+		}
 	} else {
 		return nil
 	}
@@ -346,16 +323,29 @@ func (w *World) activeAttackBox(a *Actor, isPlayer bool) *Rect3D {
 }
 
 func (w *World) hurtBox(a *Actor, isPlayer bool) Rect3D {
-	halfW := 22
-	halfH := 16
-	height := 92
+	hb := w.Profile.LineA
+	halfW, halfH, height := hb.PlayerHurtHalfW, hb.PlayerHurtHalfH, hb.PlayerHurtHeight
 	if !isPlayer {
-		halfW = 22
-		halfH = 16
-		height = 76
+		// 非玩家：读 .mob 数据的 Width/Depth，与 TS mobHurtBox 同式：
+		// halfW = max(profile.mobHurtHalfW, round(width/2))。缺省（<=0）回退 profile 并去重告警。
+		// Depth 本轮仅校验/告警：TS 的 PvfMonsterDef 尚无 depth（pvfCatalog 不在线 A 范围），深度维度
+		// 仍用 profile mobHurtHalfH；.mob depth/floatingHeight 接入框归 t20（文档已注明降级）。
+		width := w.Data.Goblin.Width
+		if width <= 0 {
+			w.warnOnce("mob width 缺失：hurtBox halfW 回退 profile mobHurtHalfW")
+			width = hb.MobHurtHalfW * 2
+		}
+		if w.Data.Goblin.Depth <= 0 {
+			w.warnOnce("mob depth 缺失：hurtBox 深度维度回退 profile mobHurtHalfH（depth 接入归 t20）")
+		}
+		halfW = hb.MobHurtHalfW
+		if r := int(math.Round(float64(width) / 2)); r > halfW {
+			halfW = r
+		}
+		halfH, height = hb.MobHurtHalfH, hb.MobHurtHeightDefault
 	}
 	if a.State == StateDown {
-		height = 28
+		height = hb.MobHurtHeightDown
 	}
 	return Rect3D{
 		X: int(math.Round(a.X)) - halfW,
@@ -438,8 +428,10 @@ func (w *World) Step(input uint32) Snapshot {
 	}
 
 	// Check Player -> Goblin hitbox vs hurtbox collision
+	// 起身无敌窗（InvulnTicks>0，t1 §5.4/BOUNCE-02）：命中检测直接短路，保持可出招但不造成伤害/状态变化；
+	// 不置 AttackHitMask（否则窗后攻击会因已"命中过"而无法再命中）。
 	if p.State == StateAttack1 || p.State == StateAttack2 || p.State == StateAttack3 {
-		if !p.AttackHitMask {
+		if !p.AttackHitMask && g.InvulnTicks <= 0 {
 			if atkBox := w.activeAttackBox(p, true); atkBox != nil {
 				hurt := w.hurtBox(g, false)
 				if atkBox.Overlaps(hurt) {
@@ -449,28 +441,30 @@ func (w *World) Step(input uint32) Snapshot {
 		}
 	}
 
-	// Clamp entities inside world lane
+	// Clamp entities inside world lane（goblin 越界时按 X 轴水平反弹 trunc(vx×-0.2)；玩家保持清零）
 	clampWorld(p)
-	clampWorld(g)
+	w.clampGoblinWorld(g)
 
 	return w.Snapshot()
 }
 
 func (w *World) applyPlayerHit(p, g *Actor) {
+	prof := w.Profile
+	// 防御性早退：调用方已守卫 InvulnTicks，这里再保证无敌目标零状态变化（HP/Combo/Hitstop/击退都不变）。
+	if g.InvulnTicks > 0 {
+		return
+	}
 	p.AttackHitMask = true
 	atkKey := "attack1"
 	hitSfx := "kata_hit_01.wav"
-	hitstop := 4
 	baseDmg := 95
 	if p.State == StateAttack2 {
 		atkKey = "attack2"
 		hitSfx = "kata_hit_02.wav"
-		hitstop = 4
 		baseDmg = 115
 	} else if p.State == StateAttack3 {
 		atkKey = "attack3"
 		hitSfx = "kata_hit_02.wav"
-		hitstop = 7
 		baseDmg = 165
 	}
 	info := w.Data.Swordman.Attacks[atkKey]
@@ -481,42 +475,45 @@ func (w *World) applyPlayerHit(p, g *Actor) {
 	}
 	p.Combo++
 	p.ComboTimer = 150
+	// hitstop 独立顿帧：静态未定位（t1 §8.1）；profile 默认 0=不启用；非 0 时为 provisional 可配置值（单测覆盖）。
+	hitstop := prof.LineA.HitstopTicks
 	p.Hitstop = hitstop
 	g.Hitstop = hitstop
 
-	// Knockback & launch from A12 .atk + DNF.exe 0x5062F0..0x5064BA hitstun/decel formulas.
+	// 击退/硬直/减速：sub_5062F0（0x5062F0，t1 §5.2）完整分支；reaction 取 [damage reaction]（t2 §2.2）。
+	// A12 全量 .atk 无 hit stop 标签：v2[4] 暂用 profile hitStopRaw（provisional 60，待 t4 动态校准）。
 	g.Facing = -p.Facing
 	g.VY = 0
-
-	// Compute real hitstun ms from etcparameter.etc [hit recovery max]/[hit delay time max/min].
-	hitDelayMs := exeHitDelayMs(int(w.Data.Goblin.HitRecovery), 1.0)
-	if hitDelayMs < 30 {
-		hitDelayMs = 30 // 0x506371 minimum reaction delay
+	hit := ComputeHitReaction(prof, HitParamsInput{
+		ReactionClass: ReactionClass(info.Reaction),
+		HitStopRaw:    prof.LineA.HitStopRawValue,
+		HitRecovery:   w.Data.Goblin.HitRecovery,
+		Mode:          "pve",
+	})
+	for _, msg := range hit.Warnings {
+		w.warnOnce(msg)
 	}
-	hitstunTicks := int(math.Ceil(float64(hitDelayMs) / TickMs))
-
-	// Base push speed scaled from EXE reaction class (0x50632D=800, 0x506350/0x506378=400)
-	// modulated by real PVF .atk [push aside] (swordman attack1/2=30, attack3=40).
-	push := info.PushAside * 3.6
-	if push <= 0 {
-		push = float64(ExeKnockbackDefaultSpd)
+	if hit.DelayMs > 0 {
+		g.Hitstun = int(math.Ceil(float64(hit.DelayMs) / w.TickMs))
 	}
-	g.VX = float64(p.Facing) * push
-	g.KnockbackAccel = exeKnockbackAccel(g.VX, hitDelayMs)
+	// decay 开关（CSafeInt(this+0x2494)）：开 → 速度=初速、accel=-1000*speed/delay；关 → 速度/加速度归零。
+	// accel 随朝向取反：Facing=+1 → 负（减速到 0）；朝左 → 正，保证 |VX| 线性减到 0。
+	g.VX = float64(p.Facing) * hit.Speed
+	g.KnockbackAccel = float64(p.Facing) * hit.Accel
 
 	if info.LiftUp > 0 && (info.Reaction == "down" || !g.Grounded) {
-		// Launch arc from real PVF [lift up]=300 against EXE Gravity=1500 (peak h=75px w/ 1.58 scale).
-		g.VZ = info.LiftUp * 1.58
+		// 浮空初速 vz = [lift up] × profile scale（provisional：.tvmp sub_1FB4D77 静态不可读，旧 1.58 系数作废）。
+		g.VZ = info.LiftUp * prof.LineA.LiftUpVzScale
 		g.Grounded = false
-		g.Hitstun = hitstunTicks
 		setState(g, StateHit, "damage1")
 	} else if info.Reaction == "down" {
-		g.VZ = 300
-		g.Grounded = false
-		g.Hitstun = hitstunTicks
+		// reaction=down 但 .atk [lift up]=0：无起跳初速证据（旧 Go 的 300 无出处，已移除）→ 直接倒地。
+		// DownTicks 取 profile lineA.downTicks（provisional/旧值 42，待 t4）。
+		g.VZ = 0
+		g.Grounded = true
+		g.DownTicks = prof.LineA.DownTicks
 		setState(g, StateDown, "down")
 	} else {
-		g.Hitstun = hitstunTicks
 		setState(g, StateHit, "damage1")
 	}
 
@@ -526,7 +523,8 @@ func (w *World) applyPlayerHit(p, g *Actor) {
 
 func (w *World) stepPlayer(input, pressed uint32) {
 	p := &w.Player
-	dt := TickMs / 1000.0
+	prof := w.Profile
+	dt := w.TickMs / 1000.0
 	dx := 0.0
 	dy := 0.0
 	if input&InputLeft != 0 {
@@ -572,26 +570,18 @@ func (w *World) stepPlayer(input, pressed uint32) {
 			if dx != 0 {
 				p.Facing = sign(dx)
 			}
-			isSlant := dx != 0 && dy != 0
+			// 两段缩放：层 A getMoveSpeedRate(axis)（25 槽，默认空 → 1.0，不 clamp）；层 B 属性千分比 s=attr*0.001。
+			// World 无 25 槽数据（t1 §11#5 未追）→ 传 nil；attr 未提供 → 0 → 1.0（未收属性包不启用倍率）。
+			attrScale := MoveAttrScale(0, prof.Movement.SpeedRateScale)
+			rate0 := GetMoveSpeedRate(nil, 0)
+			rate1 := GetMoveSpeedRate(nil, 1)
 			if wantDash || (p.State == StateDash && dx != 0) {
-				if isSlant {
-					p.VX = dx * w.dashSpeedXSlant
-					p.VY = dy * w.dashSpeedYSlant
-				} else {
-					p.VX = dx * w.dashSpeedX
-					p.VY = dy * w.dashSpeedY
-				}
+				p.VX, p.VY = ComputeMoveVelocity(prof, int(dx), int(dy), "dash", rate0, rate1, attrScale)
 				if p.State != StateDash {
 					setState(p, StateDash, "dash")
 				}
 			} else {
-				if isSlant {
-					p.VX = dx * w.walkSpeedXSlant
-					p.VY = dy * w.walkSpeedYSlant
-				} else {
-					p.VX = dx * w.walkSpeedX
-					p.VY = dy * w.walkSpeedY
-				}
+				p.VX, p.VY = ComputeMoveVelocity(prof, int(dx), int(dy), "walk", rate0, rate1, attrScale)
 				if p.State != StateWalk {
 					setState(p, StateWalk, "move")
 				}
@@ -606,23 +596,20 @@ func (w *World) stepPlayer(input, pressed uint32) {
 		}
 
 	case StateJump:
-		// Exact DNF.exe jump air control:
-		//   DashJump (0x509497): X=286, Y=0
-		//   Normal   (0x5095CF): X=143/119, Y=57/47 (walkY >> 1)
+		// PC 空中控制（t1 §3）：冲刺跳 X=286/Y=0；普通跳 X=行走表（不折半）、Y=行走表>>1（57/47）。
+		attrScale := MoveAttrScale(0, prof.Movement.SpeedRateScale)
+		rate0 := GetMoveSpeedRate(nil, 0)
+		rate1 := GetMoveSpeedRate(nil, 1)
 		if p.DashJump {
-			p.VX = dx * w.dashSpeedX
-			p.VY = 0
-		} else if dx != 0 && dy != 0 {
-			p.VX = dx * w.walkSpeedXSlant
-			p.VY = dy * w.airSpeedYSlant
+			p.VX, p.VY = ComputeMoveVelocity(prof, int(dx), 0, "dashJump", rate0, rate1, attrScale)
 		} else {
-			p.VX = dx * w.walkSpeedX
-			p.VY = dy * w.airSpeedY
+			p.VX, p.VY = ComputeMoveVelocity(prof, int(dx), int(dy), "air", rate0, rate1, attrScale)
 		}
 		if dx != 0 {
 			p.Facing = sign(dx)
 		}
-		p.VZ -= Gravity * dt
+		// 半隐式 Euler：vz -= g*dt; z += vz*dt（积分次序待确认，t1 §11#3；重力 g 为静态实证 1500）。
+		p.VZ -= prof.Physics.Gravity * dt
 		p.Z += p.VZ * dt
 		if p.Z <= 0 {
 			p.Z = 0
@@ -689,7 +676,8 @@ func (w *World) startAttack(p *Actor, st int, anim, voiceSfx, weapSfx string) {
 
 func (w *World) stepGoblin() {
 	g := &w.Goblin
-	dt := TickMs / 1000.0
+	prof := w.Profile
+	dt := w.TickMs / 1000.0
 	if g.InvulnTicks > 0 {
 		g.InvulnTicks--
 	}
@@ -705,24 +693,29 @@ func (w *World) stepGoblin() {
 				g.KnockbackAccel = 0
 			}
 		} else {
-			g.VX *= 0.92
+			g.VX *= prof.LineA.HitGroundFriction
 		}
 		if !g.Grounded || g.VZ != 0 {
-			g.VZ -= Gravity * dt
+			g.VZ -= prof.Physics.Gravity * dt
 			g.Z += g.VZ * dt
 			if g.Z <= 0 {
 				g.Z = 0
-				if g.VZ < -180 {
-					// Ground bounce!
-					g.VZ = -g.VZ * 0.32
+				// 水平反弹（0x5075B8，t1 §7）：X 轴 vx = trunc(vx × -0.2)；触发条件静态未完全定位 → provisional（落地）。
+				if prof.LineA.HorizBounceLand {
+					g.VX = BounceHorizontal(g.VX, prof.Hit.BounceFactor)
+					g.KnockbackAccel = 0
+				}
+				if prof.LineA.GroundBounceOn && g.VZ < prof.LineA.GroundBounceThresh {
+					// Z 轴落地弹跳无 PC 证据：默认禁用；仅在 profile 显式开启时启用（provisional）。
+					g.VZ = -g.VZ * prof.LineA.GroundBounceFactor
 					g.VX *= 0.65
 					setState(g, StateDown, "down")
-					g.DownTicks = 48
+					g.DownTicks = prof.LineA.DownTicks + 6
 				} else {
 					g.VZ = 0
 					g.Grounded = true
 					setState(g, StateDown, "down")
-					g.DownTicks = 42
+					g.DownTicks = prof.LineA.DownTicks
 				}
 			}
 		} else {
@@ -735,9 +728,9 @@ func (w *World) stepGoblin() {
 		}
 	case StateDown:
 		g.X += g.VX * dt
-		g.VX *= 0.82
+		g.VX *= prof.LineA.DownFriction
 		if !g.Grounded || g.VZ != 0 {
-			g.VZ -= Gravity * dt
+			g.VZ -= prof.Physics.Gravity * dt
 			g.Z += g.VZ * dt
 			if g.Z <= 0 {
 				g.Z = 0
@@ -749,8 +742,8 @@ func (w *World) stepGoblin() {
 			if g.DownTicks <= 0 {
 				g.VX = 0
 				g.KnockbackAccel = 0
-				// etcparameter.etc line 57: [stand up invincible time] 500ms PvE (30 ticks)
-				g.InvulnTicks = int(math.Round(float64(ExeStandUpInvulnMsPvE) / TickMs))
+				// 起身无敌：profile engine.hit.standUpInvincibleMs（PvE 500ms → 30 tick；PvP 值 provisional）。
+				g.InvulnTicks = StandUpInvincibleTicks(prof, "pve")
 				setState(g, StateIdle, "stay")
 			}
 		}
@@ -770,7 +763,7 @@ func (w *World) advanceAnim(a *Actor, isPlayer bool, onFinish func()) {
 	if ani == nil || len(ani.Frames) == 0 {
 		return
 	}
-	a.AnimElapsedMs += TickMs
+	a.AnimElapsedMs += w.TickMs
 	for {
 		delay := float64(ani.Frames[a.AnimFrame].DelayMs)
 		if delay <= 0 {
@@ -807,6 +800,32 @@ func clampWorld(a *Actor) {
 	} else if a.Y > WorldMaxY {
 		a.Y = WorldMaxY
 		a.VY = 0
+	}
+}
+
+// clampGoblinWorld 钳制 goblin 到世界范围；X 越界时按 PC 水平反弹（t1 §7：vx = trunc(vx × bounceFactor)）
+// 实现——0x5075B8 是 X 轴速度翻转，因此撞墙后反向滑动（减速仍由 KnockbackAccel 继续）。
+// 触发条件（phys+0xDC==4、this+0x22F0 标记）静态未完全定位 → provisional。
+func (w *World) clampGoblinWorld(g *Actor) {
+	if g.X < WorldMinX {
+		g.X = WorldMinX
+		if g.VX < 0 {
+			g.VX = BounceHorizontal(g.VX, w.Profile.Hit.BounceFactor)
+			g.KnockbackAccel = -g.KnockbackAccel
+		}
+	} else if g.X > WorldMaxX {
+		g.X = WorldMaxX
+		if g.VX > 0 {
+			g.VX = BounceHorizontal(g.VX, w.Profile.Hit.BounceFactor)
+			g.KnockbackAccel = -g.KnockbackAccel
+		}
+	}
+	if g.Y < WorldMinY {
+		g.Y = WorldMinY
+		g.VY = 0
+	} else if g.Y > WorldMaxY {
+		g.Y = WorldMaxY
+		g.VY = 0
 	}
 }
 

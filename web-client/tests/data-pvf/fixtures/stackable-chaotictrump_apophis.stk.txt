@@ -1,0 +1,29 @@
+[name] <13::name_1198>
+[name2] <13::name2_1198>
+[explain]
+<13::explain_1198>
+[grade] 1
+[attach type] `[trade]`
+[rarity] 3
+[weight] 10
+[usable job]
+`[all]`
+[/usable job]
+[minimum level] 56
+
+[stack limit] 1
+[icon] `Item/stackable/consumption.img` 368
+
+[stackable type] `[unlimited waste]` 0
+[cool time] 3600000
+[cooltime group] 101
+
+[cooltime maintenance] 1 1 1
+
+[move wav] `PAPER_TOUCH`
+
+[consume item]
+3037 10
+[/consume item]
+
+[monster summons] 56123 56 56 900000 1

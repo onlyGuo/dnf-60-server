@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "description": "resolveProfile 的 matched → mode 统一回归样例（t33 rev2）。由 tools/validate-profile.mjs 加载：按 case.matched 与 profile（examples/*.profile.json 中按 profileId 查找）的 engine / compat.fallbackPolicy 计算期望 mode、engineConstantsAllowed，并与 expect 比对。枚举固定为 matched: exact|drifted|compatible|unknown（4 值）与 mode: exact|drifted|compatible|pvf-only|rejected（5 值）；取消 default/fallback 等旧措辞。",
+  "matchedEnum": ["exact", "drifted", "compatible", "unknown"],
+  "modeEnum": ["exact", "drifted", "compatible", "pvf-only", "rejected"],
+  "rules": [
+    "matched=unknown → mode=rejected、engineConstantsAllowed=false、profileId=null、告警；不得进入依赖引擎常量的玩法，也不得因为某 profile 是 pvf-only 就进入 pvf-only。",
+    "matched∈{exact,drifted,compatible} 且命中 profile.engine!==null 且 profile.compat.fallbackPolicy!=='pvf-only' → mode 取 matched 的对应值（exact/drifted/compatible），engineConstantsAllowed=true；drifted/compatible 需告警。",
+    "matched∈{exact,drifted,compatible} 但 profile.engine===null 或 profile.compat.fallbackPolicy==='pvf-only' → mode=pvf-only，engineConstantsAllowed=false，告警；仅命中 profile 且引擎常量未校准时进入 pvf-only。",
+    "pvf-only 与 rejected 都不得启用依赖引擎常量的玩法（必要时仅能使用 PVF 数据/资源渲染与安全子集）。"
+  ],
+  "cases": [
+    {
+      "id": "exact-a12",
+      "description": "A12 基线（ch12）：code+指纹精确匹配，engine 非 null、fallbackPolicy=inherit-with-warnings",
+      "matched": "exact",
+      "profileId": "ch12",
+      "expect": { "mode": "exact", "engineConstantsAllowed": true, "warn": false }
+    },
+    {
+      "id": "drifted-a12",
+      "description": "A12 被 PVF_EDITING 改写：结构校验通过且 driftPolicy 允许 → drifted，仍可用引擎常量但必须告警",
+      "matched": "drifted",
+      "profileId": "ch12",
+      "expect": { "mode": "drifted", "engineConstantsAllowed": true, "warn": true }
+    },
+    {
+      "id": "compatible-a12",
+      "description": "无 code 但软指纹（exe sha256/结构）命中 A12 → compatible，可用引擎常量但必须告警",
+      "matched": "compatible",
+      "profileId": "ch12",
+      "expect": { "mode": "compatible", "engineConstantsAllowed": true, "warn": true }
+    },
+    {
+      "id": "exact-a5-pvf-only",
+      "description": "A5/ch5 草稿：命中 profile 但 engine=null（引擎常量未实测）→ 只能 pvf-only 并告警",
+      "matched": "exact",
+      "profileId": "ch5",
+      "expect": { "mode": "pvf-only", "engineConstantsAllowed": false, "warn": true }
+    },
+    {
+      "id": "drifted-a5-pvf-only",
+      "description": "A5 命中但 pvf sha 漂移（且结构校验通过）→ 仍因 engine=null 只能 pvf-only（matched 仍可记录为 drifted，mode 固定 pvf-only）",
+      "matched": "drifted",
+      "profileId": "ch5",
+      "expect": { "mode": "pvf-only", "engineConstantsAllowed": false, "warn": true }
+    },
+    {
+      "id": "compatible-a5-pvf-only",
+      "description": "无 code 但软指纹命中 A5 草稿 → pvf-only",
+      "matched": "compatible",
+      "profileId": "ch5",
+      "expect": { "mode": "pvf-only", "engineConstantsAllowed": false, "warn": true }
+    },
+    {
+      "id": "unknown-no-profile",
+      "description": "未命中任何已登记 profile → rejected；禁止套用 A12 引擎常量",
+      "matched": "unknown",
+      "profileId": null,
+      "expect": { "mode": "rejected", "engineConstantsAllowed": false, "warn": true }
+    },
+    {
+      "id": "unknown-with-a5-present",
+      "description": "unknown 时即便 ch5 存在于 profile 表也不得进入 pvf-only（pvf-only 仅限命中 profile 且 engine=null/pvf-only）；必须 rejected 并告警",
+      "matched": "unknown",
+      "profileId": null,
+      "expect": { "mode": "rejected", "engineConstantsAllowed": false, "warn": true }
+    }
+  ]
+}

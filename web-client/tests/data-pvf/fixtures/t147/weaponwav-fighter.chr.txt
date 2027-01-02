@@ -1,0 +1,33 @@
+[weapon wav] 	// 너클
+`R_KNUCKLEA`
+`R_KNUCKLEB`
+`R_KNUCKLEA_HIT`
+`R_KNUCKLEB_HIT`
+[/weapon wav]
+[weapon wav] 	// 건틀릿
+`GUNTLETA_01`
+`R_GUNTLETB`
+`GUNTLETA_HIT_01`
+`R_GUNTLETB_HIT`
+[/weapon wav]
+[weapon wav] 	// 클로
+`R_CLAWA`
+`R_CLAWB`
+`R_CLAWA_HIT`
+`R_CLAWB_HIT`
+[/weapon wav]
+[weapon wav] 	// 권투 글러브
+`R_KNUCKLEA`
+`R_KNUCKLEB`
+`R_KNUCKLEA_HIT`
+`R_KNUCKLEB_HIT`
+[/weapon wav]
+[weapon wav] 	// UNKNOWN
+[/weapon wav]
+[weapon wav] 	// 통파
+`TONFAA_01`
+`R_TONFAB`
+`TONFAA_HIT_01`
+`R_TONFAB_HIT`
+[/weapon wav]
+// 주의!

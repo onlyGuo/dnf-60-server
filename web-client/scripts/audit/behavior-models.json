@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "1.1",
+  "description": "t76/t85 行为漂移 / 量级巡检模型配置（数据驱动；阈值与来源见 docs/design/unverified-semantics-policy.md §5.8/§9）。旧 Web 参考行为定义 + 当前实现入口 + 未实证系数 + 量级探针。t85 增补 monster.attackSpeed / monster.hitReaction / monster.hitstun。",
+  "thresholds": {
+    "driftRatio": 1.5,
+    "driftMinSamples": 5,
+    "driftMinFraction": 0.1,
+    "maxSpeedVsPlayerDash": 1.5,
+    "maxStepPerTickVsStopDx": 1.0,
+    "zeroLift": true
+  },
+  "data": {
+    "mobParams": "analysis/pvf/params/mob.json",
+    "sklParams": "analysis/pvf/params/skl.json",
+    "atkParams": "analysis/pvf/params/atk.json"
+  },
+  "profile": {
+    "module": "web-client/src/data-pvf/profiles.ts",
+    "export": "A12_BASELINE_PROFILE"
+  },
+  "physicsProfile": {
+    "module": "web-client/src/data/physicsProfile.ts",
+    "id": "ch12"
+  },
+  "fallbacksModule": "web-client/src/data-pvf/combat.ts",
+  "fallbacksExport": "PROVISIONAL_FALLBACKS",
+  "models": [
+    {
+      "id": "monster.moveSpeed",
+      "kind": "move-speed",
+      "title": ".mob [move speed] 怪物移动速度（px/s）",
+      "legacy": {
+        "kind": "clamp-envelope-per-tick",
+        "description": "t48 之前的旧 Web 行为：perTick = clamp(moveSpeed / divisor, min, max) px/tick × tickHz → px/s（t48 事故前：goblin 300 → 1.1538 px/tick × 60 = 69.23 px/s）",
+        "divisorKey": "ext:monster.moveSpeed.legacyPerTickDivisor",
+        "minKey": "ext:monster.moveSpeed.legacyPerTickMin",
+        "maxKey": "ext:monster.moveSpeed.legacyPerTickMax",
+        "defaults": { "divisor": 260, "min": 0.85, "max": 2.1, "tickHz": 60 },
+        "legacySource": "t48 之前旧 Web：monsterAi/dungeonEngine 的 clamp(moveSpeed/260, 0.85, 2.1) px/tick × 60Hz；t56 证据表 mob.move_speed 只标 unverified，EXE 是否再缩放未定位"
+      },
+      "current": {
+        "module": "web-client/src/data-pvf/monsterAi.ts",
+        "export": "resolveMonsterProgression",
+        "mobField": "moveSpeed",
+        "outputField": "moveSpeedPxPerSec",
+        "perTickField": "moveSpeedPerTickPx",
+        "modeField": "moveSpeedMode",
+        "tickHzFromProfile": true,
+        "pipeline": {
+          "module": "web-client/src/data-pvf/mobDefaults.ts",
+          "export": "resolveMobDefaults",
+          "description": "真实管线：.mob raw → resolveMobDefaults（缺省/下限）→ resolveMonsterProgression。t75/SA2-01：resolveMobDefaults 以 raw!==0 判 truthy，把 moveSpeed=0 当缺失回退 300 → t73 的 0→0 分支在真实管线不可达（59 只 0 速怪仍会动）。探针必须走真实管线才能发现。"
+        }
+      },
+      "unverifiedCoefKeys": ["monster.moveSpeed.toPxPerSec"],
+      "static": {
+        "files": ["web-client/src/data-pvf/monsterAi.ts"],
+        "coefToken": "toPxPerSec",
+        "behaviorAssignPattern": "moveSpeedPxPerSec\\s*=\\s*[^;\\n]*\\*",
+        "guardTokens": ["status === 'verified'", "status === 'provisional'", "toPxUsable"]
+      },
+      "sanity": {
+        "stopDxKey": "ext:monster.attack.moveStopDxPx",
+        "stopDyKey": "ext:monster.attack.moveStopDyPx",
+        "dashFromProfile": "engine.movement.dash.x",
+        "walkFromProfile": "engine.movement.walk.x",
+        "clampToken": "clampMonsterChaseStep",
+        "expectedModeWhenUnverified": "legacy-envelope-fallback"
+      }
+    },
+    {
+      "id": "monster.attackSpeed",
+      "kind": "attack-speed",
+      "title": ".mob [attack speed] 怪物攻击动作时长/冷却（windup/total/nextAiCooldownMs）",
+      "reference": {
+        "mode": "divide",
+        "description": "t102（t95 §2.2/§3.5/§4/§5 A1）：以 PVF 注释语义（1000=100%，调节动画整体速度）为参考基准——动作时长/windup ÷ attackSpeedScale；无 [cooltime] 的旧式怪冷却 = attackDelay ÷ scale、不乘 jitter（jitter 默认 1.0）。goblin 400：220/0.4=550、520/0.4=1300、1500/0.4=3750。EXE 消费点未定位（provisional）。"
+      },
+      "legacy": {
+        "description": "旧 Web 参考 = 不缩放（t80/SA2-02 回退基线，现为显式 opt-in）：windup/total = 220/520（无 attackAni；.ani 帧时序亦不除 scale）、冷却 = attackDelayMs × (jitterMin + rand×jitterRange)。goblin 400：220/520、1387.5（divide 参考 550/1300、3750）",
+        "windupKey": "ext:monster.attack.windupMs",
+        "totalKey": "ext:monster.attack.totalMs",
+        "jitterMinKey": "ext:monster.attack.delayJitterMin",
+        "jitterRangeKey": "ext:monster.attack.delayJitterRange",
+        "defaultAttackDelayMs": 1500,
+        "jitDraw": 0.5,
+        "legacySource": "t48 之前旧 Web：动作时长/冷却不按 .mob [attack speed] 缩放（t3 §3.1 只证 [attack speed] 1000=100% 单位；PC EXE 公式未定位；t80/SA2-02 回退基线；t102 降为显式 opt-in）"
+      },
+      "current": {
+        "module": "web-client/src/data-pvf/monsterAi.ts",
+        "export": "decideMonsterAction",
+        "attackSpeedField": "attackSpeed",
+        "policyPath": "monster.attackSpeed.scalePolicy",
+        "expectedDefaultPolicy": "divide",
+        "optInPolicy": "legacy",
+        "description": "current = decideMonsterAction：t102 默认 divide（动作时长/windup ÷ attackSpeedScale；PVF 语义依据、EXE 消费点待证）；仅 profile 显式 monster.attackSpeed.scalePolicy='legacy' 才回旧 Web 不缩放基线（并恢复 attackDelay×jitter）。"
+      },
+      "unverifiedCoefKeys": ["monster.attackSpeed.scalePolicy"],
+      "optIn": {
+        "profilePath": "monster.attackSpeed.scalePolicy",
+        "values": ["legacy"],
+        "label": "legacy"
+      }
+    },
+    {
+      "id": "monster.hitReaction",
+      "kind": "hit-reaction",
+      "title": ".atk [push aside] / 技能 knockbackX → 怪物受击初速（px/s）",
+      "legacy": {
+        "description": "已实证 reaction 初速：class 1 (damage) 800 px/s / class 2 (down) 400 px/s（t1 sub_5062F0）；.atk [push aside] 默认不消费。t80/SA2-06 事故形态：默认 knockbackX×3.6 覆盖（剑士攻击 push aside=30 → 108 px/s，7.4× 减速）",
+        "reactionSpeeds": { "1": 800, "2": 400 },
+        "speedPerUnitKey": "t80.pushAside.speedPerUnit",
+        "speedPerUnitDefault": 3.6,
+        "legacySource": "t1 motion-physics §5.2 sub_5062F0 class 1/2 初速 800/400（初值/override 实证）；[push aside] 消费点未定位（§11#9）"
+      },
+      "current": {
+        "module": "web-client/src/dungeonEngine.ts",
+        "export": "resolveT80MonsterKnockbackSpeed",
+        "policyPath": "lineA.pushAsidePolicy",
+        "expectedDefaultPolicy": "reaction",
+        "optInPolicy": "legacy-go-times-3.6",
+        "description": "current = resolveT80MonsterKnockbackSpeed：默认 'reaction' 策略（始终返回 reaction 初速 800/400，不消费 knockbackX）；仅 profile 显式 lineA.pushAsidePolicy='legacy-go-times-3.6' 且 knockbackX>0 才 ×3.6（t83）"
+      },
+      "unverifiedCoefKeys": [],
+      "optIn": {
+        "profilePath": "lineA.pushAsidePolicy",
+        "values": ["legacy-go-times-3.6", "web-go-times-3.6"],
+        "label": "legacy-go-times-3.6"
+      }
+    },
+    {
+      "id": "monster.hitstun",
+      "kind": "hitstun",
+      "title": ".mob [hit recovery] → 怪物受击硬直（ms，默认 pc-evidence 199ms）",
+      "legacy": {
+        "description": "当前默认 pc-evidence（sub_5062F0 class 1/2：delay = trunc(hitStopRaw×0.01×333) = 199ms，hitRecovery 不参与 damage/down）。t80/SA2-05 事故形态：旧 web 公式 clamp(520−0.22×rec,220,560) 被当默认（220..560）",
+        "pcEvidenceDelayMs": 199,
+        "hitStopRawFromProfile": "lineA.hitStopRaw",
+        "legacySource": "t1 motion-physics §5.2 sub_5062F0 class 1/2（hitStopRaw=60 为工具默认 → 199ms）；t3 U6 怪物沿用玩家公式未证实"
+      },
+      "current": {
+        "modules": [
+          { "module": "web-client/src/data/physicsProfile.ts", "export": "computeHitReaction" },
+          { "module": "web-client/src/dungeonEngine.ts", "export": "resolveT80MonsterHitstun" }
+        ],
+        "policyPath": "lineA.hitRecoveryPolicy",
+        "expectedDefaultPolicy": "pc-evidence",
+        "optInPolicy": "web-formula",
+        "description": "current = computeHitReaction(class 1) + resolveT80MonsterHitstun（默认 pc-evidence）；仅 profile.lineA.hitRecoveryPolicy='web-formula' 才用旧公式（t83）"
+      },
+      "unverifiedCoefKeys": [],
+      "optIn": {
+        "profilePath": "lineA.hitRecoveryPolicy",
+        "values": ["web-formula"],
+        "label": "web-formula"
+      }
+    }
+  ],
+  "probes": {
+    "hp": { "maxHp": 1000000, "levels": [1, 20, 40, 60], "roles": [0, 1, 2, 3], "difficulties": [0, 4] },
+    "monsterDamage": { "maxDamage": 100000, "levels": [1, 20, 40, 60], "difficulties": [0, 4] },
+    "attackDelay": { "minMs": 100, "maxMs": 60000 },
+    "reach": { "minPx": 20, "maxPx": 600 },
+    "hitstun": { "minMs": 0, "maxMs": 5000 },
+    "skillMultiplier": { "min": 0, "max": 1000 },
+    "cooldown": { "minMs": 0, "maxMs": 200000 },
+    "mpCost": { "min": 0, "max": 100000 }
+  }
+}

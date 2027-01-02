@@ -32,13 +32,39 @@ export interface FrameInputSnapshot {
   wheelDelta: number
 }
 
+/** 键位配置（来自版本 profile lineA.input；旧 input.ts 写死的键位外置，PC 键位实测属 MOVE-07 P1 待 t4）。 */
+export interface InputKeyConfig {
+  left: string
+  right: string
+  up: string
+  down: string
+  jump: string
+  attack: string
+  skill1: string
+  dashKeys: string[]
+  dashTapWindowFrames: number
+}
+
+const DEFAULT_INPUT_KEYS: InputKeyConfig = {
+  left: 'ArrowLeft',
+  right: 'ArrowRight',
+  up: 'ArrowUp',
+  down: 'ArrowDown',
+  jump: 'KeyC',
+  attack: 'KeyX',
+  skill1: 'KeyZ',
+  dashKeys: ['ShiftLeft', 'ShiftRight'],
+  dashTapWindowFrames: 16,
+}
+
 export class InputSampler {
   private held = new Set<string>()
   private pendingPressed = new Set<string>()
   private tickJustPressed = new Set<string>()
   private tickHeld = new Set<string>()
+  private keys: InputKeyConfig = { ...DEFAULT_INPUT_KEYS }
 
-  // Double-tap dash detection in 60Hz logic frames (classic DNF <= 16 frames window)
+  // Double-tap dash detection in 60Hz logic frames (window = profile lineA.input.dashTapWindowFrames, default 16)
   private frameCounter = 0
   private lastLeftTapFrame = -100
   private lastRightTapFrame = -100
@@ -164,18 +190,19 @@ export class InputSampler {
     this.tickHeld.clear()
     for (const c of this.held) this.tickHeld.add(c)
 
-    const leftDown = this.held.has('ArrowLeft')
-    const rightDown = this.held.has('ArrowRight')
-    const upDown = this.held.has('ArrowUp')
-    const downDown = this.held.has('ArrowDown')
+    const K = this.keys
+    const leftDown = this.held.has(K.left)
+    const rightDown = this.held.has(K.right)
+    const upDown = this.held.has(K.up)
+    const downDown = this.held.has(K.down)
 
-    // Classic DNF double-tap -> dash latch
-    if (this.tickJustPressed.has('ArrowLeft')) {
-      if (this.frameCounter - this.lastLeftTapFrame <= 16) this.dashLatchedDir = -1
+    // Classic DNF double-tap -> dash latch (window from version profile, not hardcoded)
+    if (this.tickJustPressed.has(K.left)) {
+      if (this.frameCounter - this.lastLeftTapFrame <= K.dashTapWindowFrames) this.dashLatchedDir = -1
       this.lastLeftTapFrame = this.frameCounter
     }
-    if (this.tickJustPressed.has('ArrowRight')) {
-      if (this.frameCounter - this.lastRightTapFrame <= 16) this.dashLatchedDir = 1
+    if (this.tickJustPressed.has(K.right)) {
+      if (this.frameCounter - this.lastRightTapFrame <= K.dashTapWindowFrames) this.dashLatchedDir = 1
       this.lastRightTapFrame = this.frameCounter
     }
     if ((this.dashLatchedDir === -1 && !leftDown) || (this.dashLatchedDir === 1 && !rightDown)) {
@@ -187,10 +214,10 @@ export class InputSampler {
     if (rightDown) m |= INPUT.RIGHT
     if (upDown) m |= INPUT.UP
     if (downDown) m |= INPUT.DOWN
-    if (this.held.has('KeyC')) m |= INPUT.JUMP
-    if (this.held.has('KeyX')) m |= INPUT.ATTACK
-    if (this.held.has('KeyZ')) m |= INPUT.SKILL1
-    if (this.held.has('ShiftLeft') || this.held.has('ShiftRight') || this.dashLatchedDir !== 0) {
+    if (this.held.has(K.jump)) m |= INPUT.JUMP
+    if (this.held.has(K.attack)) m |= INPUT.ATTACK
+    if (this.held.has(K.skill1)) m |= INPUT.SKILL1
+    if (K.dashKeys.some((c) => this.held.has(c)) || this.dashLatchedDir !== 0) {
       m |= INPUT.DASH
     }
 
@@ -218,6 +245,11 @@ export class InputSampler {
     this.pendingRightClick = false
     this.pendingWheel = 0
     return snap
+  }
+
+  /** 注入版本 profile 的键位配置（不调用则使用 DEFAULT_INPUT_KEYS，与旧行为一致）。 */
+  setKeyConfig(cfg: Partial<InputKeyConfig>): void {
+    this.keys = { ...DEFAULT_INPUT_KEYS, ...cfg }
   }
 
   getMousePos(): { x: number; y: number; down: boolean } {

@@ -126,9 +126,40 @@ export function resolveRelativePvfPath(baseFilePath: string, rel: string): strin
 }
 
 /** Parse binary compiled .ani file inside A12 Script.pvf (verified across 12,108 .ani files with 0 byte drift). */
-export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
-  // Check if text .ani (very rare in A12, starts with '#' or '[')
-  if (data.length > 4 && (data[0] === 0x23 || data[0] === 0x5b)) {
+/**
+ * 文本 .ani 判定（t5 §8.1 修正）：首字节为 '#'(0x23) 或 '['(0x5b)，且前 64 字节全部是可打印 ASCII
+ * （允许 \t \r \n）且不含 NUL。旧判定只看首字节，会把 9 个首字节碰巧为 0x23/0x5b 的二进制 .ani 误判为文本。
+ */
+export function looksLikeTextAni(data: Uint8Array): boolean {
+  if (data.length <= 4) return false
+  if (data[0] !== 0x23 && data[0] !== 0x5b) return false
+  const n = Math.min(data.length, 64)
+  for (let i = 0; i < n; i++) {
+    const b = data[i]
+    if (b === 0) return false
+    if (b === 0x09 || b === 0x0a || b === 0x0d) continue
+    if (b < 0x20 || b > 0x7e) return false
+  }
+  return true
+}
+
+/**
+ * `.ani` 二进制解析入口（保持原签名；新增可选 diagnostics 收集器）。
+ * 解析异常时安全降级为空动画并记录诊断，不让单个损坏文件打断整个资源加载。
+ */
+export function parseBinaryAni(path: string, data: Uint8Array, diagnostics?: string[]): AniDef {
+  try {
+    return parseBinaryAniInner(path, data, diagnostics)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    diagnostics?.push(`ani[${path}]: parse failed (${msg}); fallback to empty`)
+    return { path, images: [], loop: false, shadow: true, frames: [], totalMs: 100 }
+  }
+}
+
+function parseBinaryAniInner(path: string, data: Uint8Array, diagnostics?: string[]): AniDef {
+  // Check if text .ani (very rare in A12, starts with '#' or '['); t5: 需前 64 字节全可打印 ASCII 且无 NUL
+  if (looksLikeTextAni(data)) {
     return parseTextAniFallback(path, data)
   }
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
@@ -166,11 +197,17 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
         pos += 1
       } else if (tag === 0x0a) {
         pos += 1
-      } else if (tag === 2 || tag === 3 || tag === 0x0b || tag === 0x14) {
+      } else if (tag === 2 || tag === 3 || tag === 0x0b || tag === 0x14 || tag === 0x1c) {
+        // t5 §8.1：0x1C 负载 u16（2 字节）
         pos += 2
       } else if (tag === 0x15) {
         pos += 4
+      } else if (tag === 0x12) {
+        // t5 §8.1：0x12 负载 15 字节（A12 实测 200 次）
+        pos += 15
       } else {
+        // 未知全局标签：安全停止扫描并记录诊断
+        diagnostics?.push(`ani[${path}]: unknown global tag 0x${tag.toString(16)} at ${pos - 2}; stop global scan`)
         break
       }
     }
@@ -255,11 +292,11 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
         case 0x0a: // [INTERPOLATION] u8
           pos += 1
           break
-        case 0x0b: { // [GRAPHIC EFFECT] u16 (+ extra payload for 5=MONOCHROME, 6=SPACEDISTORT)
+        case 0x0b: { // [GRAPHIC EFFECT] u16 (+ extra payload for 5=MONOCHROME 3B, 6=SPACEDISTORT 4B per t5 §8.1)
           graphicEffect = dv.getUint16(pos, true)
           pos += 2
           if (graphicEffect === 5) pos += 3
-          else if (graphicEffect === 6) pos += 6
+          else if (graphicEffect === 6) pos += 4
           break
         }
         case 0x0c: // [DELAY] u32
@@ -316,8 +353,18 @@ export function parseBinaryAni(path: string, data: Uint8Array): AniDef {
         case 0x1b: // [CLIP] 4 * i16
           pos += 8
           break
+        case 0x01: // UNKNOWN_FRAME_0x01：u8 负载（t5 §8.1 长度实证，语义未知；A12 736 次）
+          pos += 1
+          break
+        case 0x18: // UNKNOWN_FRAME_0x18：u16 负载（A12 2,076 次）
+          pos += 2
+          break
+        case 0x1a: // UNKNOWN_FRAME_0x1A：u32 负载（A12 363 次）
+          pos += 4
+          break
         default:
-          // Stop property scan cleanly if unknown tag encountered
+          // 未知帧属性：安全停止本帧属性扫描并记录诊断（不再静默）
+          diagnostics?.push(`ani[${path}]: unknown frame prop tag 0x${ptag.toString(16)} (frame ${fi}) at ${pos - 2}; stop frame prop scan`)
           pi = propCnt
           break
       }

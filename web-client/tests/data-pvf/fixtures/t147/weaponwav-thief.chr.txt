@@ -1,0 +1,25 @@
+[weapon wav]	// 단검
+`R_DAGGER`
+`R_DAGGER_HIT`
+[/weapon wav]
+[weapon wav] 	// 쌍검
+`R_TWINSWD`
+`R_TWINSWD_HIT`
+[/weapon wav]
+[weapon wav] 	// 바즈라
+`R_STICKA`
+`R_STICKA_HIT`
+[/weapon wav]
+[weapon wav] 	// 완드
+`R_WAND`
+`R_WAND_HIT`
+[/weapon wav]
+[weapon wav] 	// UNKNOWN
+``
+``
+[/weapon wav]
+[weapon wav] 	// 차크람
+`R_BEAMSWDA`
+`R_BEAMSWDA_HIT`
+[/weapon wav]
+// 주의!

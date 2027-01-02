@@ -1,0 +1,15 @@
+[ai pattern]
+[think] [void] `is target in attack area()` 100.0 100.0 25.0 25.0 // 타겟이 이 범위안에 있는가.
+	[true]	
+		[think] [void] `is the skill in cooltime()` 0
+			[true]
+				[return] -1
+			[false]
+				[return] 0
+		[/think]
+	[false]
+		[return] -1
+[/think]
+
+[/ai pattern]
+

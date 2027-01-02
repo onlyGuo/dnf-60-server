@@ -1,0 +1,37 @@
+[MOTION]
+	[BASE ANI] `../animation/CannonAttack_up.ani`
+	[SUB ANI]
+		`../animation/Shoot_smoke.ani` 0 -1
+		`../animation/Shoot_fire.ani` 0 0
+	[/SUB ANI]
+	[SOUND]
+		`MOOSAM_SKILL_03` 0
+		`BL_SHOTCUN` 1
+	[/SOUND]
+	[SPEECH]
+	<7::speech_61192_03> 2 100
+	[/SPEECH]
+[/MOTION]
+
+[TRIGGER]
+[FRAME] 2 2
+[DO BEHAVIOR] [ME] 0
+[/TRIGGER]
+
+[BEHAVIOR]
+	[CREATE PASSIVEOBJECT]	// 패시브 오브젝트 생성하기. // INDEX, 파티클이름, LEVEL, POS 는 반드시 순서대로 들어가야함. 그 외는 들어가던 말던 상관없음.
+		[INDEX] 9337						//인덱스번호
+		[PARTICLE FILENAME] `../particle/ill.ptl`	// 패시브 오브젝트 생성 파티클
+		[LEVEL] 0						// 마법레벨.
+		[POS] 0 0 1000						// 부모 좌표의 상대 좌표 x y z			
+	[/CREATE PASSIVEOBJECT]
+[/BEHAVIOR]
+
+[TRIGGER]
+[FRAME] 3 3
+[DO BEHAVIOR] [ME] 1
+[/TRIGGER]
+
+[BEHAVIOR]
+[SET ACTION] [ATTACK] 17 [END]
+[/BEHAVIOR]

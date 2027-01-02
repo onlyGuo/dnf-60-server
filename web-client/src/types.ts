@@ -90,7 +90,11 @@ export interface SimSnapshot {
 }
 
 export interface DnfCoreWasm {
-  init(coreJson: string): { ok: boolean; tickHz?: number; error?: string }
+  /** 可选 profileJson/lineAJson：按版本注入 dnf/version-profile/1 档案的 engine 段与线 A 补充校准项；
+   *  不传使用嵌入 ch12；engine=null（pvf-only）返回 ok:false + mode=pvf-only（不套用 A12 常量）。 */
+  init(coreJson: string, profileJson?: string, lineAJson?: string): { ok: boolean; tickHz?: number; mode?: string; profileId?: string; warnings?: string[]; error?: string }
+  /** 线 A 物理公式探针（跨内核一致性对拍用；单测专用，不参与运行时物理）。 */
+  physicsProbe?(argsJson: string): string
   reset(): void
   step(inputMask: number): string
   snapshot(): string

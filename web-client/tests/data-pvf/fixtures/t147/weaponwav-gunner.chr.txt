@@ -1,0 +1,13 @@
+[weapon wav]	// 리볼버
+[/weapon wav]
+[weapon wav] 	// 오토매틱
+[/weapon wav]
+[weapon wav] 	// 머스켓
+[/weapon wav]
+[weapon wav] 	// 핸드캐넌
+[/weapon wav]
+[weapon wav] 	// 보우건
+[/weapon wav]
+[weapon wav] 	// UNKNOWN
+[/weapon wav]
+// 주의!

@@ -88,6 +88,15 @@ type goldenLine struct {
 func main() {
 	api := js.Global().Get("Object").New()
 
+	// js.ValueOf 不支持 []string（会 panic: ValueOf: invalid value），必须转成 []any。
+	warningsToJS := func(ws []string) []any {
+		out := make([]any, len(ws))
+		for i, w := range ws {
+			out[i] = w
+		}
+		return out
+	}
+
 	api.Set("init", js.FuncOf(func(this js.Value, args []js.Value) any {
 		if len(args) < 1 {
 			return js.ValueOf(map[string]any{"ok": false, "error": "missing core.json"})
@@ -96,8 +105,34 @@ func main() {
 		if err != nil {
 			return js.ValueOf(map[string]any{"ok": false, "error": err.Error()})
 		}
+		// 可选第二/三参数：注入版本 profile JSON（dnf/version-profile/1）与线 A 补充校准 JSON。
+		// 不传 → 使用嵌入的 ch12 profile（与 TS DEFAULT_PHYSICS_PROFILE 同源）。
+		// engine=null（如 ch5 draft）→ 返回 ok:false + mode=pvf-only，不套用 A12 常量。
+		if len(args) >= 2 && args[1].Type() == js.TypeString && args[1].String() != "" {
+			lineA := ""
+			if len(args) >= 3 && args[2].Type() == js.TypeString {
+				lineA = args[2].String()
+			}
+			prof, mode, warnings, perr := sim.ParsePhysicsProfile([]byte(args[1].String()), []byte(lineA))
+			if perr != nil {
+				return js.ValueOf(map[string]any{"ok": false, "mode": mode, "error": perr.Error(), "warnings": warningsToJS(warnings)})
+			}
+			if prof == nil {
+				return js.ValueOf(map[string]any{"ok": false, "mode": mode, "error": "engine=null: 未校准版本（pvf-only），禁止套用 A12 引擎常量", "warnings": warningsToJS(warnings)})
+			}
+			world = sim.NewWorldWithProfile(data, prof)
+			return js.ValueOf(map[string]any{"ok": true, "tickHz": prof.TickHz, "profileId": prof.ProfileID, "mode": mode, "warnings": warningsToJS(warnings)})
+		}
 		world = sim.NewWorld(data)
 		return js.ValueOf(map[string]any{"ok": true, "tickHz": data.TickHz})
+	}))
+
+	// 线 A 物理公式探针：TS 侧 tests/physics 用它与 core.wasm 对拍（同 profile → 同结果）。
+	api.Set("physicsProbe", js.FuncOf(func(this js.Value, args []js.Value) any {
+		if len(args) < 1 {
+			return ""
+		}
+		return sim.PhysicsProbe(args[0].String())
 	}))
 
 	api.Set("reset", js.FuncOf(func(this js.Value, args []js.Value) any {
@@ -125,6 +160,15 @@ func main() {
 			return ""
 		}
 		b, _ := json.Marshal(world.Snapshot())
+		return string(b)
+	}))
+
+	// 线 A（R1-A8）：运行期去重告警（hit.Warnings、hurtBox 回退等，World.Warnings）。
+	api.Set("warnings", js.FuncOf(func(this js.Value, args []js.Value) any {
+		if world == nil {
+			return "[]"
+		}
+		b, _ := json.Marshal(world.Warnings)
 		return string(b)
 	}))
 

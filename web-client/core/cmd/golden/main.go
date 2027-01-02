@@ -17,6 +17,9 @@ type GoldenFrame struct {
 func runScenario(data *sim.CoreData, name string, frames int, fn func(f int) uint32, outDir string) error {
 	w := sim.NewWorld(data)
 	outPath := filepath.Join(outDir, name+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		return err
+	}
 	fp, err := os.Create(outPath)
 	if err != nil {
 		return err
@@ -106,7 +109,12 @@ func main() {
 		panic(err)
 	}
 
-	// 4. Hit Goblin with full 3-hit combo: hitstop, hitstun, knockback, launch, bounce, knockdown, wakeup
+	// 4. Hit Goblin with full 3-hit combo: hitstop, hitstun, knockback, launch, horizontal bounce, knockdown, wakeup.
+	// 重录（t12 授权，2027-01-01）：按 PC 实证受击公式（sub_5062F0：reaction damage→800 px/s、down→400 px/s，
+	// delay=trunc(s*333)=199ms；s 取 profile hitStopRaw=60 为 provisional/待 t4 校准）后，前两击（800 px/s 线性减速）
+	// 会把石像推离 attack1/2 的 fallback 框并越过 attack3 的 .ani 帧框，因此重排输入时序：每次命中后走到目标身前再出下一击。
+	// 旧时序（f48/f74/f104 原地三连）在新物理下第三击落空，不再作为对照标准；旧 golden 与差异见 docs/impl/line-a-physics.md。
+	// 仍只用 0 / InputRight / InputAttack 掩码，共 300 帧；覆盖 attack1/2/3、reaction damage/down、浮空、水平反弹、倒地与起身无敌。
 	if err := runScenario(data, "04_hit_hitstop_juggle", 300, func(f int) uint32 {
 		switch {
 		case f == 5, f == 6:
@@ -115,7 +123,55 @@ func main() {
 			return 0
 		case f >= 9 && f <= 42:
 			return sim.InputRight
-		case f == 48 || f == 74 || f == 104:
+		// f43 松开以结束 dash（f9..f42 dash 到 446.8），f44..f72 按住 Right 为 new tap → walk（143 px/s）
+		// 29 tick × 143/60 ≈ 69.1px → f73 时约 515.9（attack1 的 16..128 框覆盖石像 hurtbox 498..542）。
+		case f == 43:
+			return 0
+		case f >= 44 && f <= 72:
+			return sim.InputRight
+		// attack1（[damage reaction] [damage]）：f79 命中 → 石像 520 → ~606.3（800 px/s 线性减速，约 86px）
+		case f == 74:
+			return sim.InputAttack
+		// attack1 取消窗口（af≥6）内按攻击 → attack2（石像 606.3：玩家 ~523，框 539..651 覆盖 hurtbox 584..628）
+		case f == 92:
+			return sim.InputAttack
+		// attack2 取消窗口（af≥7）内按攻击 → attack3（.ani 帧 2/3 的 0x0F 框；[damage reaction] [down]、[lift up] 300）
+		case f == 112:
+			return sim.InputAttack
+		default:
+			return 0
+		}
+	}, outDir); err != nil {
+		panic(err)
+	}
+
+	// 5. 起身无敌窗（t41/R1-A1）：重放 04 到 118 帧（attack3 命中 → 击退/浮空/倒地），119..182 走近，183 起身进入
+	//    30 tick 无敌窗（standUpInvincibleMs.pve=500ms / tickMs）。184 出 attack1：攻击框覆盖石像 hurtbox 但处于无敌窗内
+	//    → 不命中（不造成伤害/状态变化，也不吞后续命中）。窗后 215 帧再按攻击（attack1 取消窗 → attack2），220 帧命中。
+	//    Go Step 的命中判定由 `g.InvulnTicks<=0` 守卫（applyPlayerHit 另有防御性早退）。
+	//    放 tests/golden/line-a/ 子目录：顶层 4 文件/900 帧的既有基线断言不变；本文件由 wasm-crosscheck 与
+	//    baseline 的 t41 断言（golden-fixtures.test.mjs）覆盖。
+	if err := runScenario(data, "line-a/05_wakeup_invuln", 240, func(f int) uint32 {
+		switch {
+		case f == 5, f == 6:
+			return sim.InputRight
+		case f == 7, f == 8:
+			return 0
+		case f >= 9 && f <= 42:
+			return sim.InputRight
+		case f == 43:
+			return 0
+		case f >= 44 && f <= 72:
+			return sim.InputRight
+		case f == 74, f == 92, f == 112:
+			return sim.InputAttack
+		case f >= 119 && f <= 182:
+			return sim.InputRight
+		case f == 184:
+			// 窗内：此时石像 183 帧起身、InvulnTicks=30；attack1 攻击框覆盖却不得命中。
+			return sim.InputAttack
+		case f == 215:
+			// 窗后：再按攻击（取消到 attack2），命中掉血。
 			return sim.InputAttack
 		default:
 			return 0

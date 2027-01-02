@@ -7,6 +7,19 @@ import type { WornEquipEntry } from './a12Client'
 import { BlendMode, GL2SpriteRenderer } from './glRenderer'
 import { normalizeImgPath, normalizePvfPath, resolveRelativePvfPath, type AniDef, type AniFrameDef } from './pvfFormat'
 import type { GpuSpriteFrame, ResourceManager } from './resourceManager'
+import { parseAtkScript, toLegacyAtkDef, type ParsedAtk } from './data-pvf/atkParser.ts'
+import { parseChrScript, type ChrInitialValues } from './data-pvf/chrParser.ts'
+import { parseMobScript, type ParsedMob } from './data-pvf/mobParser.ts'
+import { parseActScript } from './data-pvf/actParser.ts'
+import { parseSklScript, type ParsedSkl } from './data-pvf/sklParser.ts'
+import type { ParsedStackable } from './data-pvf/stackableParser.ts'
+import { StackableLoader } from './data-pvf/stackableLoader.ts'
+import { decodeGreedDoorGrid } from './data-pvf/greedGrid.ts'
+import { resolveMobDefaults } from './data-pvf/mobDefaults.ts'
+import { parseMapMonsterDataLine } from './data-pvf/mapParser.ts'
+import type { PvfDiagnostic } from './data-pvf/types.ts'
+// t138：首批技能动作 stem（剑士 4 技能；数据化表；不改变 `.chr` 解析）
+import { skillPresentationMotionsForJob } from './data-pvf/skillPresentation.ts'
 
 export interface TownAreaDef {
   areaId: number
@@ -109,13 +122,73 @@ export interface WalkRect {
   h: number
 }
 
+/**
+ * t111（t96 §4.5#4）：Java 服务端 `TownCatalog.computeReturn`（C# `ComputeDungeonReturnFromMap`，服务端权威）的等价纯函数镜像。
+ * 依据 Java `TownCatalog.java:130-182`：
+ *   - 找 `[town movable area]` 中 `targetVillage === -1 && targetArea === -1` 的门（Java 取最后一个，TS 由调用方给回指门）；
+ *   - walk 包围盒 = `[virtual movable area]` 所有行 `[x, x+w]`/`[y, y+h]` 的并集（TS 传 `dstMap.walkRects`）；
+ *   - `midX = (minX + maxX) / 2`（Java int 向零截断）；`portalMid = px + pw / 2`；
+ *   - `rx = portalMid >= midX ? px - 75 : px + pw + 75`；`ry = py + ph / 2`；
+ *   - 依次夹取：`rx < minX + 40 → minX + 40`；`rx > maxX - 40 → maxX - 40`；`ry < minY + 20 → minY + 20`；`ry > maxY - 20 → maxY - 20`。
+ * 无 walk 包围盒（Java `foundWalk=false`）→ 返回 null（Java 不写返回点）。
+ * 这是「城镇返回点」算法（不是「门外 38px」）；dir 不在 Java 公式内（t96 §4.5#5，见 computePortalSpawn）。
+ */
+export function computePortalReturnPoint(
+  portal: { x: number; y: number; w: number; h: number },
+  walkRects: ReadonlyArray<WalkRect>,
+): { x: number; y: number } | null {
+  if (!walkRects || walkRects.length === 0) return null
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const r of walkRects) {
+    if (!r || !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.w) || !Number.isFinite(r.h)) continue
+    minX = Math.min(minX, r.x)
+    maxX = Math.max(maxX, r.x + r.w)
+    minY = Math.min(minY, r.y)
+    maxY = Math.max(maxY, r.y + r.h)
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) return null
+  // Java int 除法向零截断（坐标多为正数，负数时不能直接用 Math.floor）
+  const midX = Math.trunc((minX + maxX) / 2)
+  const portalMid = portal.x + Math.trunc(portal.w / 2)
+  let rx = portalMid >= midX ? portal.x - 75 : portal.x + portal.w + 75
+  let ry = portal.y + Math.trunc(portal.h / 2)
+  if (rx < minX + 40) rx = minX + 40
+  if (rx > maxX - 40) rx = maxX - 40
+  if (ry < minY + 20) ry = minY + 20
+  if (ry > maxY - 20) ry = maxY - 20
+  return { x: rx, y: ry }
+}
+
 export interface MapMonsterPlacement {
   mobId: number
+  /** 第 3 列 levelParam（历史误称 champType；保留旧名兼容，值与 levelParam 相同） */
   champType: number
   x: number
   y: number
   z: number
   isBoss: boolean
+  // ---- t48：与 Java DungeonCatalog.java:323-356 对齐的 [monster] 行数据 ----
+  /** Java monsterLine：`[monster]` 段内数据行号（0 起；无效行也占号）——0:29 spawnIndex 用它索引 .map 行 */
+  spawnIndex: number
+  /** 第 2 列 != 0（relativeLevel 标志：等级用 basis+levelParam，否则 levelParam 为绝对等级） */
+  relativeLevel: boolean
+  /** 第 3 列 levelParameter（与 champType 同值；语义见 Java DungeonCatalog） */
+  levelParam: number
+  /** 0=normal 1=champion 2=superChampion 3=boss（与 Java DungeonCatalog 同判定顺序：boss > super champion > champion） */
+  role: 0 | 1 | 2 | 3
+  /** 行尾全部标记（小写）：fixed/ratio/normal/champion/super champion/boss/... */
+  tags: string[]
+  /** 是否带 `[fixed]` 标记（**provisional：语义未实证（t3 U7），是否=固定不移动由消费方决定并告警**） */
+  isFixed: boolean
+  /** 是否带 `[ratio]` 标记（provisional：语义未实证） */
+  isRatio: boolean
+  /** 是否带 `[normal]` 标记（provisional：语义未实证） */
+  isNormal: boolean
+  isChampion: boolean
+  isSuperChampion: boolean
 }
 
 export interface MapBreakableDef {
@@ -132,6 +205,11 @@ export interface MapBreakableDef {
   destroyAni: string
   hitWav: string
   destroyWav: string
+  /**
+   * ROOM-02：`[special passive object]` 中带 `[item]` 动作的条目 binding 序号（与服务端
+   * `drops.js mapSpecialObjects` 相同：按出现顺序、仅 item 动作条目自增），用于 0:29 对象条目绑定。
+   */
+  specialBinding?: number
 }
 
 export interface LoadedTownMap {
@@ -176,6 +254,22 @@ export interface JobClassMeta {
   isAtSubdir: boolean
   defaultWeaponPath: string
   explanation: string
+  /** 线 B（data-pvf）：.chr [initial value] 实测数值（move speed 千分比、jump power、hit recovery 等）。 */
+  initialValues?: ChrInitialValues
+  /** t48：.chr [width] 第 1 值（碰撞宽；实测 gunner/atfighter 40）——玩家 hurtbox 半宽数据来源 */
+  width?: number
+  /** t48：.chr [width] 的第 2 值（depth；实测 10）——玩家 hurtbox 半深候选（语义未实证 provisional） */
+  depth?: number
+  /** t103（t96 §2.1）：`.chr [getitem motion]` 原文路径（相对 `.chr` 目录；如 `Animation/GetItem.ani` / `ATAnimation/GetItem.ani`）。 */
+  getitemMotion?: string
+  /** t103：`[getitem motion]` 解析后的 PVF 绝对路径（相对 `.chr` 目录 + 小写归一；如 `character/swordman/animation/getitem.ani`）。缺失/空 undefined。 */
+  getitemAniPath?: string
+  /**
+   * t147：`.chr [weapon wav]` 块（按文件内出现顺序，含空块；真实 A12 每职业 6 块）。
+   * 由 `weaponAudioTags.pickWeaponWav` 按 `job + weaponKey + comboStep` 选择挥砍/命中标签；
+   * gunner/atgunner 6 块全空 → 枪手无武器 wav（不猜）。缺失 undefined。
+   */
+  weaponWav?: string[][]
 }
 
 export type PaperdollMotion = string
@@ -195,9 +289,15 @@ export interface PaperdollRig {
   job: number
   titleName: string
   weaponKey: string
+  /** t147：`.chr [weapon wav]` 块（按文件内顺序，含空块）；引擎按 `job + weaponKey + 段号` 选武器挥砍/命中标签。 */
+  weaponWav?: string[][]
   layers: PaperdollLayer[]
   loadedMotions: Set<string>
   readyMotions: Set<string>
+  /** t103：自机拾取动作 `GetItem.ani` 的 PVF 绝对路径（`.chr [getitem motion]`；`buildPaperdollRig` 预载成功才有）。 */
+  pickupAniPath?: string
+  /** t103：`GetItem.ani` 总时长 ms（150/200；来自 .ani totalMs，非循环，播完回原状态）。 */
+  pickupAnimTotalMs?: number
 }
 
 export interface TownMapAreaNode {
@@ -262,6 +362,21 @@ export interface PvfRecipeDef {
   products: Array<{ itemId: number; count: number }>
 }
 
+/**
+ * t61/E-13：消耗品/可堆叠道具使用效果（PVF `.stk`，data-pvf/stackableParser.ts 解析）。
+ * 接口约定（供 t62 引擎侧消费）：
+ *  - `catalog.loadStackable(itemId)`（异步，缓存）/ `catalog.peekStackable(itemId)`（同步，未就绪返回 null 并触发异步加载）；
+ *  - HP/MP 恢复：`hpRecovery` / `mpRecovery` = `{ op: '+' | '%', value, aux, target, raw }`。`+` 固定值、`%` 百分比（A12 实测仅这两种）；
+ *    第 3 个数字 `aux`（多为 1000，也有 2000/3000/5000/10000）语义未实证，原样保留；`target` 多为 `myself`，另有 `party`。
+ *    便捷换算 `computeStackableRecoveryDelta(effect, maxValue)`（provisional，见 stackableParser.ts）。
+ *  - 冷却：`coolTimeMs`（`[cool time]` 数值；沿用 .skl 同名 ms 口径，stackable 侧未逐项实证）与 `coolTimeGroup`；`cooltimeMaintenance` 数组。
+ *  - 限制：`minimumLevel`、`stackLimit`、`usableJobs`（`[all]`/`[fighter]`/... 小写）、`usablePeriod`（原值，语义未实证）、`attachType`、`itemGroupName`；
+ *    **地图限制字段在 A12 stackable 中不存在**（全量 6,696 个 .stk 扫描无 map/place/zone 类标签）——如需「城镇/副本可用」限制须由服务端规则或显式回退 + 告警处理。
+ *  - `stackableType`（`waste`/`recipe`/`etc`/...）与 `stackableTypeCode`。
+ *  - 读取失败/找不到 itemId → loadStackable 返回 null 并写 `dataDiagnostics`；字段缺失 → 对应属性 undefined（不伪造默认），解析诊断在 `parsed.diagnostics`。
+ */
+export type PvfStackableDef = ParsedStackable
+
 export interface PvfWorldMapDef {
   worldId: number
   name: string
@@ -315,6 +430,11 @@ export interface PvfDungeonDef {
   mazeW: number
   mazeH: number
   doorGrid: number[][] // [y][x] 4-bit mask: 1=Right, 2=Up, 4=Left, 8=Down
+  /**
+   * t65/B-18：`[greed]` 门掩码解码的 provisional/告警（A..P→4-bit 为代码推断；非法/缺失字符按 0 解码并逐格诊断）。
+   * 始终存在（至少一条 provisional 总告警）；t66 用 warnOnce 去重输出（带 dungeonId）。
+   */
+  warnings?: string[]
 }
 
 export interface PvfMonsterDef {
@@ -338,6 +458,74 @@ export interface PvfMonsterDef {
     down: string
     overturn: string
   }
+  // ---- 线 B（data-pvf）新增：t3 §3.1/§4 实测 AI 字段（全部可选，不破坏既有调用方） ----
+  /** [vision]（新式视野，与 [sight] 并存，t3 U3 语义未完全确认） */
+  vision?: number
+  /** [warlike] 好战度 */
+  warlike?: number
+  /** [think term] 决策周期 ms */
+  thinkTermMs?: number
+  /** [destination change term] 目的地重选周期 ms */
+  destinationChangeTermMs?: number
+  /** [cooltime] 每段攻击冷却 ms（块内逐行） */
+  cooltimeMs?: number[]
+  /** [keep distance with target] 保持距离 px */
+  keepDistanceWithTarget?: number
+  /** [intelligence] 三个参数（攻击概率/移动概率/计算周期 ms） */
+  intelligence?: number[]
+  /** [attack speed] 首值（1000=100%，t3 §3.1） */
+  attackSpeed?: number
+  /** [cast speed] 首值 */
+  castSpeed?: number
+  /** [attack info] 块内的 .atk 路径列表 */
+  attackInfoPaths?: string[]
+  /** [attack motion] 块内的 .ani 路径列表 */
+  attackMotionPaths?: string[]
+  /** t101（t94/R1）：[attack action] 块的 .act 原始路径列表（相对 .mob；与 [attack info]/[cooltime] 按索引对齐；供 t102 冷却索引） */
+  attackActionPaths?: string[]
+  /** t101：与 attackActionPaths 同序的 [MOTION][BASE ANI] 解析后完整 .ani 路径（解析失败为 ''） */
+  attackActionAnis?: string[]
+  /**
+   * t102（t95 §5 A2 / t101）：与 attackActionPaths 同序的 `.act [BEHAVIOR][SET ACTION] [ATTACK] n` 的 n
+   * （对应 `[attack info]`/`[cooltime]` 索引；语义 t95 §6#4 标 [待证]）；该 .act 无该行为时为 undefined。
+   */
+  attackActionAttackIndex?: Array<number | undefined>
+  // ---- t147：`.act [MOTION][SOUND]` 各动作首条标签（起手播；offset 语义未证不消费；[推断/中]）----
+  /** 与 attackActionPaths 同序：每个 [attack action] 的 .act 的 [SOUND] 首条标签（无则 ''；与 attackSound 相同去重）。 */
+  attackActionSounds?: string[]
+  /** waiting / move / damage1 / down / overturn 动作 .act 的 [SOUND] 首条标签（没有该动作或无 SOUND 为 undefined）。 */
+  actStaySound?: string
+  actMoveSound?: string
+  actDamageSound?: string
+  actDownSound?: string
+  actOverturnSound?: string
+  /** [ai pattern] 难度 → [Event, DestinationSelect, Action, MoveMethod] 的 .ai 路径 */
+  aiPattern?: Record<string, string[]>
+  /** [ability category] [HP MAX] 倍率（若存在） */
+  hpMaxMultiplier?: number
+  levelMin?: number
+  levelMax?: number
+  // ---- t137：`.mob` 五类音效（标签原样字符串：EFFECT/RANDOM 名；触发语义 [推断/中]，时机 [待证]）----
+  /** [damage sound]：怪物受击时（玩家命中后由引擎播放；provisional） */
+  damageSound?: string
+  /** [die sound]：怪物死亡时（provisional） */
+  dieSound?: string
+  /** [appear sound]：怪物出生/出现时（provisional） */
+  appearSound?: string
+  /** [ambient sound]：环境音（本批仅解析，未播；见报告遗留） */
+  ambientSound?: string
+  /** [attack sound]：怪物发起攻击时（provisional） */
+  attackSound?: string
+  /** 完整 ParsedMob（data-pvf 解析结果，含诊断与 unknownFields；供 t20/拆解用） */
+  parsed?: ParsedMob
+  /** t48：[width] 第 2 值 depth（纵深；hurtbox halfH 候选，语义未实证 provisional） */
+  depth?: number
+  /**
+   * t65/B-19：`.mob` 缺省/下限 clamp 的告警（缺字段用缺省/越界夹到下限；带字段名；经回退表 resolveCoef 登记）。
+   * t101（t94/R1）：追加动画告警（`[mob.anis]` 前缀：`* action` 的 .act 读取/[BASE ANI] 失败、或全无可用动画 → 占位方块兜底）。
+   * 仅在有告警时出现（正常 `.mob` 无此字段）；t66 用 warnOnce 去重输出（`dungeonEngine` 逐怪：消息含 .mob 路径 → 每怪独立 key）。
+   */
+  warnings?: string[]
 }
 
 export interface PvfSkillCombatSpec {
@@ -348,16 +536,75 @@ export interface PvfSkillCombatSpec {
   levelInfoRows: number[][]
   shakeIntensity: number
   shakeMs: number
+  // ---- 线 B（data-pvf）新增（可选；旧调用方不受影响） ----
+  name?: string
+  name2?: string
+  type?: string
+  skillClass?: number
+  maxLevel?: number
+  requiredLevel?: number
+  /** [consume mp]（1 级 / 满级 2 值或每级数组；优先 [dungeon] 段） */
+  consumeMp?: number[]
+  /** [cool time] ms（同上） */
+  coolTimeMs?: number[]
+  castingTimeMs?: number[]
+  startCoolTimeMs?: number[]
+  command?: string
+  weaponEffectType?: string
+  /** [skill command advantage]（0.1% 单位原值：cooldownRaw / mpRaw） */
+  skillCommandAdvantage?: { cooldownRaw: number; mpRaw: number }
+  /** 原样 [dungeon]/[pvp]/[death tower]/[warroom] 模式覆盖数据 */
+  modes?: ParsedSkl['modes']
+  /** data-pvf 解析诊断（未知字段/非法数值） */
+  diagnostics?: PvfDiagnostic[]
 }
+
+/** `.atk [damage reaction]`：四种实测取值（t2 §2.2：none=0/damage=1/down=2/damage except human=3）。 */
+export type PvfDamageReaction = 'none' | 'damage' | 'down' | 'damage except human'
 
 export interface PvfAtkDef {
   path: string
+  /** 既有兼容粗分类；精确语义见 attackKind（'ignore defense' 等）。 */
   attackType: 'physic' | 'magic'
+  /** data-pvf 原始取值（小写，如 physic/magic/ignore defense/physical/magical/weapon）。 */
+  attackTypeRaw?: string
+  /** 精确语义：physic | magic | ignore defense | unknown（physical/magical/weapon 等变体归 unknown）。 */
+  attackKind?: 'physic' | 'magic' | 'ignore defense' | 'unknown'
+  ignoreDefense?: boolean
   element: 'none' | 'fire' | 'water' | 'light' | 'dark'
-  damageReaction: 'none' | 'damage' | 'down'
+  damageReaction: PvfDamageReaction
+  /** 对应 CAttackInfo+236 的枚举值（0..3，t2 §2.2）。 */
+  damageReactionCode?: 0 | 1 | 2 | 3
   pushAside: number
   liftUp: number
   hitWav: string
+  /**
+   * 字面解析 [hit stop]（兼容 [hit delay]/[hitstop]）。A12 全量 .atk 无此标签 → undefined（并记录诊断），
+   * 不写死 60、不宣称 60 为实证；t12 需用显式暂定默认（60，provisional，待 t4 校准）。
+   */
+  hitStop?: number
+  /** [knuck back]（原文拼写）→ CAttackInfo+280 float；缺失 undefined + 诊断。 */
+  knuckBack?: number
+  /** [bounce] → +312 float；缺失 undefined + 诊断。 */
+  bounce?: number
+  /** [force hit stun time] → +432 float（A12 唯一实测：cutandgrabbackhit.atk=1000ms）；缺失 undefined + 诊断。 */
+  forceHitStunTime?: number
+  weaponDamageApply?: boolean
+  attackEnemy?: boolean
+  attackFriend?: boolean
+  attackMyself?: boolean
+  attackDirection?: string
+  hitDirection?: string
+  damageBonus?: number
+  damage?: number
+  absoluteDamage?: number
+  criticalHit?: number
+  stuck?: number
+  hitInfo?: { kind?: string; blood?: boolean; values: number[] }
+  /** [pvp] 块单独解析（不覆盖主值）；字段同 ParsedAtkFields。 */
+  pvp?: ParsedAtk['pvp']
+  /** data-pvf 解析诊断（hitStop/knuckBack/bounce/forceHitStunTime 缺失、未知取值等）。 */
+  diagnostics?: PvfDiagnostic[]
 }
 
 export interface IconRef {
@@ -552,6 +799,8 @@ export class PvfCatalog {
   private questReady = new Map<number, PvfQuestDef>()
   private shopCache = new Map<number, Promise<PvfShopDef | null>>()
   private recipeCache = new Map<number, Promise<PvfRecipeDef | null>>()
+  private _stackableLoader: StackableLoader | null = null
+  private stackableDiagCursor = 0
   private worldmapCache = new Map<number, Promise<PvfWorldMapDef | null>>()
   private patternTablePromise: Promise<Map<number, WorldMapPatternSlot[]>> | null = null
   private patternTableReady: Map<number, WorldMapPatternSlot[]> | null = null
@@ -563,6 +812,42 @@ export class PvfCatalog {
   private skillCombatReady = new Map<string, PvfSkillCombatSpec>()
   private atkCache = new Map<string, Promise<PvfAtkDef | null>>()
   private atkReady = new Map<string, PvfAtkDef>()
+
+  /** 线 B（data-pvf）解析诊断（warn 级；可观测、不阻断加载；供 t15/t19/t31 采证）。 */
+  public dataDiagnostics: PvfDiagnostic[] = []
+
+  private recordDiagnostics(prefix: string, diags: PvfDiagnostic[]): void {
+    for (const d of diags) {
+      if (d.level !== 'warn') continue
+      if (this.dataDiagnostics.length >= 1000) break
+      this.dataDiagnostics.push({ ...d, message: `${prefix}: ${d.message}` })
+    }
+  }
+
+  /** t110：`.str` 缺失键 warnOnce 去重（`<table>::<key>`）。 */
+  private strMissWarned = new Set<string>()
+
+  /**
+   * t110（t96 §5.1 / t109）：按 string.lst 表号 + key 读取 `.str` 原文（如表 4 `etc/etc.chn.str` 的
+   * `game_server_msg_133` / `tutorial_text_6`）。查不到返回 null 并 warnOnce（每键一次 console.warn）。
+   */
+  async getPvfString(table: number, key: string): Promise<string | null> {
+    const m = await this.res.readPvfStrings(table, [key])
+    const v = m.get(key) ?? null
+    if (v === null) {
+      const ck = `${table}::${key}`
+      if (!this.strMissWarned.has(ck)) {
+        this.strMissWarned.add(ck)
+        console.warn(`[t110] PVF .str 未找到字符串：table=${table} key=${key}（返回 null）`)
+      }
+    }
+    return v
+  }
+
+  /** t110：批量按 key 查同一张 `.str` 表（缺失键为 null；不做 warnOnce）。 */
+  async getPvfStrings(table: number, keys: string[]): Promise<Map<string, string | null>> {
+    return this.res.readPvfStrings(table, keys)
+  }
 
   constructor(public res: ResourceManager) {}
 
@@ -650,6 +935,19 @@ export class PvfCatalog {
         }
       }
 
+      const chrParsed = parseChrScript(txt, cpath)
+      this.recordDiagnostics(`chr:${cpath}`, chrParsed.diagnostics)
+      // t103（t96 §2.1）：`.chr [getitem motion]` 缺失 → 拾取动作不可用（记录诊断；引擎 0:39 self 时 warnOnce 退化不播）。
+      if (!chrParsed.getitemMotion) {
+        this.recordDiagnostics(`chr:${cpath}`, [
+          {
+            code: 'chr.getitemMotionMissing',
+            level: 'warn',
+            message: `[${cpath}] 缺 [getitem motion] → 拾取动作 GetItem.ani 不可用（t103/t96 §2.1；0:39 不播放拾取动作）`,
+            key: 'getitem motion',
+          },
+        ])
+      }
       this.jobs.set(jid, {
         job: jid,
         chrPath: cpath,
@@ -663,6 +961,15 @@ export class PvfCatalog {
         isAtSubdir: cfg.isAt,
         defaultWeaponPath: cfg.defaultWeapon,
         explanation: explanations.get(jid) || cfg.baseName,
+        initialValues: chrParsed.initialValues,
+        // t103（t96 §2.1）：[getitem motion] → GetItem.ani（A12 无 pickup 动作；通用拾取动作即此键；相对 .chr 目录解析）
+        ...(chrParsed.getitemMotion ? { getitemMotion: chrParsed.getitemMotion } : {}),
+        ...(chrParsed.getitemMotion ? { getitemAniPath: resolveRelativePvfPath(cpath, chrParsed.getitemMotion) } : {}),
+        // t147：`.chr [weapon wav]` 块（按文件内顺序；含空块；30 非空、90 标签——真实统计见 weaponAudioTags.ts 头注释）
+        ...(chrParsed.weaponWav && chrParsed.weaponWav.length > 0 ? { weaponWav: chrParsed.weaponWav } : {}),
+        // t48：.chr [width] 两值（宽 深）；实测 gunner/atfighter 40 10 → 玩家 hurtbox 数据来源
+        ...(typeof chrParsed.width === 'number' ? { width: chrParsed.width } : {}),
+        ...(typeof chrParsed.depth === 'number' ? { depth: chrParsed.depth } : {}),
       })
     }
   }
@@ -1000,7 +1307,9 @@ export class PvfCatalog {
     const sounds: string[] = []
     const pathgatePos: Array<[number, number]> = []
     const pvfMonsters: MapMonsterPlacement[] = []
+    let mapMonsterLine = 0
     const rawSpecialPoRows: Array<{ id: number; x: number; y: number; z: number }> = []
+    const specialPoRawLines: string[] = []
 
     let sec = ''
     for (const rawLine of txt.split(/\r?\n/)) {
@@ -1082,6 +1391,7 @@ export class PvfCatalog {
           rawPoRows.push({ id: nums[0], x: nums[1], y: nums[2], z: nums[3] || 0 })
         }
       } else if (sec === '[special passive object]') {
+        specialPoRawLines.push(s)
         if (!s.startsWith('`') && !s.startsWith('[')) {
           const nums = s.split(/\s+/).map((v) => parseInt(v, 10))
           if (nums.length >= 3 && !Number.isNaN(nums[0]) && nums[0] > 10) {
@@ -1094,15 +1404,29 @@ export class PvfCatalog {
           pathgatePos.push([nums[0], nums[1]])
         }
       } else if (sec === '[monster]') {
-        const nums = s.split(/\s+/).map((v) => parseInt(v, 10))
-        if (nums.length >= 5 && !Number.isNaN(nums[0]) && nums[0] > 0) {
+        // t48：与 Java DungeonCatalog.java:323-356 对齐——每行都占 spawnIndex（含无效行）；
+        // mobId 0..65535 才是有效行（Java mob>=0；A12 实测无 mobId<=0 行，全量扫描 16228 行有效）。
+        // 标记（[fixed]/[ratio]/...）仅解析、语义未实证（t3 U7），由消费方按 provisional 处理。
+        const idx = mapMonsterLine++
+        const row = parseMapMonsterDataLine(s, idx)
+        if (row) {
           pvfMonsters.push({
-            mobId: nums[0],
-            champType: Number.isNaN(nums[2]) ? 0 : nums[2],
-            x: nums[3],
-            y: nums[4],
-            z: Number.isNaN(nums[5]) ? 0 : nums[5],
-            isBoss: low.includes('[boss]'),
+            mobId: row.mobId,
+            champType: row.levelParam,
+            x: row.x,
+            y: row.y,
+            z: row.z,
+            isBoss: row.isBoss,
+            spawnIndex: row.spawnIndex,
+            relativeLevel: row.relativeLevel,
+            levelParam: row.levelParam,
+            role: row.role,
+            tags: row.tags,
+            isFixed: row.isFixed,
+            isRatio: row.isRatio,
+            isNormal: row.isNormal,
+            isChampion: row.isChampion,
+            isSuperChampion: row.isSuperChampion,
           })
         }
       } else if (sec === '[npc]') {
@@ -1116,7 +1440,11 @@ export class PvfCatalog {
             z: m[5] ? parseInt(m[5], 10) : 0,
           })
         }
-      } else if (sec === '[town movable area]' || sec === '[guild agit entrance info]') {
+      } else if (sec === '[town movable area]') {
+        // t99（PVF 依据 t96 §4.1/§4.5#3）：全 PVF 无 `[portal]`；城镇门只来自 `.map [town movable area]` 6 数 x y w h targetVillage targetArea
+        // （57 图 149 行 = 正式 147 + sample/mapsample 2）。`[guild agit entrance info]`（11 行：8 行与本图门重复、3 行 guild-only
+        // `30 229 30 40 8 0` 在 map/guildagit/guildagit_b|s|h0.map）是公会内部返回点，**不再合并进 portals**（不再多收 3 行）。
+        // 仍按 (x,y,tv,ta) 去重，防止同图数据行重复。公会回主厅/大厅出口由 main.ts triggerAreaPortal 的 -2,-2 特判与城镇 8→2 回指门覆盖。
         const nums = s.split(/\s+/).map((v) => parseInt(v, 10)).filter((v) => !Number.isNaN(v))
         if (nums.length >= 6) {
           const dup = portals.some(
@@ -1133,6 +1461,8 @@ export class PvfCatalog {
             })
           }
         }
+      } else if (sec === '[guild agit entrance info]') {
+        // t99：忽略（公会内部返回点，不是城镇门；不进 portals / 不参与触发与落点）。
       } else if (sec === '[virtual movable area]') {
         const nums = s.split(/\s+/).map((v) => parseInt(v, 10)).filter((v) => !Number.isNaN(v))
         if (nums.length >= 4) {
@@ -1191,7 +1521,7 @@ export class PvfCatalog {
     // - In dungeon rooms (town.village === 0), breakableobject/*.obj & [special passive object] become interactive destructibles!
     // - Non-breakable obstacle/decor POs remain standard map animations.
     const breakables: MapBreakableDef[] = []
-    const parseBreakableRow = (po: { id: number; x: number; y: number; z: number }): boolean => {
+    const parseBreakableRow = (po: { id: number; x: number; y: number; z: number; binding?: number }): boolean => {
       const pp = this.passivePaths.get(po.id)
       if (!pp || !pp.includes('breakableobject/')) return false
       const ptxt = poTexts.get(pp)
@@ -1232,12 +1562,50 @@ export class PvfCatalog {
         destroyAni: etcAnis[0] || '',
         hitWav,
         destroyWav,
+        ...(po.binding !== undefined ? { specialBinding: po.binding } : {}),
       })
       return true
     }
 
-    for (const spo of rawSpecialPoRows) {
-      parseBreakableRow(spo)
+    // ROOM-02：按服务端 `drops.js mapSpecialObjects` 的同一 token 规则，给 `[special passive object]` 中
+    // 带 `[item]` 动作的条目编号（binding 从 0 递增，仅 item 条目自增），供 0:29 对象条目绑定预生成掉落。
+    {
+      const tokens = specialPoRawLines.join(' ').split(/\s+/).filter(Boolean)
+      let pos = 0
+      let binding = 0
+      const parsedRows: Array<{ id: number; x: number; y: number; z: number; binding?: number }> = []
+      while (pos + 5 <= tokens.length) {
+        const id = parseInt(tokens[pos], 10)
+        const x = parseInt(tokens[pos + 1], 10)
+        const y = parseInt(tokens[pos + 2], 10)
+        const z = parseInt(tokens[pos + 3], 10)
+        const actions = parseInt(tokens[pos + 4], 10)
+        if (![id, x, y, z, actions].every((n) => Number.isFinite(n)) || actions < 0) break
+        pos += 5
+        let hasItem = false
+        for (let a = 0; a < actions && pos < tokens.length; a++) {
+          const type = tokens[pos++]
+          if (type === '`[hellparty]`' || type === '[hellparty]') {
+            while (pos < tokens.length && tokens[pos] !== '`[/hellparty]`' && tokens[pos] !== '[/hellparty]') pos++
+            if (pos < tokens.length) pos++
+            continue
+          }
+          if (pos + 5 > tokens.length) {
+            pos = tokens.length
+            break
+          }
+          pos += 5
+          if (type === '`[item]`' || type === '[item]') hasItem = true
+        }
+        if (id > 10) parsedRows.push(hasItem ? { id, x, y, z, binding: binding++ } : { id, x, y, z })
+      }
+      for (const spo of parsedRows) {
+        parseBreakableRow(spo)
+      }
+      // 兼容极老/异常的 SPO 文本（token 流未解析出任何行时退回逐行解析，不带 binding）。
+      if (parsedRows.length === 0) {
+        for (const spo of rawSpecialPoRows) parseBreakableRow(spo)
+      }
     }
     for (const po of rawPoRows) {
       if (town.village === 0 && parseBreakableRow(po)) continue
@@ -1437,37 +1805,18 @@ export class PvfCatalog {
     // Look for reciprocal portal in dstMap pointing back to (srcV, srcA)
     const recip = dstMap.portals.find((p) => p.targetVillage === srcV && p.targetArea === srcA)
     if (recip) {
-      const pcx = recip.x + recip.w * 0.5
-      const pcy = recip.y + recip.h * 0.5
-      let sx = pcx
-      let sy = pcy
-      let dir = 5 // right
-
-      if (recip.w > recip.h * 1.4) {
-        // Horizontal doorway (top wall or bottom exit)
-        // Step inside walkable floor away from the doorway trigger rect!
-        const tryDown = this.clampToWalkable(dstMap, pcx, recip.y + recip.h + 26)
-        const tryUp = this.clampToWalkable(dstMap, pcx, recip.y - 26)
-        const dDown = Math.hypot(tryDown.x - pcx, tryDown.y - (recip.y + recip.h + 26))
-        const dUp = Math.hypot(tryUp.x - pcx, tryUp.y - (recip.y - 26))
-        if (dDown <= dUp && !this.hitsPortal(recip, tryDown.x, tryDown.y)) {
-          sx = tryDown.x; sy = tryDown.y
-        } else {
-          sx = tryUp.x; sy = tryUp.y
-        }
-      } else {
-        // Left or right border portal
-        if (pcx < dstMap.width * 0.5) {
-          sx = recip.x + recip.w + 38
-          dir = 5
-        } else {
-          sx = recip.x - 38
-          dir = 3
-        }
-        const cl = this.clampToWalkable(dstMap, sx, pcy)
-        sx = cl.x; sy = cl.y
+      // t111（t96 §4.5#4）：落点改用 Java 服务端 TownCatalog.computeReturn（C# ComputeDungeonReturnFromMap 原算法）等价公式：
+      //   回指门 + 目标图 walk 包围盒（[virtual movable area] 并集）→ portalMid>=midX ? px-75 : px+pw+75；ry=py+ph/2；
+      //   再夹取到 [minX+40,maxX-40]/[minY+20,maxY-20]。旧 ±26 / ±38 与「横向门上下跳」无 PVF/C# 出处 → 移除。
+      //   目标图无 walkRects（Java foundWalk=false → 不写返回点）时回落下方既有 fallback 链（gate 出生点 / walkRects[0] 中点 / (474,234)）。
+      const pt = computePortalReturnPoint(recip, dstMap.walkRects)
+      if (pt) {
+        // dir：C# 公式只算坐标、未给朝向（t96 §4.5#5）→ 沿用旧规则并标 provisional：
+        //   横向门（w > h*1.4）→ 5（朝右）；纵向门（左右边界）→ 门中心在目标图左半 → 5（向右进入），右半 → 3（向左进入）。
+        let dir = 5
+        if (!(recip.w > recip.h * 1.4) && recip.x + recip.w * 0.5 >= dstMap.width * 0.5) dir = 3
+        return { x: Math.round(pt.x), y: Math.round(pt.y), dir }
       }
-      return { x: Math.round(sx), y: Math.round(sy), dir }
     }
 
     if (areaDef?.areaType === 'gate') {
@@ -1478,10 +1827,6 @@ export class PvfCatalog {
       return { x: Math.round(w0.x + Math.min(180, w0.w * 0.5)), y: Math.round(w0.y + w0.h * 0.5), dir: 5 }
     }
     return { x: 474, y: 234, dir: 5 }
-  }
-
-  private hitsPortal(p: MapPortal, x: number, y: number): boolean {
-    return x >= p.x - 4 && x <= p.x + p.w + 4 && y >= p.y - 4 && y <= p.y + p.h + 4
   }
 
   isWalkable(map: LoadedTownMap, x: number, y: number): boolean {
@@ -1824,6 +2169,20 @@ export class PvfCatalog {
       layers,
       loadedMotions: new Set([...baseStems, 'attack']),
       readyMotions: new Set([...baseStems, 'attack']),
+      // t147：`.chr [weapon wav]` 块（按文件内顺序，含空块）
+      ...(meta?.weaponWav && meta.weaponWav.length > 0 ? { weaponWav: meta.weaponWav } : {}),
+    }
+
+    // t103（t96 §2.1）：拾取动作 = `.chr [getitem motion]` → GetItem.ani（A12 无 pickup 动作）。
+    // 真实数据：身体层 character/<job>/animation/getitem.ani（剑士/枪手/格斗/法/女枪/男格 200ms、牧师/盗贼 150ms；法师 2 帧 50+150），
+    // 以及装备层 equipment/character/<job>/avatar|at_avatar/<part>/<variant>/getitem.ani（PVF 635 个）——按纸娃娃各层 getitem.ani 合成。
+    // 预载一次（`ensurePaperdollMotion(rig,'getitem')`：各层 <layerDir>/getitem.ani → l.anis['getitem'] + 其 .img 帧）；缺动画的层被跳过，
+    // 仅 .chr 有 [getitem motion] 且 body getitem.ani 读到才设置 pickupAnimTotalMs（否则不播，引擎安全退化 + warnOnce）。
+    if (meta?.getitemAniPath) {
+      rig.pickupAniPath = meta.getitemAniPath
+      await this.ensurePaperdollMotion(rig, 'getitem')
+      const gi = this.res.getCachedAni(meta.getitemAniPath)
+      if (gi && gi.totalMs > 0) rig.pickupAnimTotalMs = gi.totalMs
     }
 
     if (showWeapon) {
@@ -1898,7 +2257,11 @@ export class PvfCatalog {
             'extrudershoot',
           ]
         : ['attack2', 'attack3', 'dashattack', 'jumpattack', 'buff', 'damage1', 'down']
-    await Promise.all(stems.map((s) => this.ensurePaperdollMotion(rig, s)))
+    // t138：剑士（job 0）追加首批技能动作（upperSlashAfter / TripleSlash1..5 / HardAttack(+ChargeAfter) / MoonlightSlash1,2,Full）。
+    // t148：按职业聚合 `skillPresentationMotionsForJob(rig.job)`（追加第二批 1/3/4/6 与剑士新条目动作）；
+    // 只预载表内已登记、实际会用到的动作；其余列表不变。
+    const allStems = [...stems, ...skillPresentationMotionsForJob(rig.job)]
+    await Promise.all(allStems.map((s) => this.ensurePaperdollMotion(rig, s)))
   }
 
   // ---- Generic PVF .ani & Paperdoll Drawing Helpers ----
@@ -2354,6 +2717,42 @@ export class PvfCatalog {
     return p
   }
 
+  private stackableLoader(): StackableLoader {
+    if (!this._stackableLoader) {
+      this._stackableLoader = new StackableLoader({
+        readLst: (lstPath) => this.res.readLst(lstPath),
+        readPvfText: (path, resolveLinks) => this.res.readPvfText(path, resolveLinks ?? true),
+      })
+    }
+    return this._stackableLoader
+  }
+
+  private syncStackableDiagnostics(ld: StackableLoader): void {
+    while (this.stackableDiagCursor < ld.diagnostics.length && this.dataDiagnostics.length < 1000) {
+      this.dataDiagnostics.push(ld.diagnostics[this.stackableDiagCursor++])
+    }
+  }
+
+  /**
+   * t61/E-13：读取消耗品/可堆叠道具的 PVF `.stk` 使用效果（缓存，含 HP/MP 恢复数值、冷却、限制）。
+   * 读取失败 / stackable.lst 找不到 itemId → 返回 null 并记录 dataDiagnostics（warn）；核心逻辑在 data-pvf/stackableLoader.ts。
+   */
+  loadStackable(itemId: number): Promise<PvfStackableDef | null> {
+    const ld = this.stackableLoader()
+    const p = ld.load(itemId)
+    void p.then(() => this.syncStackableDiagnostics(ld))
+    return p
+  }
+
+  /** t61/E-13：同步窥视 stackable 使用效果；未就绪返回 null 并触发异步加载（结果由 loadStackable 的 Promise 给出）。 */
+  peekStackable(itemId: number): PvfStackableDef | null {
+    const ld = this.stackableLoader()
+    const hit = ld.peek(itemId)
+    if (hit) return hit
+    void this.loadStackable(itemId)
+    return null
+  }
+
   // ============================================================================
   // PVF WorldMap (`.wdm`), Dungeon (`.dgn`), Dungeon Room (`.map`), Monster (`.mob`)
   // ============================================================================
@@ -2670,18 +3069,11 @@ export class PvfCatalog {
         }
       }
 
-      const tokens = greedStr.replace(/\s+/g, '')
-      const doorGrid: number[][] = []
-      for (let ry = 0; ry < mazeH; ry++) {
-        const row: number[] = []
-        for (let rx = 0; rx < mazeW; rx++) {
-          const off = (ry * mazeW + rx) * 2
-          const ch = tokens[off] ?? '@'
-          const code = ch >= 'A' && ch <= 'P' ? ch.charCodeAt(0) - 65 : 0
-          row.push(code)
-        }
-        doorGrid.push(row)
-      }
+      // t65/B-18：[greed] 门掩码解码抽出到 data-pvf/greedGrid.ts（数值语义不变：A..P→0..15，其它/缺失→0）。
+      // 解码规则标 provisional 并输出告警（此前静默）；非法/缺失字符逐格诊断（此前静默 0/@）。warnings 进 PvfDungeonDef.warnings。
+      const greedDecoded = decodeGreedDoorGrid(mazeW, mazeH, greedStr)
+      const doorGrid = greedDecoded.doorGrid
+      this.recordDiagnostics('greed', greedDecoded.diagnostics)
 
       const normMinimap = normalizeImgPath(minimapImg)
       void this.res.loadImg(normMinimap)
@@ -2716,6 +3108,8 @@ export class PvfCatalog {
         mazeW,
         mazeH,
         doorGrid,
+        // t65/B-18：provisional 解码告警 + 非法/缺失字符汇总（供 t66 warnOnce 输出；同时已进 dataDiagnostics）
+        ...(greedDecoded.warnings.length > 0 ? { warnings: greedDecoded.warnings } : {}),
       }
     })()
     this.dungeonCache.set(dungeonId, p)
@@ -2753,65 +3147,126 @@ export class PvfCatalog {
       const txt = await this.res.readPvfText(mp, true)
       if (!txt) return null
 
-      let name = `怪物 #${monsterId}`
-      let width = 36
-      let floatingHeight = 0
-      let isRanged = false
-      let weight = 45000
-      let hitRecovery = 500
-      let moveSpeed = 300
-      let attackDelayMs = 1500
-      let sight = 300
-      let faceIcon: IconRef | null = null
-      let stayRel = ''
-      let moveRel = ''
-      let atkRel = ''
-      let dmgRel = ''
-      let dmg2Rel = ''
-      let downRel = ''
-      let overturnRel = ''
-      let inAtk = false
+      // 线 B（data-pvf）：所有字段统一由 parseMobScript 解析（未知字段汇总 + 诊断）。
+      // 旧字段保持既有回退语义（缺省与下限 clamp 属 web 现状回退，不是 PC 事实，见 t6 fallback-policy）。
+      const parsed = parseMobScript(txt, mp)
+      this.recordDiagnostics(`mob:${mp}`, parsed.diagnostics)
 
-      for (const raw of txt.split(/\r?\n/)) {
-        const s = stripComments(raw)
-        if (!s) continue
-        const low = s.toLowerCase()
-        if (low.startsWith('[name]')) name = unquote(s.slice(6)) || name
-        else if (low.startsWith('[width]')) width = Math.max(20, parseInt(s.slice(7).trim(), 10) || 36)
-        else if (low.startsWith('[floating height]')) floatingHeight = Math.max(0, parseInt(s.slice(17).trim(), 10) || 0)
-        else if (low.startsWith('[weight]')) weight = Math.max(15000, parseInt(s.slice(8).trim(), 10) || 45000)
-        else if (low.startsWith('[hit recovery]')) hitRecovery = Math.max(100, parseInt(s.slice(14).trim(), 10) || 500)
-        else if (low.startsWith('[move speed]')) moveSpeed = Math.max(80, parseInt(s.slice(12).trim(), 10) || 300)
-        else if (low.startsWith('[attack delay]')) attackDelayMs = Math.max(400, parseInt(s.slice(14).trim(), 10) || 1500)
-        else if (low.startsWith('[sight]')) sight = Math.max(120, parseInt(s.slice(7).trim(), 10) || 300)
-        else if (low.includes('range combat')) isRanged = true
-        else if (low.startsWith('[face image]')) {
-          const m = s.match(/`([^`]+)`\s*(\d+)/)
-          if (m) {
-            const img = normalizeImgPath(m[1])
-            void this.res.loadImg(img)
-            faceIcon = { img, frame: parseInt(m[2], 10), name }
-          }
-        } else if (low.startsWith('[waiting motion]')) stayRel = unquote(s.slice(16))
-        else if (low.startsWith('[move motion]')) moveRel = unquote(s.slice(13))
-        else if (low.startsWith('[damage motion 1]')) dmgRel = unquote(s.slice(17))
-        else if (low.startsWith('[damage motion 2]')) dmg2Rel = unquote(s.slice(17))
-        else if (low.startsWith('[down motion]')) downRel = unquote(s.slice(13))
-        else if (low.startsWith('[overturn motion]')) overturnRel = unquote(s.slice(17))
-        else if (low === '[attack motion]') inAtk = true
-        else if (low === '[/attack motion]') inAtk = false
-        else if (inAtk && !atkRel && s.includes('.ani')) atkRel = unquote(s)
+      const name = parsed.name || `怪物 #${monsterId}`
+      // t65/B-19：`.mob` 缺省/下限 clamp 外置到 data-pvf/mobDefaults.ts（数值行为不变：36/45000/500/300/1500/300、
+      // 下限 20/15000/100/80/400/120），但缺字段/越界改为经 PROVISIONAL_FALLBACKS ext:mob.*（resolveCoef → warnings +
+      // fallbackUsed）并带字段名告警；warnings 挂 PvfMonsterDef.warnings（供 t66 warnOnce），同时进 dataDiagnostics。
+      const md = resolveMobDefaults({
+        width: parsed.width,
+        weight: parsed.weight,
+        hitRecovery: parsed.hitRecovery,
+        moveSpeed: parsed.moveSpeed,
+        attackDelayMs: parsed.attackDelayMs,
+        sight: parsed.sight,
+      })
+      if (md.warnings.length > 0) this.recordDiagnostics(`mob:${mp}`, md.diagnostics)
+      const width = md.values.width
+      // t48：.mob [width] 第 2 值 depth（纵深；hurtbox halfH 候选，语义未实证 provisional）
+      const depth = typeof parsed.depth === 'number' && Number.isFinite(parsed.depth) ? parsed.depth : undefined
+      const floatingHeight = parsed.floatingHeight !== undefined ? Math.max(0, parsed.floatingHeight) : 0
+      const isRanged = parsed.isRanged
+      const weight = md.values.weight
+      const hitRecovery = md.values.hitRecovery
+      const moveSpeed = md.values.moveSpeed
+      const attackDelayMs = md.values.attackDelayMs
+      const sight = md.values.sight
+      let faceIcon: IconRef | null = null
+      if (parsed.faceImage) {
+        const img = normalizeImgPath(parsed.faceImage.img)
+        void this.res.loadImg(img)
+        faceIcon = { img, frame: parsed.faceImage.frame, name }
       }
 
+      // t101（t94/R1）：动作来源双口径 —— `* motion`（旧式 motion-only）优先，缺失/空时取 `* action` 的 `.act` `[MOTION][BASE ANI]`
+      // （新式 action-only，587/1134 只；此前不读 `* action`/不解析 `.act` → anis 全空 → renderMonster 画占位方块）。
+      // `.act` 内 `[BASE ANI]` 相对 `.act` 所在目录（如 `../Animation/Stay.ani`），parseActScript 已规范化 `..` 为 PVF 绝对路径。
+      // `[attack action]` 多动作列表按序保留：attack 取 motion[0] → 否则 action[0] 的 base；attackActionPaths/Anis 供 t102 冷却索引。
+      const stayRel = parsed.motions.waiting ?? ''
+      const moveRel = parsed.motions.move ?? ''
+      const atkRel = parsed.attackMotionPaths[0] ?? ''
+      const dmgRel = parsed.motions.damage1 ?? ''
+      const dmg2Rel = parsed.motions.damage2 ?? ''
+      const downRel = parsed.motions.down ?? ''
+      const overturnRel = parsed.motions.overturn ?? ''
+      const actions = parsed.actions ?? { attack: [], etc: [] }
+      const actWarnings: string[] = []
+      const actionBase = new Map<string, string>()
+      // t102：同序记录每个 `.act` 的 `[SET ACTION] [ATTACK] n`（[cooltime]/[attack info] 索引；语义 [待证]）
+      const actionAttackIdx = new Map<string, number | undefined>()
+      // t147：每个 `.act` 的 `[MOTION][SOUND]` 首条标签（动作起手播；offset 未证不消费）
+      const actionSound = new Map<string, string>()
+      const actRels = Array.from(
+        new Set(
+          [
+            actions.waiting,
+            actions.move,
+            actions.damage1,
+            actions.damage2,
+            actions.down,
+            actions.overturn,
+            ...actions.attack,
+          ].filter((x): x is string => typeof x === 'string' && x.length > 0),
+        ),
+      )
+      if (actRels.length > 0) {
+        const actResults = await Promise.all(
+          actRels.map(async (rel) => {
+            const actPath = resolveRelativePvfPath(mp, rel)
+            let actTxt: string | null = null
+            try {
+              actTxt = await this.res.readPvfText(actPath, false)
+            } catch {
+              actTxt = null
+            }
+            if (!actTxt) return { rel, base: '', actPath, err: '.act 读取失败', atkIdx: undefined as number | undefined, snd: '' }
+            const act = parseActScript(actTxt, actPath)
+            // t147：`[MOTION][SOUND]` 首条标签（offset 语义未证，不消费；仅动作起手播首条）
+            const snd = act.actSounds.length > 0 ? act.actSounds[0].tag : ''
+            if (!act.baseAni) return { rel, base: '', actPath, err: '.act 缺 [MOTION][BASE ANI]', atkIdx: act.setActionAttackIndex, snd }
+            return { rel, base: act.baseAni, actPath, err: '', atkIdx: act.setActionAttackIndex, snd }
+          }),
+        )
+        for (const r of actResults) {
+          actionBase.set(r.rel, r.base)
+          actionAttackIdx.set(r.rel, r.atkIdx)
+          actionSound.set(r.rel, r.snd)
+          if (r.err) actWarnings.push(`[mob.anis] ${mp}: ${r.rel} → ${r.err}（${r.actPath}）；该动作回退`)
+        }
+      }
+      const actBase = (rel: string | undefined): string => (rel ? actionBase.get(rel) ?? '' : '')
       const resolveM = (rel: string, fallback: string) =>
         rel ? resolveRelativePvfPath(mp, rel) : fallback
-      const stay = stayRel ? resolveRelativePvfPath(mp, stayRel) : ''
-      const move = resolveM(moveRel, stay)
-      const attack = resolveM(atkRel, stay)
-      const damage = resolveM(dmgRel, stay)
-      const damage2 = resolveM(dmg2Rel, damage)
-      const down = resolveM(downRel, damage)
-      const overturn = resolveM(overturnRel, down)
+      // motion 优先（旧式 goblin 等路径/值不变）；否则 action .act base；再否则按旧回退链
+      const stay = (stayRel ? resolveRelativePvfPath(mp, stayRel) : '') || actBase(actions.waiting)
+      const move = resolveM(moveRel, '') || actBase(actions.move) || stay
+      const attack = resolveM(atkRel, '') || actBase(actions.attack[0]) || stay
+      const damage = resolveM(dmgRel, '') || actBase(actions.damage1) || stay
+      const damage2 = resolveM(dmg2Rel, '') || actBase(actions.damage2) || damage
+      const down = resolveM(downRel, '') || actBase(actions.down) || damage
+      const overturn = resolveM(overturnRel, '') || actBase(actions.overturn) || down
+      if (!stay && !move && !attack && !damage && !damage2 && !down && !overturn) {
+        actWarnings.push(
+          `[mob.anis] ${mp}: 无可用动画（* motion 与 * action 的 .act [BASE ANI] 均缺失）→ 占位方块兜底（t101/t94 R1）`,
+        )
+      }
+      const attackActionPaths = actions.attack.slice()
+      const attackActionAnis = attackActionPaths.map((rel) => actBase(rel))
+      const attackActionAttackIndex = attackActionPaths.map((rel) => actionAttackIdx.get(rel))
+      // t147：`.act [MOTION][SOUND]` 首条标签（按动作；与 .mob attackSound/damageSound/dieSound 相同则播放端去重）
+      const attackActionSounds = attackActionPaths.map((rel) => actionSound.get(rel) ?? '')
+      const actStaySound = actions.waiting ? actionSound.get(actions.waiting) || undefined : undefined
+      const actMoveSound = actions.move ? actionSound.get(actions.move) || undefined : undefined
+      const actDamageSound = actions.damage1 ? actionSound.get(actions.damage1) || undefined : undefined
+      const actDownSound = actions.down ? actionSound.get(actions.down) || undefined : undefined
+      const actOverturnSound = actions.overturn ? actionSound.get(actions.overturn) || undefined : undefined
+      const hasActSounds =
+        attackActionSounds.some(Boolean) ||
+        !!(actStaySound || actMoveSound || actDamageSound || actDownSound || actOverturnSound)
 
       const aniPaths = Array.from(new Set([stay, move, attack, damage, damage2, down, overturn].filter(Boolean)))
       if (aniPaths.length > 0) {
@@ -2822,11 +3277,21 @@ export class PvfCatalog {
         }
         await Promise.all(Array.from(imgs).map((im) => this.res.loadImg(im)))
       }
+      // t101：动画告警逐怪记录（消息含 .mob 路径；dungeonEngine 逐怪 warnOnce(`mobdefaults:${w}`) → 每怪独立 key）。
+      // 不新增回退表键（非数值回退，是「动画缺失/读取失败」的可见说明）；走 recordDiagnostics（warn 级）便于主门禁/诊断可见。
+      const animWarnings = actWarnings
+      if (animWarnings.length > 0) {
+        this.recordDiagnostics(
+          `mob:${mp}`,
+          animWarnings.map((w) => ({ code: 'pvf.mob.anis', level: 'warn' as const, message: w, key: 'anis' })),
+        )
+      }
 
       return {
         monsterId,
         name,
         width,
+        depth,
         floatingHeight,
         isRanged,
         weight,
@@ -2836,6 +3301,37 @@ export class PvfCatalog {
         sight,
         faceIcon,
         anis: { stay, move, attack, damage, damage2, down, overturn },
+        // ---- 线 B（data-pvf）AI 字段（t3 §3.1/§4；原始值，无旧 clamp；供 t20 decideMonsterAction/怪物接线） ----
+        vision: parsed.vision,
+        warlike: parsed.warlike,
+        thinkTermMs: parsed.thinkTermMs,
+        destinationChangeTermMs: parsed.destinationChangeTermMs,
+        cooltimeMs: parsed.cooltimeMs,
+        keepDistanceWithTarget: parsed.keepDistanceWithTarget,
+        intelligence: parsed.intelligence,
+        attackSpeed: parsed.attackSpeed,
+        castSpeed: parsed.castSpeed,
+        attackInfoPaths: parsed.attackInfoPaths,
+        attackMotionPaths: parsed.attackMotionPaths,
+        attackActionPaths,
+        attackActionAnis,
+        attackActionAttackIndex,
+        // t147：`.act [MOTION][SOUND]` 首条标签（offset 未证不消费；有数据才挂字段）
+        ...(hasActSounds
+          ? { attackActionSounds, actStaySound, actMoveSound, actDamageSound, actDownSound, actOverturnSound }
+          : {}),
+        aiPattern: parsed.aiPattern,
+        hpMaxMultiplier: parsed.hpMaxMultiplier,
+        levelMin: parsed.levelMin,
+        levelMax: parsed.levelMax,
+        damageSound: parsed.damageSound,
+        dieSound: parsed.dieSound,
+        appearSound: parsed.appearSound,
+        ambientSound: parsed.ambientSound,
+        attackSound: parsed.attackSound,
+        parsed,
+        // t65/B-19：缺省/下限 clamp 告警；t101：追加动画告警（`[mob.anis]` 前缀）；仅在有告警时存在（供 t66 warnOnce 输出）
+        ...(md.warnings.length + animWarnings.length > 0 ? { warnings: [...md.warnings, ...animWarnings] } : {}),
       }
     })()
     this.monsterCache.set(monsterId, p)
@@ -2864,53 +3360,16 @@ export class PvfCatalog {
       const txt = await this.res.readPvfText(sp, true)
       if (!txt) return null
 
-      // Prefer [dungeon] section if present, else top-level
-      const dgMatch = txt.match(/\[dungeon\]([\s\S]*?)\[\/dungeon\]/i)
-      const scope = dgMatch ? dgMatch[1] : txt
-
-      const staticData: number[] = []
-      const stMatch = ( scope.match(/\[static data\]([\s\S]*?)\[\/static data\]/i) ??
-                        txt.match(/\[static data\]([\s\S]*?)\[\/static data\]/i) )
-      if (stMatch) {
-        for (const raw of stMatch[1].split(/\r?\n/)) {
-          const s = stripComments(raw)
-          for (const tok of s.split(/\s+/)) {
-            if (!tok) continue
-            const n = Number(tok)
-            if (!Number.isNaN(n)) staticData.push(n)
-          }
-        }
-      }
-
-      let levelInfoCols = 0
-      const levelInfoRows: number[][] = []
-      const lvMatch = ( scope.match(/\[level info\]([\s\S]*?)\[\/level info\]/i) ??
-                        txt.match(/\[level info\]([\s\S]*?)\[\/level info\]/i) )
-      if (lvMatch) {
-        const nums: number[] = []
-        for (const raw of lvMatch[1].split(/\r?\n/)) {
-          const s = stripComments(raw)
-          for (const tok of s.split(/\s+/)) {
-            if (!tok) continue
-            const n = Number(tok)
-            if (!Number.isNaN(n)) nums.push(n)
-          }
-        }
-        if (nums.length >= 1 && nums[0] > 0 && nums[0] <= 32) {
-          levelInfoCols = nums[0]
-          for (let i = 1; i + levelInfoCols <= nums.length; i += levelInfoCols) {
-            levelInfoRows.push(nums.slice(i, i + levelInfoCols))
-          }
-        }
-      }
-
-      let shakeIntensity = 0
-      let shakeMs = 0
-      const shk = txt.match(/\[shake screen\]\s*(\d+)\s+(\d+)/i)
-      if (shk) {
-        shakeIntensity = parseInt(shk[1], 10) || 0
-        shakeMs = parseInt(shk[2], 10) || 0
-      }
+      // 线 B（data-pvf）：统一解析 .skl（顶层 + [dungeon]/[pvp]/[death tower]/[warroom] 模式覆盖）。
+      // 保持既有语义：[dungeon] 段优先（static data / level info），缺失回退顶层；shake 取顶层（或 dungeon 内）。
+      const parsed = parseSklScript(txt, sp)
+      this.recordDiagnostics(`skl:${sp}`, parsed.diagnostics)
+      const dg = parsed.modes.dungeon
+      const staticData = dg?.staticData ?? parsed.staticData
+      const levelInfoCols = dg && dg.levelInfoCols ? dg.levelInfoCols : parsed.levelInfoCols
+      const levelInfoRows = dg && dg.levelInfoCols ? (dg.levelInfoRows ?? []) : parsed.levelInfoRows
+      const shakeIntensity = parsed.shakeIntensity || dg?.shakeIntensity || 0
+      const shakeMs = parsed.shakeMs || dg?.shakeMs || 0
 
       const spec: PvfSkillCombatSpec = {
         job,
@@ -2920,6 +3379,21 @@ export class PvfCatalog {
         levelInfoRows,
         shakeIntensity,
         shakeMs,
+        name: parsed.name,
+        name2: parsed.name2,
+        type: parsed.type,
+        skillClass: parsed.skillClass,
+        maxLevel: parsed.maxLevel,
+        requiredLevel: parsed.requiredLevel,
+        consumeMp: dg?.consumeMp ?? parsed.consumeMp,
+        coolTimeMs: dg?.coolTimeMs ?? parsed.coolTimeMs,
+        castingTimeMs: dg?.castingTimeMs ?? parsed.castingTimeMs,
+        startCoolTimeMs: dg?.startCoolTimeMs ?? parsed.startCoolTimeMs,
+        command: parsed.command,
+        weaponEffectType: parsed.weaponEffectType,
+        skillCommandAdvantage: parsed.skillCommandAdvantage,
+        modes: parsed.modes,
+        diagnostics: parsed.diagnostics,
       }
       this.skillCombatReady.set(key, spec)
       return spec
@@ -2950,39 +3424,11 @@ export class PvfCatalog {
     const p = (async (): Promise<PvfAtkDef | null> => {
       const txt = await this.res.readPvfText(norm, false)
       if (!txt) return null
-      let attackType: PvfAtkDef['attackType'] = 'physic'
-      let element: PvfAtkDef['element'] = 'none'
-      let damageReaction: PvfAtkDef['damageReaction'] = 'damage'
-      let pushAside = 100
-      let liftUp = 0
-      let hitWav = ''
-
-      for (const raw of txt.split(/\r?\n/)) {
-        const s = stripComments(raw)
-        if (!s) continue
-        const low = s.toLowerCase()
-        if (low.startsWith('[pvp]')) break
-        if (low.startsWith('[attack type]')) {
-          attackType = low.includes('magic') ? 'magic' : 'physic'
-        } else if (low.startsWith('[elemental property]')) {
-          if (low.includes('fire')) element = 'fire'
-          else if (low.includes('water')) element = 'water'
-          else if (low.includes('light')) element = 'light'
-          else if (low.includes('dark')) element = 'dark'
-        } else if (low.startsWith('[damage reaction]')) {
-          if (low.includes('down')) damageReaction = 'down'
-          else if (low.includes('none')) damageReaction = 'none'
-          else damageReaction = 'damage'
-        } else if (low.startsWith('[push aside]')) {
-          pushAside = parseInt(s.slice(12).trim(), 10) || 0
-        } else if (low.startsWith('[lift up]')) {
-          liftUp = parseInt(s.slice(9).trim(), 10) || 0
-        } else if (low.startsWith('[hit wav]')) {
-          hitWav = unquote(s.slice(9))
-        }
-      }
-
-      const def: PvfAtkDef = { path: norm, attackType, element, damageReaction, pushAside, liftUp, hitWav }
+      // 线 B（data-pvf）：统一解析 .atk（damageReaction 四值、attackKind、hitStop/knuckBack/bounce/forceHitStunTime、
+      // [pvp] 独立 overlay 等）；字段缺失/非法只记诊断不抛异常。
+      const parsed = parseAtkScript(txt, norm)
+      this.recordDiagnostics(`atk:${norm}`, parsed.diagnostics)
+      const def: PvfAtkDef = toLegacyAtkDef(parsed)
       this.atkReady.set(norm, def)
       return def
     })()

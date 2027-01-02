@@ -1,0 +1,43 @@
+/*
+`Action/cmd0_Spread.act`		//0
+`Action/cmd1_tripple.act`	//1
+`Action/cmd2_nansa.act`		//2
+`Action/cmd3_gunhawk.act`	//3
+`Action/cmd4_moveshot.act`	//4
+`Action/cmd5_missle.act`	//5
+`Action/cmd6_debyre.act`	//6
+`Action/cmd7_Gather.act`	//7
+`Action/call_zombie.act`	//8
+`Action/Disappear.act`		//9
+*/
+
+[ai pattern]
+
+		[think] [void] `is the skill in cooltime()` 8	// 좀비소환 쿨인가
+			[false]
+				[return] 8
+			[true]
+				[return] -1
+		[/think]
+
+/*
+[think] [void] `is the skill in cooltime()` 7	// 모이기가 쿨타임인가
+	[true]
+		[think] [void] `is the skill in cooltime()` 0	// 퍼지기도 쿨? (모이기를 하자마자 퍼진거지)
+			[true]
+				[return] -1
+			[false]
+				[impot ai] `gather pattern.ai`
+		[/think]
+	[false]
+		[think] [void] `is the skill in cooltime()` 0	// 근데 퍼지기가 쿨? (퍼져있다)
+			[true]
+				[return] -1 // 퍼지기 이후 일정 시간동안 아무것도 안함
+			[false]
+				[return] 8
+		[/think]
+
+[/think]
+*/
+
+[/ai pattern]

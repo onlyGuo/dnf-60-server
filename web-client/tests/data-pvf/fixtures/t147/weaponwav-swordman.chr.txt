@@ -1,0 +1,33 @@
+[weapon wav]	// 소검
+`R_MINERALSWDA`
+`MINERALSWDB`
+`R_MINERALSWDA_HIT`
+`MINERAL_SWDB_HIT`
+[/weapon wav]
+[weapon wav] 	// 도
+`R_KATANAA`
+`KATANAB`
+`R_KATANAA_HIT`
+`KATANAB_HIT`
+[/weapon wav]
+[weapon wav] 	// 둔기
+`R_STICKA`
+`STICKB_01`
+`R_STICKA_HIT`
+`STICKB_HIT_01`
+[/weapon wav]
+[weapon wav] 	// 대검
+`R_SQUARESWDA`
+`SQUARESWDB`
+`R_SQUARESWDA_HIT`
+`SQUARESWDB_HIT`
+[/weapon wav]
+[weapon wav] 	// UNKNOWN
+[/weapon wav]
+[weapon wav] 	// 광검
+`R_BEAMSWDA`
+`BEAMSWDB`
+`R_BEAMSWDA_HIT`
+`BEAMSWDB_HIT`
+[/weapon wav]
+// 주의!

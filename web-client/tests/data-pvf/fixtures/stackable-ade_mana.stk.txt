@@ -1,0 +1,23 @@
+[name] <13::name_1085>
+[name2] <13::name2_1085>
+[explain]
+<13::explain_1085>
+[grade] 1
+[attach type] `[trade]`
+[rarity] 2
+[usable job]
+`[all]`
+[/usable job]
+[minimum level] 1
+
+[icon] `Item/stackable/consumption.img` 26
+[field image] `Item/FieldImage.img` 32
+
+[stackable type] `[waste]` 0
+
+[move wav] `POTION_TOUCH`
+
+
+
+
+

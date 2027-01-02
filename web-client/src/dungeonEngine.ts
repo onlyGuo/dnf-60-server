@@ -8,13 +8,80 @@ import type {
   CardSelectState,
   DungeonClearInfo,
   DungeonMonsterSpawn,
+  DungeonRoomObject,
   GroundDropEntry,
 } from './a12Client'
+import {
+  PROVISIONAL_FALLBACKS,
+  computeDamage,
+  resolveCooldown,
+  resolveMpCost,
+  resolveSkillMultiplierFromLevelInfo,
+} from './data-pvf/combat.ts'
+import {
+  computeMonsterAttackDamage,
+  computeMonsterMaxHp,
+  decideMonsterAction,
+  resolveMonsterProgression,
+  clampMonsterMoveToWalkRect,
+  resolveMonsterHitstunMs,
+  selectMonsterAttackAction,
+  resolveMonsterSpawnFacingLeft,
+  type MonsterCaps,
+} from './data-pvf/monsterAi.ts'
+// t124（CE-07 第一阶段）：Action.ai 最小解析/受限求值（is the skill in cooltime() 子集）与多动作轮转
+import {
+  evaluateActionAi,
+  parseActionAi,
+  pickMonsterActionAiPath,
+  type ActionAiProgram,
+} from './data-pvf/aiParser.ts'
+import type { VersionProfile } from './data-pvf/types.ts'
+import { pickPlayerAudioTag, type PlayerAudioEvent } from './data-pvf/playerAudioTags.ts'
+// t147（P0 音效第二批）：`.chr [weapon wav]` 武器挥砍/命中标签（纯函数；数据见模块头注释）
+import { pickWeaponWav } from './data-pvf/weaponAudioTags.ts'
+// t138（P0 技能表现第一批）：技能表现表（剑士 4 技能动作/特效/时长；枪手 3 技能时长）+ 普攻命中特效/预载
+import {
+  lookupSkillPresentation,
+  NORMAL_ATTACK_HIT_FX,
+  skillPresentationPreloadAnis,
+  type SkillPresentationEntry,
+} from './data-pvf/skillPresentation.ts'
+import { resolveRelativePvfPath, type AniDef } from './pvfFormat'
+import {
+  aniAttackReachPx,
+  damageBoxHurtDimsFromAni,
+  hurtBoxAt,
+  resolveMobHurtDims,
+  resolvePlayerHurtDims,
+} from './data-pvf/index.ts'
+import {
+  PLAYER_MELEE_VERTICAL_TOLERANCE_PX,
+  advanceMonsterIntentTimers,
+  aniActionDurationMs,
+  meleeAttackYHalfDepth,
+  resolveMeleeYTolerance,
+  mobAttackBoxAt,
+  monsterAttackAniTiming,
+  monsterAttackBoxHalfDepth,
+  monsterChaseStep,
+  resolveBasicAttackTiming,
+  resolveComboWindowMs,
+  PLAYER_COMBO_REATTACK_THRESHOLD_MS,
+  COMBO_RESET_GRACE_MS,
+  resolveMotionAttackHit,
+  resolvePlayerHurtFeedback,
+  resolvePlayerSpeedScale,
+  resolveSkillActionTiming,
+  scaledStepMs,
+} from './data/battleTiming'
 import type { GameAudio } from './audio'
 import { BlendMode, GL2SpriteRenderer } from './glRenderer'
 import type { FrameInputSnapshot } from './input'
 import {
   PvfCatalog,
+  sampleAniFrame,
+  formatAniImageTemplate,
   type IconRef,
   type LoadedTownMap,
   type MapBreakableDef,
@@ -35,6 +102,31 @@ import type { GpuSpriteFrame, ResourceManager } from './resourceManager'
 import type { WebGLTextAtlas } from './textAtlas'
 import { INPUT } from './types'
 import type { PanelBagCell, PanelButtonRect } from './pvfPanels'
+import {
+  DEFAULT_PHYSICS_PROFILE,
+  computeMoveVelocity,
+  moveAttrScale,
+  getMoveSpeedRate,
+  reactionClass,
+  computeHitReaction,
+  bounceHorizontal,
+  boxesOverlap,
+  boxToWorld,
+  integrateKnockbackVx,
+  makeHurtBox,
+  mobHurtHalfWidth,
+  sampleFrameBoxes,
+  stepMonsterHurtTick,
+  basicAttackAtkPathFor,
+  resolveBasicAttackHit,
+  composeBasicAttackDamageTs,
+  type BasicAttackHit,
+  type MonsterHurtState,
+  type PhysicsProfile,
+  type Box3D,
+  collectLineAProvisionalItems,
+  isPlayerAttackFallbackFrame,
+} from './data/physicsProfile'
 
 const DIFF_LABELS = ['普通级', '冒险级', '勇士级', '王者级'] as const
 
@@ -225,6 +317,291 @@ const GUNNER_COMBAT_ANIS = [
   'passiveobject/character/gunner/animation/grenadeicebombairdodge.ani',
 ]
 
+/** 协议 role：0 普通 / 1 精英 / 2 超级精英 / 3 Boss（t3 §6.4）；内部 4 表示已判定的 Boss（保持渲染/速度判定兼容）。 */
+function isBossRole(role: number): boolean {
+  return role === 3 || role === 4
+}
+
+/**
+ * t66（A-11）：玩家受击动作映射（按怪物攻击 `.atk [damage reaction]`）。
+ * 现状：玩家被怪命中时动作固定 `damage1`（t49 provisional，未按反应区分）。t66 按 reaction 映射：
+ *  - `down` → `down`（倒地动作，`.chr` motion 已有 down；倒地时长/起身未单独建模，硬直结束回 stay）；
+ *  - `damage` / `damage except human` / 缺失 → `damage1`；
+ *  - 重击 `damage2`：**未实证**（无 `.atk`/`.chr` 证据）→ 默认不映射，仅当 profile 覆盖映射表时采用。
+ * profile 可配置：`profile.lineA.hurtMotionByReaction`（可选；未提供 → 使用本默认表并告警一次，provisional）。
+ */
+
+
+export const PLAYER_HURT_MOTION_DEFAULT = { damage: 'damage1', down: 'down', 'damage except human': 'damage1', none: 'damage1' } as const
+
+/**
+ * t66（B-05）：状态异常（electro/freeze/stun）时长与附加伤害、以及潜能爆发（miracleVision）倍率/维持的**显式回退表**。
+ * 这些值原为 dungeonEngine 内硬编码（无 PVF/PC 出处；t57 B-05 审计）——现外置为带 source/note 的回退常量：
+ *  - 消费点逐项走 warnOnce（告警含键名/值/来源/provisional）；
+ *  - 可被 `(versionProfile as any).statusEffects` 覆盖（profile 级配置；测试与后续版本档案可改值 → 行为随之变化）。
+ * 仍未实证：`.atk [active status]`/`.skl` 接线未做（后续批次）；本表仅为显式回退 + 告警 + 可配置。
+ */
+export const T66_STATUS_FALLBACKS: Record<string, { value: number; source: string; note: string }> = {
+  'ext:status.electro.durationMs': { value: 8000, source: 'dungeonEngine（旧硬编码 8000）', note: '电击异常时长（provisional；无 PVF/PC 出处，t57 B-05）' },
+  'ext:status.electro.bonusPct': { value: 0.24, source: 'dungeonEngine（旧硬编码 24%）', note: '电击附加伤害占本次伤害比（provisional）' },
+  'ext:status.electro.bonusMin': { value: 12, source: 'dungeonEngine（旧硬编码 12）', note: '电击附加伤害下限（provisional）' },
+  'ext:status.freeze.durationMs': { value: 3500, source: 'dungeonEngine（旧硬编码 3500）', note: '冰冻异常时长（provisional）' },
+  'ext:status.stun.durationMs': { value: 2400, source: 'dungeonEngine（旧硬编码 2400）', note: '眩晕异常时长（provisional）' },
+  'ext:buff.miracleVision.mul': { value: 1.26, source: 'dungeonEngine（旧硬编码 1.26）', note: '潜能爆发期间技能伤害倍率（provisional）' },
+  'ext:buff.miracleVision.durationMs': { value: 35000, source: 'dungeonEngine（旧硬编码 35000）', note: '潜能爆发维持时长（provisional）' },
+}
+
+/** t66（B-05）：profile 可选覆盖（`(versionProfile as any).statusEffects`）；键缺失 → 回退表显式值 + 告警。 */
+export interface T66StatusEffects {
+  electroDurationMs?: number
+  electroBonusPct?: number
+  electroBonusMin?: number
+  freezeDurationMs?: number
+  stunDurationMs?: number
+  miracleVisionMul?: number
+  miracleVisionDurationMs?: number
+}
+
+export function resolveT66StatusEffects(profile: unknown): { values: Required<T66StatusEffects>; warnings: string[] } {
+  const se = ((profile as { statusEffects?: T66StatusEffects } | null)?.statusEffects ?? null) as T66StatusEffects | null
+  const warnings: string[] = []
+  const pick = (key: keyof T66StatusEffects, fbKey: string): number => {
+    const raw = se ? se[key] : undefined
+    const fb = T66_STATUS_FALLBACKS[fbKey]
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+      warnings.push(`[t66] 状态/维持配置 ${key} = ${raw}（profile.statusEffects 覆盖；默认回退 ${fb.value}，${fb.note}）`)
+      return raw
+    }
+    warnings.push(`[t66] 状态/维持配置 ${fbKey} 未在 profile.statusEffects 覆盖 → 使用显式回退 ${fb.value}（${fb.source}；${fb.note}）`)
+    return fb.value
+  }
+  const values = {
+    electroDurationMs: pick('electroDurationMs', 'ext:status.electro.durationMs'),
+    electroBonusPct: pick('electroBonusPct', 'ext:status.electro.bonusPct'),
+    electroBonusMin: pick('electroBonusMin', 'ext:status.electro.bonusMin'),
+    freezeDurationMs: pick('freezeDurationMs', 'ext:status.freeze.durationMs'),
+    stunDurationMs: pick('stunDurationMs', 'ext:status.stun.durationMs'),
+    miracleVisionMul: pick('miracleVisionMul', 'ext:buff.miracleVision.mul'),
+    miracleVisionDurationMs: pick('miracleVisionDurationMs', 'ext:buff.miracleVision.durationMs'),
+  }
+  return { values, warnings: Array.from(new Set(warnings)) }
+}
+
+export function resolvePlayerHurtMotion(
+  reaction: string | null | undefined,
+  overrides?: Partial<Record<'damage' | 'down' | 'damage except human' | 'none', string>> | null,
+): { motion: string; reactionKind: 'damage' | 'down' | 'damage except human' | 'none'; warnings: string[] } {
+  const warnings: string[] = []
+  const raw = (reaction ?? '').trim().toLowerCase()
+  const kind: 'damage' | 'down' | 'damage except human' | 'none' =
+    raw === 'down' ? 'down' : raw === 'damage except human' ? 'damage except human' : raw === 'none' ? 'none' : 'damage'
+  const over = overrides ?? null
+  const motion = (over && typeof over[kind] === 'string' && over[kind].trim().length > 0 ? over[kind] : PLAYER_HURT_MOTION_DEFAULT[kind]) as string
+  if (reaction === undefined || reaction === null || raw === '') {
+    warnings.push('[t66/B-10?A-11] 怪物攻击 .atk [damage reaction] 缺失/未就绪 → 玩家受击动作回退 damage1（provisional）')
+  }
+  if (kind === 'down') {
+    warnings.push('[t66/A-11] 怪物攻击 reaction=down → 玩家受击动作映射 down（provisional：.chr motion down 语义未逐帧实证；倒地时长/起身未建模，硬直结束回 stay）')
+  } else {
+    warnings.push('[t66/A-11] 怪物攻击 reaction 映射玩家受击动作（provisional；damage2 重击未实证、默认不采用，仅 profile.lineA.hurtMotionByReaction 可覆盖）')
+  }
+  return { motion, reactionKind: kind, warnings: Array.from(new Set(warnings)) }
+}
+
+/**
+ * t80（SA2-05）：怪物受击硬直策略 / `.mob [hit recovery]` 数据异常阈值（引擎内显式回退表；不新增 combat.ts PROVISIONAL_FALLBACKS 键）。
+ * 证据：t1 §5.2 sub_5062F0 伪代码 —— reaction 1/2（damage/down）delay=trunc(hitStopRaw×0.01×333)，hitRecovery 插值只在 else 分支；
+ * 当前 hitStopRaw=60 为工具默认（provisional）→ 199ms；t3 U6：怪物是否沿用玩家公式未实证。
+ *  - 默认 'pc-evidence'：damage/down 不消费 hitRecovery → 显式告警 "hitRecovery not consumed for damage/down" + 登记本表（不得静默）；
+ *  - 显式 opt-in 'web-formula'：profile.lineA.hitRecoveryPolicy='web-formula' → 旧 web 自造 clamp(520−0.22×rec,220,560)（provisional，走 resolveMonsterHitstunMs）；
+ *  - hitRecovery 数据异常（> 20000；真实扫描 max 9,600,000 nugol）→ clamp 到 20000 + 告警。
+ */
+export const T80_HIT_RECOVERY_FALLBACKS = {
+  outlierMaxMs: 20000,
+  defaultPolicy: 'pc-evidence' as 'pc-evidence' | 'web-formula',
+  source: 'docs/reverse/motion-physics.md §5.2（sub_5062F0 伪代码）；t3 U6（怪物沿用玩家公式未证实）',
+} as const
+
+export interface T80HitRecoverySanitizeResult {
+  hitRecovery: number
+  clamped: boolean
+  warnings: string[]
+}
+
+/** t80/SA2-05：`.mob [hit recovery]` 数据合法性（缺失 → profile 兜底；> outlierMaxMs → clamp + 告警；<0 → 0 + 告警）。 */
+export function sanitizeT80MonsterHitRecovery(
+  raw: number | undefined | null,
+  fallbackMs: number,
+  outlierMaxMs: number = T80_HIT_RECOVERY_FALLBACKS.outlierMaxMs,
+): T80HitRecoverySanitizeResult {
+  const warnings: string[] = []
+  const max = typeof outlierMaxMs === 'number' && Number.isFinite(outlierMaxMs) && outlierMaxMs > 0 ? outlierMaxMs : T80_HIT_RECOVERY_FALLBACKS.outlierMaxMs
+  let rec = typeof raw === 'number' && Number.isFinite(raw) ? raw : fallbackMs
+  let clamped = false
+  if (rec > max) {
+    warnings.push(
+      `[t80/SA2-05] .mob [hit recovery]=${rec} 超过数据 sanity 上限 ${max}（异常：真实扫描 max 9,600,000，nugol）→ clamp 到 ${max} 参与计算（provisional）`,
+    )
+    rec = max
+    clamped = true
+  } else if (rec < 0) {
+    warnings.push(`[t80/SA2-05] .mob [hit recovery]=${rec} < 0（异常）→ clamp 到 0`)
+    rec = 0
+    clamped = true
+  }
+  return { hitRecovery: rec, clamped, warnings }
+}
+
+export interface T80MonsterHitstunInput {
+  /** PhysicsProfile（读 lineA.hitRecoveryPolicy 可选覆盖） */
+  profile: unknown
+  versionProfile: VersionProfile | null
+  reactionClass: number
+  baseDelayMs: number
+  hitRecovery: number
+}
+
+export interface T80MonsterHitstunResult {
+  delayMs: number
+  policy: 'pc-evidence' | 'web-formula'
+  warnings: string[]
+  fallbackUsed: string[]
+}
+
+/**
+ * t80/SA2-05：damage/down 硬直策略。
+ * 默认 pc-evidence：沿用 computeHitReaction 的 delay（sub_5062F0 class 1/2 不看 hitRecovery）并显式告警；
+ * 显式 opt-in（profile.lineA.hitRecoveryPolicy='web-formula'）：用旧 web 公式 resolveMonsterHitstunMs 覆盖 delay（provisional）。
+ */
+export function resolveT80MonsterHitstun(input: T80MonsterHitstunInput): T80MonsterHitstunResult {
+  const warnings: string[] = []
+  const fallbackUsed: string[] = []
+  const policyRaw = (input.profile as { lineA?: { hitRecoveryPolicy?: unknown } } | null)?.lineA?.hitRecoveryPolicy
+  const policy: 'pc-evidence' | 'web-formula' = policyRaw === 'web-formula' ? 'web-formula' : 'pc-evidence'
+  let delayMs = input.baseDelayMs
+  if (input.reactionClass === 1 || input.reactionClass === 2) {
+    if (policy === 'web-formula') {
+      const w: string[] = []
+      const f: string[] = []
+      const webMs = resolveMonsterHitstunMs(input.versionProfile, input.hitRecovery, w, f)
+      warnings.push(
+        `[t80/SA2-05] profile.lineA.hitRecoveryPolicy='web-formula'（显式 opt-in）→ damage/down 硬直改用旧 web 自造公式 clamp(520−0.22×rec,220,560)=${webMs}ms（hitRecovery=${input.hitRecovery}；provisional、PC 未实证；登记 ${Array.from(new Set(f)).join(',')}）`,
+      )
+      warnings.push(...w)
+      fallbackUsed.push(...f)
+      delayMs = webMs
+    } else {
+      warnings.push(
+        `[t80/SA2-05] hitRecovery not consumed for damage/down（reaction class ${input.reactionClass}）：delay=${input.baseDelayMs}ms=trunc(hitStopRaw×0.01×333)（sub_5062F0 class 1/2 直接取 hitStopRaw；hitRecovery 插值只在 else 分支，motion-physics.md §5.2）；t3 U6 怪物沿用玩家公式未证实 → 显式回退（登记 T80_HIT_RECOVERY_FALLBACKS.defaultPolicy='pc-evidence'；hitRecovery=${input.hitRecovery} 不改变该硬直）`,
+      )
+    }
+  }
+  return { delayMs, policy, warnings, fallbackUsed }
+}
+
+/**
+ * t83（round-7 F1/F5 更正）：`.atk [push aside]` / 技能 knockbackX 的受击初速策略。
+ * 已实证（t1 §5.2 sub_5062F0）：reaction 1/2（damage/down）初速为**覆盖写** 800/400，`[push aside]` 不直接进该函数（消费点未定位 §11#9）；
+ * 旧 Go 的 info.PushAside×3.6（30→108，motion-physics §10 仅记录旧近似）**未实证**，且当前 Go 内核（core/sim/sim.go）用 hit.Speed 800/400。
+ * 因此 t83 起：**默认（未设/`'reaction'`）不消费 knockbackX**，保持 reaction 初速 800/400 + hitRecovery 不参与 + 199ms（不得用告警/登记把未实证公式替换已验证行为）；
+ * 仅当 profile 显式 `lineA.pushAsidePolicy='legacy-go-times-3.6'`（opt-in；亦接受同义别名 'web-go-times-3.6'）时才用 `|knockbackX|×3.6`，
+ * 并告警 + `fallbackUsed` 登记（ext:t80.pushAside.legacyGoTimes3_6）。负值（真实 48 个，min −850）语义未评估 → 一律回退 reaction 原速并告警登记待校准（F5）。
+ */
+export const T80_PUSH_ASIDE_FALLBACKS = {
+  /** opt-in 旧 Go 近似换算：|pushAside|×3.6（provisional、未实证；默认不采用） */
+  speedPerUnit: 3.6,
+  /** 默认策略：不消费 knockbackX，保持 reaction 初速（800/400） */
+  defaultPolicy: 'reaction' as const,
+  /** 显式 opt-in 策略名（与 physicsProfile.lineA.pushAsidePolicy 字段取值统一） */
+  optInPolicy: 'legacy-go-times-3.6' as const,
+  source: '旧 Go info.PushAside×3.6（docs/reverse/motion-physics.md §10 对比表）；t1 §5.2/§11#9 消费点未实证 → 仅 opt-in',
+  note: "默认 reaction 不消费 knockbackX（保持 800/400）；仅 profile.lineA.pushAsidePolicy='legacy-go-times-3.6' 显式 opt-in 才用 |knockbackX|×3.6（provisional）+ 告警 + fallbackUsed 登记",
+} as const
+
+export interface T80KnockbackSpeedResult {
+  speed: number
+  pushApplied: boolean
+  policy: 'reaction' | 'legacy-go-times-3.6'
+  warnings: string[]
+  fallbackUsed: string[]
+}
+
+/**
+ * t83（round-7 F1/F5）：受击初速策略。默认 'reaction' → 始终返回 reaction 初速（damage 800 / down 400 等，由 computeHitReaction 给出），
+ * knockbackX>0 仅诊断告警「未消费」；仅显式 opt-in 'legacy-go-times-3.6' 且 knockbackX>0 → |knockbackX|×3.6 + 告警 + 登记。
+ * 负值（语义未评估）一律回退 reaction 原速并登记待校准；0/缺失 → 「0/缺失」回退 reaction 原速。
+ */
+export function resolveT80MonsterKnockbackSpeed(input: {
+  reactionSpeed: number
+  decayEnabled: boolean
+  knockbackX: number | undefined | null
+  profile?: unknown
+}): T80KnockbackSpeedResult {
+  const warnings: string[] = []
+  const fallbackUsed: string[] = []
+  const scale = T80_PUSH_ASIDE_FALLBACKS.speedPerUnit
+  const raw = input.knockbackX
+  const hasRaw = typeof raw === 'number' && Number.isFinite(raw)
+  const kb = hasRaw ? (raw as number) : 0
+  const policyRaw = (input.profile as { lineA?: { pushAsidePolicy?: unknown } } | null)?.lineA?.pushAsidePolicy
+  const optIn = policyRaw === 'legacy-go-times-3.6' || policyRaw === 'web-go-times-3.6'
+  const policy: 'reaction' | 'legacy-go-times-3.6' = optIn ? 'legacy-go-times-3.6' : 'reaction'
+  if (!input.decayEnabled) {
+    if (hasRaw && kb !== 0) warnings.push(`[t80/SA2-06] 位移开关关闭（decaySwitch=0）→ 受击初速 0（knockbackX=${kb} 不应用；policy=${policy}）`)
+    return { speed: input.reactionSpeed, pushApplied: false, policy, warnings, fallbackUsed }
+  }
+  if (!optIn) {
+    // 默认 reaction：已实证的 reaction 初速 800/400（sub_5062F0 class 1/2）不被未实证的 pushAside 公式覆盖。
+    if (!hasRaw || kb === 0) {
+      warnings.push(
+        `[t80/SA2-06] knockbackX=0/缺失（非有限亦按缺失）→ 不改变初速，回退 reaction 原速 ${input.reactionSpeed} px/s（policy=reaction 默认）`,
+      )
+    } else if (kb < 0) {
+      warnings.push(
+        `[t80/SA2-06] knockbackX=${kb} 为负值（语义未评估）→ 不改变初速，回退 reaction 原速 ${input.reactionSpeed} px/s，登记待校准（F5；policy=reaction 默认；登记 ext:t80.pushAside.negativeUnresolved）`,
+      )
+      fallbackUsed.push('ext:t80.pushAside.negativeUnresolved')
+    } else {
+      warnings.push(
+        `[t80/SA2-06] knockbackX=${kb} 未消费（默认 reaction；opt-in profile.lineA.pushAsidePolicy='legacy-go-times-3.6' 才用 legacy-go ×${scale}）；保持已实证的 reaction 原速 ${input.reactionSpeed} px/s（sub_5062F0 class 1/2；登记 ext:t80.pushAside.reactionDefault）`,
+      )
+      fallbackUsed.push('ext:t80.pushAside.reactionDefault')
+    }
+    return { speed: input.reactionSpeed, pushApplied: false, policy, warnings, fallbackUsed }
+  }
+  // 显式 opt-in 'legacy-go-times-3.6'：旧 Go 近似 ×3.6（provisional、未实证）
+  if (kb > 0) {
+    const speed = kb * scale
+    warnings.push(
+      `[t80/SA2-06] 受击初速 = |knockbackX| × ${scale} = ${speed} px/s（knockbackX=${kb}；policy=legacy-go-times-3.6 显式 opt-in；旧 Go 近似 provisional、PC 消费点未定位 t1 §5.2/§11#9；登记 T80_PUSH_ASIDE_FALLBACKS.speedPerUnit=${scale} + fallbackUsed ext:t80.pushAside.legacyGoTimes3_6）`,
+    )
+    fallbackUsed.push('ext:t80.pushAside.legacyGoTimes3_6')
+    return { speed, pushApplied: true, policy, warnings, fallbackUsed }
+  }
+  if (kb < 0) {
+    warnings.push(
+      `[t80/SA2-06] knockbackX=${kb} 为负值（语义未评估）→ 不改变初速，回退 reaction 原速 ${input.reactionSpeed} px/s，登记待校准（F5；policy=${policy}；登记 ext:t80.pushAside.negativeUnresolved）`,
+    )
+    fallbackUsed.push('ext:t80.pushAside.negativeUnresolved')
+  } else {
+    warnings.push(
+      `[t80/SA2-06] knockbackX=0/缺失（非有限亦按缺失）→ 不改变初速，回退 reaction 原速 ${input.reactionSpeed} px/s（policy=${policy}）`,
+    )
+  }
+  return { speed: input.reactionSpeed, pushApplied: false, policy, warnings, fallbackUsed }
+}
+
+/** 已访问房间的本地快照（ROOM-02 重访保留已死怪/已破坏物/掉落；键为 `${x},${y}`）。 */
+interface DungeonRoomSnapshot {
+  map: LoadedTownMap | null
+  mapId: number
+  monsters: LiveMonster[]
+  breakables: LiveBreakable[]
+  drops: LiveGroundDrop[]
+  cleared: boolean
+  targetMonster: LiveMonster | null
+}
+
 interface LiveMonster {
   objId: number
   monsterId: number
@@ -234,13 +611,42 @@ interface LiveMonster {
   x: number
   y: number
   z: number
+  /** 垂直速度 px/s（线 A：与 gravity 统一单位；旧 px/tick 已换算）。 */
   vz: number
+  /** 水平击退速度 px/s（线 A：由 computeHitReaction 设置，不再瞬时跳位）。 */
+  vx: number
+  /** 水平击退线性减速度 px/s²（-1000*vx/delay，随方向取反）。 */
+  knockbackAccel: number
+  /** 起身无敌剩余 ms（engine.hit.standUpInvincibleMs）。 */
+  invulnMs: number
   facingLeft: boolean
   hp: number
   hpMax: number
-  state: 'stay' | 'move' | 'attack' | 'damage' | 'damage2' | 'down' | 'dead'
+  /**
+   * 线 A（R1-A3）：与 Go stepGoblin 统一——受击/浮空期间状态名 = `hit`（Go StateHit，"hit"/anim damage1），
+   * 落地才切 `down`。旧 TS 的 `damage`/`damage2` 状态名作废（渲染动画键仍映射到 .mob 的 damage 动画）。
+   */
+  state: 'stay' | 'move' | 'attack' | 'hit' | 'down' | 'dead'
   stateMs: number
   hitstunMs: number
+  /** t102：本次攻击的 `[cooltime]`/`[attack info]` 索引（`.act [SET ACTION][ATTACK] n`，缺该行为时用攻击动作序号 0；语义 [待证]） */
+  attackIndex: number
+  /** t124：本次攻击选中的 `[attack action]` 序号（多动作轮转；缺省 0 = 现状固定 [0]） */
+  attackActionIndex: number
+  /** t124：多动作轮转的每技能剩余冷却 ms（按 [cooltime] 索引；空数组 = 未启用，保持 t102 单一 aiCooldownMs） */
+  skillCooldownsMs: number[]
+  /** t124：Action.ai 完整 PVF 路径（`[ai pattern]` 各难度一致时；否则 ''） */
+  actionAiPath: string
+  /** t124：Action.ai 最小解析结果（懒加载；null = 未加载/无/解析失败） */
+  actionAiProgram: ActionAiProgram | null
+  /** t124：Action.ai 懒加载已触发标记 */
+  actionAiTried: boolean
+  /** t124：上一次实际发起的 `[attack action]` 序号（多动作轮转的起点；-1 = 从未攻击） */
+  lastAttackActionIndex: number
+  /** 受击硬直剩余 tick（Go Actor.Hitstun；入围值 = ceil(delayMs/tickMs)，与 Go 同式）。 */
+  hurtTicks: number
+  /** 倒地剩余 tick（Go Actor.DownTicks；落地时 = profile lineA.downTicks）。 */
+  downTicksLeft: number
   aiCooldownMs: number
   attackDidHit: boolean
   deadSent: boolean
@@ -251,11 +657,38 @@ interface LiveMonster {
   electroMs: number
   electroBonusDmg: number
   grabbedByPlayer: boolean
+  /**
+   * `.map [monster]` 的 [fixed] 标记（解析字段保留）。**t55 纠正**：语义未实证（t3 §10 U7），且约 99.4% 数据行带 `[fixed]`
+   * （常与 `[normal]` 共存）→ **不得**据此禁止移动/追击；t55 起引擎不再因 fixed 丢弃 chase dx/dy，仅作为诊断字段保留。
+   */
+  fixed: boolean
+  /** t49：`.mob [attack info]` 首个 .atk 的完整 PVF 路径（相对 .mob 解析；空=无）；供 decideMonsterAction reach.atkHitInfoValues。 */
+  attackAtkPath: string
+  /**
+   * t55（B）：think term / destination change term 移动意图节拍状态。
+   * aiThinkMs = 距下次重评「追/停」意图的剩余 ms；aiDestMs = 距下次重选目的地的剩余 ms；
+   * aiChasing = 上次 think 决定的意图（true=追逐到 aiDestX/aiDestY）；aiDestX/aiDestY = 最近一次 destination 到期时的玩家位置快照。
+   * 数据源：.mob [think term] / [destination change term]（t48 MonsterProgression）；语义为 provisional 简化（PC .ai 未接）。
+   */
+  aiThinkMs: number
+  aiDestMs: number
+  aiChasing: boolean
+  aiDestX: number
+  aiDestY: number
 }
 
 interface LiveBreakable extends MapBreakableDef {
   state: 'intact' | 'shaking' | 'destroyed'
   stateMs: number
+  /** ROOM-02：0:29 首访对象条目的 binding（`[special passive object]` 带 item actions 的序号）。 */
+  specialBinding?: number
+  /** ROOM-02：预生成掉落（对象条目绑定；破坏时在本地生成掉落）。 */
+  dropItemId?: number
+  dropCount?: number
+  dropDurability?: number
+  dropObjId?: number
+  /** 是否已发送 1:42 isObject=true（防重复）。 */
+  dieSent?: boolean
 }
 
 interface LiveGroundDrop {
@@ -280,6 +713,8 @@ interface LiveAniVfx {
   followPlayer?: boolean
   offX?: number
   offY?: number
+  /** t137：.ani 帧 sound（tag 0x10 → AniFrameDef.sound）逐帧触发去重：每个 ani 上次已处理的帧键（`ani#frameIdx:sound`）。 */
+  soundKeys?: Record<string, string>
 }
 
 interface LiveLaserBeam {
@@ -319,7 +754,14 @@ interface LiveProjectile {
   maxLifeMs: number
   damage: number
   knockbackX: number
+  /** 旧技能表 px/tick 浮空初速（技能表现参数，数据化归线 B/t20）；普攻子弹不用它。 */
   launchVz: number
+  /** 普攻子弹：`.atk` [lift up] px/s（damageSingleMonster 内 ×liftUpVz.scale 一次）；有值时优先于 launchVz。 */
+  launchPxPerSec?: number
+  /** 普攻子弹参数来源（atk/fallback），诊断用。 */
+  atkSource?: 'atk' | 'fallback'
+  /** t137：所用 `.atk` 的 [hit wav]（子弹命中怪物时播；空=无）。 */
+  hitWav?: string
   reaction: 'damage' | 'down' | 'none'
   pierceLeft: number
   hitMobIds: Set<number>
@@ -365,7 +807,59 @@ interface ActiveSkillAction {
   grabTarget: LiveMonster | null
   underAnis: string[]
   overAnis: string[]
+  /** t49：动作时钟缩放系数（首 tick 懒初始化：读条技能用 castScale，其余用 attackSpeed scale）；undefined=未初始化。 */
+  actionScale?: number
+  /** t49：剩余读条 ms（墙钟，.skl [casting time] 已按 cast speed 缩放）；>0 时暂停 phase 推进。 */
+  castRemainMs?: number
+  /** t49：.skl 未就绪时的等待 tick 计数（最多 2 tick，避免首击漏读条）。 */
+  timingWaitTicks?: number
+  /** 线 A：近战普攻的帧级判定状态（`.ani` 帧 0x0F 框；每目标每次攻击只命中一次）。 */
+  melee?: MeleeHitState
+  /**
+   * t138：技能表现段（仅表驱动的专属职业技能；见 `data-pvf/skillPresentation.ts`）。
+   * 各段按真实 `.ani` 帧累计时长（非哨兵）依次播放 `motions[i]`，并在段首播放 `fx[i]`；
+   * 空/缺省 = 旧行为（不改变判定/伤害，仅表现）。
+   */
+  presentation?: SkillPresentationRuntime
 }
+
+/** t138：技能表现段运行态（由 `skillPresentation.ts` 表条目在施放时快照）。 */
+interface SkillPresentationRuntime {
+  motions: string[]
+  /** 各段时长 ms（真实 `.ani` 帧累计；未缓存时取表内 fallbackMs）。 */
+  durationsMs: number[]
+  /** 各段特效 `.ani`（与 motions 同序；null=无）。 */
+  segFx: (string | null)[]
+  /** 段首触发的特效：本批在段首向 `aniVfxs` 推入（跟随玩家，时钟独立）。 */
+  startedSeg: number
+  /** 命中特效候选（暂仅在报告中列出；普攻命中另有固定表）。 */
+  hitAni?: string
+}
+
+/** t49：帧级近战判定状态（地面普攻/冲刺/跳跃共用；jumpattack 不经 activeAction，由 engine.jumpAttack 持有）。 */
+interface MeleeHitState {
+  damage: number
+  /** 受击反应类别（.atk [damage reaction] → reactionClass；none/damage/down/damage except human 已归到 0..3）。 */
+  reaction: 'damage' | 'down' | 'none' | 'damage except human'
+  /** 浮空初速 px/s：原始 .atk [lift up]（px/s）；liftUpVz.scale 在 damageSingleMonster 内乘一次（与 Go 同式）。 */
+  liftUpPxPerSec: number
+  /** 外部状态快照（用于面板/日志与测试断言）。 */
+  damageBonus: number
+  pushAside: number
+  /** 数据来源：atk = PVF .atk；fallback = profile lineA.attackFallbacks（.atk 未就绪，已告警）。 */
+  source: 'atk' | 'fallback'
+  hitMobs: Set<number>
+  fellBack: boolean
+  /** t49：`.ani` 未就绪但动作走帧级判定时的临时局部框（旧一次性矩形近似，provisional）。 */
+  fallbackBox?: Box3D
+  /** t55（D）：近战技能帧级命中可携带异常状态（如枪手瞬踢 stun）。 */
+  statusKind?: 'electro' | 'freeze' | 'stun'
+  /** t137：所用 `.atk` 的 [hit wav]（命中成功时播；空=该 .atk 未写命中音）。 */
+  hitWav?: string
+}
+
+/** t121（t109 HINT-GAIN-01/02）：飘字语义 kind（gold/item 与伤害/治疗/暴击解耦；颜色沿用既有飘字但由 kind 独立决定）。 */
+export type FloatingDmgKind = 'gold' | 'item' | 'damage' | 'heal' | 'crit'
 
 interface FloatingDmgText {
   x: number
@@ -374,8 +868,138 @@ interface FloatingDmgText {
   crit: boolean
   isHeal?: boolean
   isElectro?: boolean
+  /** t121：语义 kind（gold=拾取金币、item=获得物品；heal/crit/damage 可选；缺省回退 crit/isHeal/isElectro 旧规则）。 */
+  kind?: FloatingDmgKind
+  /** t139（CF-21）：玩家受击红字（红字样式有 PC 实测依据；文本仍 `-N`，来源逻辑不变）。 */
+  isHurt?: boolean
   lifeMs: number
 }
+
+/**
+ * t121（t109 HINT-GAIN-02）：飘字样式（大小/颜色）。kind 给出时由 kind 独立决定（gold/item 不再借用 crit/isHeal 通道）；
+ * kind 缺省时与 t98/t116 之前完全一致（isElectro → isHeal → crit → 普通伤害），保证其它伤害/治疗渲染不变。
+ *  - gold：沿用旧 crit 通道色（1.0,0.84,0.18）与 15px；item：沿用旧 isHeal 通道色（0.42,1.0,0.62）与 13px。
+ */
+export function floatingDmgStyle(dt: {
+  kind?: FloatingDmgKind
+  crit?: boolean
+  isHeal?: boolean
+  isElectro?: boolean
+  /** t139：玩家受击红字（PC 实测红字「伤害 5」样式有据、字面来源未定 → 仅换红色样式，不改文本/来源）。 */
+  isHurt?: boolean
+}): { size: number; r: number; g: number; b: number } {
+  // t139（CF-21）：玩家受击 → 红字（颜色按 PC 样本近似：红 1.0/0.25/0.22；可配为后续 profile 项，[待证] 精确 RGB/字号）。
+  // 独立于 kind 通道（不改 FloatingDmgKind 类型字符串，t121 的 gold/item/heal/crit/damage 断言不变）。
+  if (dt.isHurt) return { size: 13, r: 1.0, g: 0.25, b: 0.22 }
+  switch (dt.kind) {
+    case 'gold':
+      return { size: 15, r: 1.0, g: 0.84, b: 0.18 }
+    case 'item':
+      return { size: 13, r: 0.42, g: 1.0, b: 0.62 }
+    case 'heal':
+      return { size: 13, r: 0.42, g: 1.0, b: 0.62 }
+    case 'crit':
+      return { size: 15, r: 1.0, g: 0.84, b: 0.18 }
+    case 'damage':
+      return { size: 13, r: 0.98, g: 0.95, b: 0.78 }
+    default:
+      break
+  }
+  // 缺省 kind：旧规则（t121 前行为）
+  return {
+    size: dt.crit ? 15 : 13,
+    r: dt.isElectro ? 0.55 : dt.isHeal ? 0.42 : dt.crit ? 1.0 : 0.98,
+    g: dt.isElectro ? 0.94 : dt.isHeal ? 1.0 : dt.crit ? 0.84 : 0.95,
+    b: dt.isElectro ? 1.0 : dt.isHeal ? 0.62 : dt.crit ? 0.18 : 0.78,
+  }
+}
+
+// ============================================================================
+// t139（t136 CF-24/25/07）打击感纯函数（可单测；数据/实测样本驱动，未证实处显式回退 + 告警）
+// ============================================================================
+
+/** t139：PC 实测连击 HUD 文案（t123 part2 §4 f_0500「3 Hit Combo!」原文；含空格与感叹号）。 */
+export function comboHudText(comboCount: number): string {
+  const n = Number.isFinite(comboCount) ? Math.max(0, Math.floor(comboCount)) : 0
+  return `${n} Hit Combo!`
+}
+
+/**
+ * t139（CF-25）：连击杀伤率 PC 实测样本——只观测到两档：
+ *   0 击（初始未命中）→「0% 连击杀伤率 F 评分」；3 击（单怪正面三连）→「100% 连击杀伤率 SSS 评分」（t123 part2 §4 f_0350/f_0500）。
+ * 通用公式在 PC 上未证实（[待证]）→ 以样本表为数据源；其它连击数回退旧 web 公式（provisional，报告列遗留）。
+ */
+export interface ComboKillRateSample {
+  comboCount: number
+  pct: number
+}
+export const COMBO_KILL_RATE_SAMPLES: ReadonlyArray<ComboKillRateSample> = [
+  { comboCount: 0, pct: 0 },
+  { comboCount: 3, pct: 100 },
+]
+
+export function resolveComboKillRatePct(
+  input: { comboCount: number; totalHitsDealt: number; bonusTechHits: number },
+  samples: ReadonlyArray<ComboKillRateSample> = COMBO_KILL_RATE_SAMPLES,
+): { pct: number; source: 'pc-sample' | 'legacy-fallback' } {
+  const clamp = (v: number): number => Math.max(0, Math.min(100, Math.round(Number.isFinite(v) ? v : 0)))
+  const sample = samples.find((s) => s.comboCount === input.comboCount)
+  if (sample) return { pct: clamp(sample.pct), source: 'pc-sample' }
+  if (input.totalHitsDealt <= 0) return { pct: 0, source: 'legacy-fallback' }
+  // 旧 web 公式（自造、未实证）：bonusTechHits / totalHitsDealt；上限从 99 改为 100（PC 实测可达 100%）。
+  return { pct: clamp((input.bonusTechHits * 100) / Math.max(1, input.totalHitsDealt)), source: 'legacy-fallback' }
+}
+
+/**
+ * t139（CF-25）：实时评分档位（0=SSS .. 8=F）。
+ * PC 实测：初始 → F（idx 8）；3 击正面 → SSS（idx 0）。其它情形回退旧 web 自造评分式（provisional，[待证]）。
+ */
+export function resolveLiveRankIdx(input: {
+  comboCount: number
+  totalHitsDealt: number
+  bonusTechHits: number
+  killCount: number
+  maxCombo: number
+  hitTakenCount: number
+}): { idx: number; pct: number; score: number; source: 'pc-sample' | 'legacy-fallback' } {
+  const rate = resolveComboKillRatePct(input)
+  const legacyScore = input.killCount * 360 + input.maxCombo * 165 + rate.pct * 36 - input.hitTakenCount * 110
+  // 样本①：未命中初始态 → F（PC 实测）。
+  if (input.totalHitsDealt === 0 && input.killCount === 0) {
+    return { idx: 8, pct: rate.pct, score: legacyScore, source: 'pc-sample' }
+  }
+  // 样本②：3 击正面 → 连击杀伤率 100% → SSS（PC 实测 3 Hit Combo / 100% / SSS）。
+  if (rate.source === 'pc-sample' && input.comboCount === 3 && rate.pct >= 100) {
+    return { idx: 0, pct: rate.pct, score: legacyScore, source: 'pc-sample' }
+  }
+  let idx = 8
+  if (legacyScore >= 6200) idx = 0
+  else if (legacyScore >= 4600) idx = 1
+  else if (legacyScore >= 3400) idx = 2
+  else if (legacyScore >= 2400) idx = 3
+  else if (legacyScore >= 1600) idx = 4
+  else if (legacyScore >= 1000) idx = 5
+  else if (legacyScore >= 550) idx = 6
+  else if (legacyScore >= 220) idx = 7
+  return { idx, pct: rate.pct, score: legacyScore, source: rate.source }
+}
+
+/**
+ * t139（CF-07）：受击闪白强度（0..1）。PC [IDA 推断] vt[6] 0x4F5330 sub_E7DBE0(1.5,1.0,elapsed,200)、>0xC8 → 受击 ~200ms 染色/闪白。
+ * 200ms 参数未校准（[待证]，可经 versionProfile.combat.monsterHitFlashMs 覆盖）；仅 `hit` 态生效（不含 down/dead/frozen/stun 等）。
+ */
+export const MONSTER_HIT_FLASH_MS_DEFAULT = 200
+export const MONSTER_HIT_FLASH_PEAK_ALPHA = 0.6
+export function monsterHitFlashAlpha(state: string, stateMs: number, flashMs: number = MONSTER_HIT_FLASH_MS_DEFAULT): number {
+  if (state !== 'hit') return 0
+  if (!(flashMs > 0) || !Number.isFinite(flashMs)) return 0
+  if (!Number.isFinite(stateMs) || stateMs < 0 || stateMs >= flashMs) return 0
+  // 线性衰减（[待证] 曲线未实测；峰值 0.6 additive 白为近似）
+  return Math.max(0, 1 - stateMs / flashMs) * MONSTER_HIT_FLASH_PEAK_ALPHA
+}
+
+/** t139（CF-27）：默认命中火花 `.ani`（t136 §5 建议、已预载 GUNNER_COMBAT_ANIS：updefault.ani；[待证] PC 命中特效资源未定）。 */
+export const T139_DEFAULT_HIT_FX_ANI = 'character/gunner/effect/animation/hiteffect/updefault.ani'
 
 export interface DungeonPlayerContext {
   selfActorId: number
@@ -384,7 +1008,16 @@ export interface DungeonPlayerContext {
   selfGrowType: number
   selfAwakening: number
   selfLevel: number
+  /** 角色移速属性原值（千分比，PVF 初始 850；PC setMoveDir 按 attr*0.001 缩放，不是 /85）。 */
   selfMoveSpeed: number
+  /** 角色 [jump power] 原值（PVF 初始 430；起跳初速 vz 的 provisional 来源，.tvmp 未校准）。 */
+  selfJumpPower?: number
+  /** 角色 [hit recovery] 原值（受击插值公式 v2[5] 用；缺省 500）。 */
+  selfHitRecovery?: number
+  /** t49：角色 [attack speed] 原值（千分比，1000=100%；缺省/非法 → resolvePlayerSpeedScale 回退 1000 并告警）。 */
+  selfAttackSpeed?: number
+  /** t49：角色 [cast speed] 原值（千分比；技能 [casting time] 读条按它缩放）。 */
+  selfCastSpeed?: number
   selfRig: PaperdollRig | null
   physAtk: number
   magAtk: number
@@ -435,17 +1068,42 @@ export class PvfDungeonEngine {
   public roomMap: LoadedTownMap | null = null
   public roomLoading = false
   private roomDoorCooldownTicks = 0
+  /** t98（GAP-PORTAL-04）：1:48 失败后置 true —— 须先离开门触发区（checkOpenDoorPortal）才允许再次发送换房，避免每 tick 重发/刷提示。 */
+  private doorRetryBlocked = false
   public playStarted = false
 
   // Player 2.5D Combat Physics
   public px = 200
   public py = 250
   public pz = 0
+  /** 垂直速度 px/s（线 A：与 gravity 同单位；旧 px/tick 8.4/4.2/0.46 已替换）。 */
   public pvz = 0
+  /** 冲刺跳标志：起跳时按住 DASH → 空中 X=dashJumpX=286、Y=0（t1 §3.2）。 */
+  private pDashJump = false
   private recoilVx = 0
+  /** t49：玩家受击硬直剩余 ms（期间不响应技能/普攻/移动；与 invulnMs 独立）。 */
+  private pHitstunMs = 0
+  /** t49：玩家受击击退速度 px/s 与减速度 px/s²（线性减速到 0）。 */
+  private pHurtVx = 0
+  private pHurtAccel = 0
+  /** t49：玩家受击反馈诊断（最近一次，供面板/测试；provisional）。 */
+  public pHurtFeedback: { hitstunMs: number; knockbackMs: number; knockbackAccel: number; source: 'monster' } | null = null
+  /** t49：已在异步读取中的 `.ani` 路径（避免每次普攻重复触发 readAnis）。 */
+  private pendingAniReads = new Set<string>()
+  /** t49：空中跳跃普攻动作（不建 activeAction，避免锁定空中移动；时长 = jumpattack `.ani` ÷ 攻速）。 */
+  private jumpAttack: { remainMs: number; actionScale: number; melee: MeleeHitState | null } | null = null
+  /** t49：玩家 .chr 尺寸快照（width/depth；stepDungeon 每 tick 由 pctx.selfJob 从 catalog.jobs 刷新，供 playerHurtBox 使用）。 */
+  private pChrDims: { width?: number; depth?: number } | null = null
   public pFacingLeft = false
   public pMotion: PaperdollMotion = 'stay'
   public pMotionMs = 0
+  /**
+   * t103（t96 §2.1）：自机拾取动作表现层 overlay——0:39 且 actorId===selfActorId 时播放一次 `GetItem.ani`
+   * （`.chr [getitem motion]`；非循环，150/200ms 由 .ani totalMs 决定，播完回原状态）。不阻断输入/移动/攻击。
+   */
+  public pPickupAnimActive = false
+  public pPickupAnimMs = 0
+  public pPickupAnimTotalMs = 0
   public pDashing = false
   public pAlive = true
   private comboStep = 0
@@ -458,6 +1116,10 @@ export class PvfDungeonEngine {
   private auraSparkTimerMs = 0
   private auraSparks: Array<{ ox: number; oy: number; lifeMs: number }> = []
   private activeAction: ActiveSkillAction | null = null
+  /** 线 A：去重告警（`.atk` 未就绪回退、hit.warnings 等），同一键只输出一次。 */
+  private warnedKeys = new Set<string>()
+  /** t124：Action.ai 解析缓存（完整 PVF 路径 → 最小解析程序；懒加载，失败/unknown 不抛）。 */
+  private monsterActionAiPrograms = new Map<string, ActionAiProgram>()
   public activeSkillCallout = ''
   private skillCalloutMs = 0
   public skillCooldownsMs = new Map<number, number>()
@@ -471,10 +1133,35 @@ export class PvfDungeonEngine {
   public breakables: LiveBreakable[] = []
   public targetMonster: LiveMonster | null = null
   public drops: LiveGroundDrop[] = []
+  /**
+   * t98（GAP-PICK-02）：在途 1:46 GET_ITEM 请求的 objId 队列（FIFO）。
+   * 1:46 失败回包只带 `{ok, error}`（a12Client.ts:1044-1047 不带 objId），故按发送顺序记录请求：
+   * 点击拾取（main.ts dg:pickup）/ 金币 44px 自动 / X 键 54px 三条发送路径都经 notePickupRequest 记录；
+   * 失败回包时 resetPickup() 取队首（或指定 objId）复位该 drop.pickedSent=false（服务端失败保留地面掉落），允许再拾；
+   * 成功时 0:39 拾取通知（onItemPickedUpPacket）按 objId 移出队列。
+   */
+  private pendingPickupObjIds: number[] = []
   private projectiles: LiveProjectile[] = []
   private beams: LiveLaserBeam[] = []
   private aniVfxs: LiveAniVfx[] = []
   private dmgTexts: FloatingDmgText[] = []
+  /** t139（CF-27）：本次 tick 已生成命中火花的怪物（每怪每 tick 最多 1 个，多目标/多段命中限流）。在 stepDungeon 开头清空。 */
+  private hitFxTickMobs = new Set<number>()
+  /** t139：命中火花默认 `.ani` 来源（t136 §5 建议；[待证] PC 命中特效资源未定）——统一取模块常量。 */
+  private defaultHitFxAni(): string {
+    return T139_DEFAULT_HIT_FX_ANI
+  }
+  /** t139（CF-07）：受击闪白时长 ms（PC [IDA 推断] 200；可经 versionProfile.combat.monsterHitFlashMs 覆盖；[待证]）。 */
+  private monsterHitFlashMs(): number {
+    const v = (this.versionProfile as unknown as { combat?: { monsterHitFlashMs?: number } } | null)?.combat?.monsterHitFlashMs
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : MONSTER_HIT_FLASH_MS_DEFAULT
+  }
+  /** t139（CF-27）：默认命中火花（每怪每 tick 去重；不改变伤害/判定）。 */
+  private spawnDefaultHitFx(mob: LiveMonster): void {
+    if (this.hitFxTickMobs.has(mob.objId)) return
+    this.hitFxTickMobs.add(mob.objId)
+    this.spawnHitFxAt(this.defaultHitFxAni(), mob.x, mob.y, mob.z + 30)
+  }
 
   // Run Score & Clear / Card Flip Settlement
   public comboCount = 0
@@ -498,6 +1185,19 @@ export class PvfDungeonEngine {
   private titleBannerMs = 0
   private preloadedCombatAssets = false
 
+  /** 线 A 版本化物理/受击 profile（可注入覆盖；默认 ch12 基线）。 */
+  private profile: PhysicsProfile
+  /** 线 B 版本 profile（combat/monster 数据化；由 main.ts 按版本识别结果注入）。 */
+  private versionProfile: VersionProfile | null = null
+  /** ROOM-02：已访问房间本地状态快照（键 `${x},${y}`）。 */
+  private roomStates = new Map<string, DungeonRoomSnapshot>()
+  /** 房间坐标 → 首访 0:29 的 mapId（供重访取回本房间地图用，避免 mapId=0）。 */
+  private mapIdByCoord = new Map<string, number>()
+  /** 首访地图加载失败的明确标记（避免永久显示“正在加载…”）。 */
+  private mapLoadError: { mapId: number } | null = null
+  /** 线 B 接线告警去重（避免每击刷屏）。 */
+  private warnedCombat = new Set<string>()
+
   constructor(
     private renderer: GL2SpriteRenderer,
     private text: WebGLTextAtlas,
@@ -506,13 +1206,57 @@ export class PvfDungeonEngine {
     private tooltipEngine: PvfTooltipEngine,
     private audio: GameAudio,
     private client: A12Client,
-  ) {}
+    profile?: PhysicsProfile,
+  ) {
+    this.profile = profile ?? DEFAULT_PHYSICS_PROFILE
+    // t80/SA2-07：真实启动 main.ts:510 先调 setPhysicsProfile（彼时 this.dungeon 尚未创建 → no-op），:530 才 new 本类，
+    // 构造器原先只赋值 profile → warnLineAProvisional 在真实启动路径永不可达。改为构造器直接逐项 warnOnce 输出
+    // lineA provisional/uncertain 告警（main.ts:516 已跳过 [lineA:*] 项、构造后再 setPhysicsProfile 亦被 warnOnce 去重 → 只输出一次）。
+    this.warnLineAProvisional(this.profile)
+  }
+
+  /** 供 t20/t24 注入版本 profile（ch5 必须自带，不得用 A12 顶替）。 */
+  setPhysicsProfile(profile: PhysicsProfile): void {
+    this.profile = profile
+    this.warnLineAProvisional(profile)
+  }
+
+  /**
+   * t66（B-02/B-03 消费点，t65 数据层新接口）：lineA 的 provisional/uncertain 项（hitStopRaw/fallbacks/downTicks 等）
+   * 逐项经 warnOnce 输出去重告警（`profile.lineAProvisional` 由 parse 填充；缺失时纯函数实时计算）。
+   */
+  private warnLineAProvisional(profile: PhysicsProfile): void {
+    const items = profile.lineAProvisional ?? collectLineAProvisionalItems(profile)
+    for (const it of items) this.warnOnce(`lineA:${it.key}:${it.name}`, it.warning)
+  }
+
+  /**
+   * t62（B-06）：1:47 成功 ack 后的恢复飘字（旧路径在发送当 tick 预飘字，失败也显示——已废止）。
+   * 仅由 main.ts 的 onStackableUsed 成功分支在应用恢复后调用。
+   */
+  pushHealFloatText(healHp: number, healMp = 0): void {
+    if (healHp > 0) this.dmgTexts.push({ x: this.px, y: this.py - 88, text: `+${healHp} HP`, crit: false, isHeal: true, lifeMs: 850 })
+    else if (healMp > 0) this.dmgTexts.push({ x: this.px, y: this.py - 88, text: `+${healMp} MP`, crit: false, isHeal: true, lifeMs: 850 })
+  }
+
+  /** 注入线 B VersionProfile（combat/monster 数据化）。pvf-only/rejected 时传 null 仅走显式回退（上层已拒绝玩法）。 */
+  setVersionProfile(profile: VersionProfile | null): void {
+    this.versionProfile = profile
+  }
+
+  /** 告警去重输出（首次出现时 console.warn；同 key 只警告一次，避免每击/每怪刷屏）。 */
+  private warnOnce(key: string, msg: string): void {
+    if (this.warnedCombat.has(key)) return
+    this.warnedCombat.add(key)
+    console.warn(msg)
+  }
 
   async preloadResultSprites(): Promise<void> {
     await Promise.all(Object.values(DUNGEON_UI_IMGS).map((im) => this.res.loadImg(im)))
     if (!this.preloadedCombatAssets) {
       this.preloadedCombatAssets = true
-      void this.catalog.preloadEffectAnis(GUNNER_COMBAT_ANIS)
+      // t138：预载扩到非枪手首批用到的动画（技能动作 + 当段特效 + 命中特效）
+      void this.catalog.preloadEffectAnis([...GUNNER_COMBAT_ANIS, ...skillPresentationPreloadAnis()])
     }
   }
 
@@ -605,10 +1349,15 @@ export class PvfDungeonEngine {
     this.prevRoomY = -1
     this.visitedRooms.clear()
     this.clearedRooms.clear()
+    this.roomStates.clear()
+    this.mapIdByCoord.clear()
+    this.mapLoadError = null
+    this.warnedCombat.clear()
     this.monsters = []
     this.breakables = []
     this.targetMonster = null
     this.drops = []
+    this.pendingPickupObjIds = []
     this.projectiles = []
     this.beams = []
     this.aniVfxs = []
@@ -632,16 +1381,100 @@ export class PvfDungeonEngine {
     void this.preloadResultSprites()
     void this.catalog.loadDungeonDef(info.dungeonId).then((def) => {
       this.activeDungeonDef = def
+      // t66（B-18 消费点，t65 数据层）：.dgn [greed] 门掩码解码的 provisional/非法字符诊断经 warnOnce 逐项输出（去重）
+      for (const w of def?.warnings ?? []) this.warnOnce(`greed:${w}`, w)
       if (def?.enteringTitleAni) {
         this.titleBannerMs = 2400
       }
     })
   }
 
+  /** 保存当前房间本地状态快照（ROOM-02：切房前调用；引用保存，实体原地更新即保留已死/已破坏/掉落）。 */
+  private saveRoomSnapshot(): void {
+    if (this.prevRoomX < 0 || !this.roomMap) return
+    const key = `${this.roomX},${this.roomY}`
+    const mapId = this.mapIdByCoord.get(key)
+    if (mapId === undefined) return
+    this.roomStates.set(key, {
+      map: this.roomMap,
+      mapId,
+      monsters: this.monsters,
+      breakables: this.breakables,
+      drops: this.drops,
+      cleared: this.clearedRooms.has(key),
+      targetMonster: this.targetMonster,
+    })
+  }
+
+  /** 按进入方向（dx/dy）+ 房间地图的 walkRects/pathgatePos 计算进入后的站位与朝向（首访/重访共用）。 */
+  private placePlayerAtRoomEntry(map: LoadedTownMap | null, dx: number, dy: number): void {
+    const mapW = map?.width ?? 896
+    const wr = map?.walkRects[0] ?? { x: 16, y: 156, w: mapW - 32, h: 184 }
+    const minX = wr.x + 28
+    const maxX = wr.x + wr.w - 28
+    const minY = wr.y + 12
+    const maxY = wr.y + wr.h - 10
+    const midY = Math.round((minY + maxY) * 0.5)
+    const pg = map?.pathgatePos ?? []
+    if (dx > 0) {
+      this.px = (pg[0]?.[0] ?? minX) + 56
+      this.py = Math.max(minY, Math.min(maxY, pg[0]?.[1] ?? midY))
+      this.pFacingLeft = false
+    } else if (dx < 0) {
+      this.px = (pg[1]?.[0] ?? maxX) - 56
+      this.py = Math.max(minY, Math.min(maxY, pg[1]?.[1] ?? midY))
+      this.pFacingLeft = true
+    } else if (dy > 0) {
+      this.px = Math.max(minX, Math.min(maxX, pg[2]?.[0] ?? Math.round((minX + maxX) * 0.5)))
+      this.py = Math.max(minY + 26, (pg[2]?.[1] ?? minY) + 32)
+    } else if (dy < 0) {
+      this.px = Math.max(minX, Math.min(maxX, pg[3]?.[0] ?? Math.round((minX + maxX) * 0.5)))
+      this.py = Math.min(maxY - 22, (pg[3]?.[1] ?? maxY) - 32)
+    } else {
+      this.px = minX + 92
+      this.py = midY
+      this.pFacingLeft = false
+    }
+    this.snapCamera()
+  }
+
+  /** ROM-02：首访对象条目（`dungeon.js:245-252`）→ 预生成掉落（`drops.js:767 mapSpecialObjects`：binding 序号对应带 item actions 的 special passive object）。 */
+  private bindRoomObjectDrops(objects: DungeonRoomObject[] | undefined): void {
+    if (!objects || objects.length === 0) return
+    const used = new Set<number>()
+    for (const o of objects) {
+      let idx = this.breakables.findIndex((b, i) => !used.has(i) && b.specialBinding === o.binding)
+      if (idx < 0) {
+        idx = this.breakables.findIndex((b, i) => !used.has(i) && !b.canDestroy && b.state === 'intact')
+        if (idx < 0) idx = this.breakables.findIndex((_, i) => !used.has(i))
+      }
+      if (idx < 0) continue
+      used.add(idx)
+      const br = this.breakables[idx]
+      // addInfo：itemId===0 或 dur<=0 时为 count（服务端 dungeon.js:249 同式）。
+      const count = o.addInfo > 0 ? o.addInfo : 1
+      br.dropItemId = o.itemId
+      br.dropCount = count
+      br.dropDurability = o.durability
+      br.dropObjId = o.uid
+      void this.tooltipEngine.loadItem(o.itemId)
+    }
+  }
+
   async onDungeonRoom(
-    room: { x: number; y: number; cleared: boolean; mapId: number; monsters: DungeonMonsterSpawn[] },
+    room: {
+      x: number
+      y: number
+      cleared: boolean
+      mapId: number
+      monsters: DungeonMonsterSpawn[]
+      objects?: DungeonRoomObject[]
+      hellEnabled?: boolean
+    },
     playerLevel: number,
   ): Promise<void> {
+    // ROOM-02：切房前先快照旧房间（已死怪/已破坏物/掉落随快照保留），重访时按坐标恢复。
+    this.saveRoomSnapshot()
     const dx = this.prevRoomX >= 0 ? room.x - this.prevRoomX : 0
     const dy = this.prevRoomY >= 0 ? room.y - this.prevRoomY : 0
     this.prevRoomX = room.x
@@ -650,16 +1483,23 @@ export class PvfDungeonEngine {
     this.roomY = room.y
     const rKey = `${room.x},${room.y}`
     this.visitedRooms.add(rKey)
+    this.mapIdByCoord.set(rKey, room.mapId)
     if (room.cleared || room.monsters.length === 0) {
       this.clearedRooms.add(rKey)
     }
 
     this.roomLoading = true
     this.roomDoorCooldownTicks = 45
+    this.doorRetryBlocked = false
+    // t103：换房即取消进行中的拾取动作 overlay（不跨房间残留）。
+    this.pPickupAnimActive = false
+    this.pPickupAnimMs = 0
+    this.pPickupAnimTotalMs = 0
     this.monsters = []
     this.breakables = []
     this.targetMonster = null
     this.drops = []
+    this.pendingPickupObjIds = []
     this.projectiles = []
     this.beams = []
     this.aniVfxs = []
@@ -671,8 +1511,17 @@ export class PvfDungeonEngine {
     try {
       const map = await this.catalog.loadDungeonRoomMap(room.mapId)
       this.roomMap = map
+      this.mapLoadError = map ? null : { mapId: room.mapId }
+      if (!map) console.warn(`[room] 地下城房间地图加载失败 mapId=${room.mapId}（x=${room.x},y=${room.y}）：不调用 loadDungeonRoomMap(0)，显示错误提示`)
       if (map?.sounds.length) {
-        void this.audio.playBgmTag(map.sounds[0])
+        // t137：旧实现无条件 map.sounds[0]（仅约 75% 首标签是 MUSIC）；改为首个属于 MUSIC 的标签，无则告警一次并跳过。
+        const pick = (this.res as unknown as { pickBgmTagFromMapSounds?: (s: string[]) => string | null })?.pickBgmTagFromMapSounds
+        const bgmTag = typeof pick === 'function' ? pick.call(this.res, map.sounds) : ''
+        if (bgmTag) {
+          void this.audio.playBgmTag(bgmTag)
+        } else {
+          this.warnOnce(`t137:bgm:${room.mapId}:${map.sounds[0]}`, `[t137/audio] 地下城房间 [sound] 无 MUSIC 标签（mapId=${room.mapId} → ${map.sounds.join(', ')}）：跳过 BGM`)
+        }
       }
 
       // Instantiate destructible PVF passive objects (barrels, bushes, Lorien grass, ActionTrees)
@@ -683,59 +1532,86 @@ export class PvfDungeonEngine {
           stateMs: 0,
         }))
       }
+      // ROOM-02：首访对象条目 → 可破坏物预生成掉落绑定（cleared(mode=2) 首次进入同样可绑定）。
+      this.bindRoomObjectDrops(room.objects)
 
+      this.placePlayerAtRoomEntry(map, dx, dy)
       const mapW = map?.width ?? 896
       const wr = map?.walkRects[0] ?? { x: 16, y: 156, w: mapW - 32, h: 184 }
       const minX = wr.x + 28
       const maxX = wr.x + wr.w - 28
       const minY = wr.y + 12
       const maxY = wr.y + wr.h - 10
-      const midY = Math.round((minY + maxY) * 0.5)
-      const pg = map?.pathgatePos ?? []
-
-      if (dx > 0) {
-        this.px = (pg[0]?.[0] ?? minX) + 56
-        this.py = Math.max(minY, Math.min(maxY, pg[0]?.[1] ?? midY))
-        this.pFacingLeft = false
-      } else if (dx < 0) {
-        this.px = (pg[1]?.[0] ?? maxX) - 56
-        this.py = Math.max(minY, Math.min(maxY, pg[1]?.[1] ?? midY))
-        this.pFacingLeft = true
-      } else if (dy > 0) {
-        this.px = Math.max(minX, Math.min(maxX, pg[2]?.[0] ?? Math.round((minX + maxX) * 0.5)))
-        this.py = Math.max(minY + 26, (pg[2]?.[1] ?? minY) + 32)
-      } else if (dy < 0) {
-        this.px = Math.max(minX, Math.min(maxX, pg[3]?.[0] ?? Math.round((minX + maxX) * 0.5)))
-        this.py = Math.min(maxY - 22, (pg[3]?.[1] ?? maxY) - 32)
-      } else {
-        this.px = minX + 92
-        this.py = midY
-        this.pFacingLeft = false
-      }
-      this.snapCamera()
+      const spanX = Math.max(180, maxX - minX - 180)
 
       // Spawn live monsters using authentic PVF `.map` `[monster]` placements!
       if (!room.cleared && room.monsters.length > 0) {
         const mobDefs = await Promise.all(room.monsters.map((m) => this.catalog.loadMonsterDef(m.monsterId)))
+    // t66（B-19 消费点，t65 数据层）：.mob 缺省/越界 clamp 的逐项诊断经 warnOnce 输出（去重；缺省/越界时才有）
+    for (const md of mobDefs) {
+      for (const w of md?.warnings ?? []) this.warnOnce(`mobdefaults:${w}`, w)
+    }
+        // t49：怪物攻击 reach 数据源——.mob [attack info] 的 .atk 路径（相对 .mob 文件解析成完整 PVF 路径）并预载；
+        // 未就绪时 peekPvfAtk 返回 null（decideMonsterAction 回退链继续，provisional 告警）。
+        const mobAtkPaths: string[] = []
+        // t124：`[ai pattern]` 的 Action.ai 路径（各难度一致时取；相对 .mob 解析成完整 PVF 路径），懒加载解析
+        const mobAiPaths: string[] = []
+        {
+          let mIdx: Map<number, string> | null = null
+          try {
+            mIdx = await this.catalog.ensureMonsterIndex()
+          } catch {
+            mIdx = null
+          }
+          for (let i = 0; i < room.monsters.length; i++) {
+            const def = mobDefs[i]
+            const mobPath = mIdx?.get(room.monsters[i].monsterId) ?? ''
+            const atkRel = def?.attackInfoPaths?.find((p) => /\.atk$/i.test(p)) ?? ''
+            const full = atkRel && mobPath ? resolveRelativePvfPath(mobPath, atkRel) : ''
+            mobAtkPaths.push(full)
+            if (full) void this.catalog.loadPvfAtk(full)
+            const aiRel = pickMonsterActionAiPath(def?.aiPattern)
+            const aiFull = aiRel && mobPath ? resolveRelativePvfPath(mobPath, aiRel) : ''
+            mobAiPaths.push(aiFull)
+          }
+        }
         const pvfSpots = map?.pvfMonsters ? [...map.pvfMonsters] : []
         const usedSpot = new Set<number>()
-        const spanX = Math.max(180, maxX - minX - 180)
 
         for (let i = 0; i < room.monsters.length; i++) {
           const sp = room.monsters[i]
           const def = mobDefs[i]
-          const isBoss = sp.role >= 4 || (room.x === this.bossX && room.y === this.bossY && i === room.monsters.length - 1)
-          const isChamp = !isBoss && sp.role >= 1
+          // ROOM-02（AI-05）：协议 role 0..3，3=Boss（不再用 role>=4）；3 只在 0:29 的 kindOrRole 出现。
+          // t62（A-01，P0）：撤销「Boss 房最后一只怪 = Boss」自造兜底（无协议/数据证据；t57 A-01）：
+          // isBoss 只由协议 role===3 决定，不再按房间末位推断。
+          const isBoss = sp.role === 3
+          const isChamp = !isBoss && (sp.role === 1 || sp.role === 2)
 
-          // Match exact PVF `[monster]` placement by mobId or boss flag first, then unused PVF slot!
-          let spotIdx = pvfSpots.findIndex((p, idx) => !usedSpot.has(idx) && ((isBoss && p.isBoss) || p.mobId === sp.monsterId))
+          // ROOM-02（AI-04）：按 0:29 的 spawnIndex 匹配 `.map [monster]` 槽位；t49 修正：spawnIndex 是 `.map` 的
+          // 原始行号（无效行也占号），不能当数组下标用（唯一例外 sample/mapsample.map：spawnIndex=[0,1,2,3,5,6]）。
+          let spotIdx = -1
+          const si = sp.spawnIndex >>> 0
+          // 槽位键：真实 `.map` 数据带 spawnIndex（按行号）；旧桩/缺该字段的数据按数组下标（兼容既有集成测试桩）。
+          const spawnOf = (p: (typeof pvfSpots)[number], idx: number): number =>
+            typeof p.spawnIndex === 'number' && Number.isFinite(p.spawnIndex) ? p.spawnIndex >>> 0 : idx
+          const bySpawn = pvfSpots.findIndex((p, idx) => spawnOf(p, idx) === si)
+          if (bySpawn >= 0 && !usedSpot.has(si)) {
+            const p = pvfSpots[bySpawn]
+            const bossSpot = p.isBoss
+            if (p.mobId === sp.monsterId || (isBoss && (bossSpot || room.x === this.bossX && room.y === this.bossY)) || (isChamp && bossSpot === false)) {
+              spotIdx = bySpawn
+            }
+          }
           if (spotIdx < 0) {
-            spotIdx = pvfSpots.findIndex((_, idx) => !usedSpot.has(idx))
+            spotIdx = pvfSpots.findIndex((p, idx) => !usedSpot.has(spawnOf(p, idx)) && ((isBoss && p.isBoss) || p.mobId === sp.monsterId))
+          }
+          if (spotIdx < 0) {
+            spotIdx = pvfSpots.findIndex((p, idx) => !usedSpot.has(spawnOf(p, idx)))
           }
           let mx: number
           let my: number
           if (spotIdx >= 0) {
-            usedSpot.add(spotIdx)
+            usedSpot.add(spawnOf(pvfSpots[spotIdx], spotIdx))
             mx = pvfSpots[spotIdx].x
             my = pvfSpots[spotIdx].y
           } else if (pvfSpots.length > 0) {
@@ -748,30 +1624,85 @@ export class PvfDungeonEngine {
             my = Math.round(minY + ((i * 41) % Math.max(24, maxY - minY)))
           }
 
-          const lv = Math.max(1, sp.level || 1)
-          const diffMul = 1 + this.activeDifficulty * 0.35
-          const roleMul = isBoss ? 3.8 : isChamp ? 1.85 : 1.0
-          const baseHp = Math.round((95 + lv * lv * 7.5 + lv * 38) * diffMul * roleMul)
-          const effLevelScale = playerLevel > lv + 15 ? 1.35 : 1.0
-          const hpMax = Math.max(60, Math.round(baseHp * effLevelScale))
+          // t49：`.map` 出生点原坐标保留（不再 clamp 到 walkRect）：PC 用 .map 行坐标直接放置怪物。
+          // 越出可走矩形仅告警（provisional：.map 坐标是否需裁剪未实证，先不篡改数据）。
+          if (mx < wr.x || mx > wr.x + wr.w || my < wr.y || my > wr.y + wr.h) {
+            this.warnOnce(
+              `t49mobout:${sp.objId}`,
+              `[t49] 怪物 ${sp.monsterId} 出生点 (${mx},${my}) 超出可走矩形 (${wr.x},${wr.y},${wr.w},${wr.h})：保留 .map 原坐标不 clamp（provisional）`,
+            )
+          }
+          const spotDef = spotIdx >= 0 ? pvfSpots[spotIdx] : null
 
+          const lv = Math.max(1, sp.level || 1)
+          const mobCaps: MonsterCaps | null = def
+            ? {
+                moveSpeed: def.moveSpeed,
+                attackDelayMs: def.attackDelayMs,
+                thinkTermMs: def.thinkTermMs,
+                destinationChangeTermMs: def.destinationChangeTermMs,
+                cooltimeMs: def.cooltimeMs,
+                sight: def.sight,
+                vision: def.vision,
+                warlike: def.warlike,
+                keepDistanceWithTarget: def.keepDistanceWithTarget,
+                hitRecovery: def.hitRecovery,
+                weight: def.weight,
+                isRanged: def.isRanged,
+                hpMaxMultiplier: def.hpMaxMultiplier,
+                width: def.width,
+                depth: def.depth,
+                floatingHeight: def.floatingHeight,
+                attackSpeed: def.attackSpeed,
+              }
+            : null
+          // 线 B（§8.1#6）：怪物 HP 数据化（role 3=Boss；回退公式与旧硬编码同源）。
+          // t62（A-01，P0）：HP 与显示/目标/评分同源——computeMonsterMaxHp 只对 role===3 应用 bossMul，
+          // 传入与 isBoss/live.role 相同的判定（isBoss ? 3 : sp.role），不再出现「显示 Boss、血量普通怪」的不自洽。
+          const hpRes = computeMonsterMaxHp(this.versionProfile, lv, this.activeDifficulty, isBoss ? 3 : sp.role, playerLevel, mobCaps)
+          const hpMax = hpRes.maxHp
+          for (const w of hpRes.warnings) this.warnOnce(`mobhp:${w}`, w)
+          // ROOM-02（AI-05）：内部 4 表示已判定 Boss；其它 role 原样保留（0/1/2）。
           const live: LiveMonster = {
             objId: sp.objId,
             monsterId: sp.monsterId,
             level: lv,
             role: isBoss ? 4 : sp.role,
             def,
-            x: Math.max(minX + 48, Math.min(maxX - 20, mx)),
-            y: Math.max(minY, Math.min(maxY, my)),
+            x: mx,
+            y: my,
             z: 0,
             vz: 0,
-            facingLeft: mx >= this.px,
+            vx: 0,
+            knockbackAccel: 0,
+            invulnMs: 0,
+            // t125（t123 PC 实测样本①：玩家在右远处、左侧哥布林待机 → 面向左/背对玩家）：出生朝向 = 背离玩家。
+            //   旧式 `mx >= this.px` 在「玩家在右、怪在左」时给 false → 朝右面向玩家，与 PC 样本相反（t125 更正）。
+            //   之后 stay 保持该朝向（t124）不重算；move / attack 发起时按目标重算为面向玩家（样本②③）。
+            facingLeft: resolveMonsterSpawnFacingLeft(mx, this.px),
             hp: hpMax,
             hpMax,
             state: 'stay',
             stateMs: (i * 170) % 600,
             hitstunMs: 0,
-            aiCooldownMs: 650 + (i % 4) * 260,
+            hurtTicks: 0,
+            downTicksLeft: 0,
+            // t102（t95 §5 A5；用户「怪物攻击频次不对」）：旧 Web 自造初始冷却 `650 + (i%4)*260` 去除 → 默认 0（无初始冷却）；
+            // 经 profile `lineA.monsterCooldown.initialCooldownMs/initialCooldownStaggerMs` 可覆盖（PC 字段/时机未定位 [待证]）。
+            aiCooldownMs:
+              (this.profile.lineA.monsterCooldown?.initialCooldownMs ?? 0) +
+              (i % 4) * (this.profile.lineA.monsterCooldown?.initialCooldownStaggerMs ?? 0),
+            attackIndex: 0,
+            attackActionIndex: 0,
+            lastAttackActionIndex: -1,
+            // t124：多技能独立冷却初值 = 与 aiCooldownMs 同一 profile 初值（默认 0，不另造延迟）
+            skillCooldownsMs: new Array(def?.cooltimeMs?.length ?? 0).fill(
+              (this.profile.lineA.monsterCooldown?.initialCooldownMs ?? 0) +
+                (i % 4) * (this.profile.lineA.monsterCooldown?.initialCooldownStaggerMs ?? 0),
+            ),
+            actionAiPath: mobAiPaths[i] ?? '',
+            actionAiProgram: null,
+            actionAiTried: false,
             attackDidHit: false,
             deadSent: false,
             fadeMs: 500,
@@ -780,14 +1711,96 @@ export class PvfDungeonEngine {
             electroMs: 0,
             electroBonusDmg: 0,
             grabbedByPlayer: false,
+            fixed: spotDef?.isFixed === true || (spotDef?.tags ?? []).includes('fixed'),
+            attackAtkPath: mobAtkPaths[i] ?? '',
+            aiThinkMs: 0,
+            aiDestMs: 0,
+            aiChasing: false,
+            aiDestX: mx,
+            aiDestY: my,
           }
           this.monsters.push(live)
+          // t137：怪物出现 → .mob [appear sound]（若存在；provisional 时机=出生时刻）
+          if (def?.appearSound) void this.audio.playSfxTag(def.appearSound)
           if (isBoss) this.targetMonster = live
         }
         if (!this.targetMonster && this.monsters.length > 0) {
           this.targetMonster = this.monsters[0]
         }
       }
+      // ROOM-02：首访完成即写入本房间快照（重访时直接恢复）。
+      this.roomStates.set(rKey, {
+        map: this.roomMap,
+        mapId: room.mapId,
+        monsters: this.monsters,
+        breakables: this.breakables,
+        drops: this.drops,
+        cleared: this.clearedRooms.has(rKey),
+        targetMonster: this.targetMonster,
+      })
+    } finally {
+      this.roomLoading = false
+      this.client.sendFinishLoading()
+    }
+  }
+
+  /**
+   * D1/ROOM-02：0:29 重访精简包（8 字节 mode=0）。恢复该坐标自己的本地快照（已死怪/已破坏物/掉落），
+   * 只更新坐标、进入位置与相机；绝不调用 loadDungeonRoomMap(0)。
+   */
+  onDungeonRoomRevisit(room: { x: number; y: number; hellDifficulty: number }): void {
+    const dx = this.prevRoomX >= 0 ? room.x - this.prevRoomX : 0
+    const dy = this.prevRoomY >= 0 ? room.y - this.prevRoomY : 0
+    this.prevRoomX = room.x
+    this.prevRoomY = room.y
+    this.roomX = room.x
+    this.roomY = room.y
+    const rKey = `${room.x},${room.y}`
+    this.visitedRooms.add(rKey)
+    this.roomLoading = true
+    this.roomDoorCooldownTicks = 45
+    this.doorRetryBlocked = false
+    // t103：重访换房同样取消拾取动作 overlay。
+    this.pPickupAnimActive = false
+    this.pPickupAnimMs = 0
+    this.pPickupAnimTotalMs = 0
+
+    try {
+      const snap = this.roomStates.get(rKey)
+      if (snap) {
+        // 保留本地房间状态：恢复该房间自己的地图/怪物/破坏物/掉落（已死/已破坏不复活）。
+        this.roomMap = snap.map
+        this.monsters = snap.monsters
+        this.breakables = snap.breakables
+        this.drops = snap.drops
+        this.pendingPickupObjIds = []
+        this.targetMonster = snap.targetMonster
+        if (snap.cleared || this.monsters.length === 0) this.clearedRooms.add(rKey)
+        this.mapLoadError = null
+      } else {
+        // 防守分支：快照缺失（理论不出现）→ 记录 warning；有记录的正确 mapId 时懒加载（不是 0），否则保留当前地图不卡死。
+        console.warn(`[room] 重访房间 (${room.x},${room.y}) 无本地快照：保留当前地图，不调用 loadDungeonRoomMap(0)`)
+        const mapId = this.mapIdByCoord.get(rKey)
+        if (!this.roomMap && mapId !== undefined) {
+          void this.catalog.loadDungeonRoomMap(mapId).then((m) => {
+            if (this.roomX === room.x && this.roomY === room.y) {
+              this.roomMap = m
+              this.mapLoadError = m ? null : { mapId }
+            }
+          })
+        }
+      }
+      // 清空上一房间瞬态（不属于房间持久状态）。
+      this.projectiles = []
+      this.beams = []
+      this.aniVfxs = []
+      this.dmgTexts = []
+      this.activeAction = null
+      this.recoilVx = 0
+      this.pz = 0
+      this.pvz = 0
+      // 按当前房间地图重算进入位置与朝向（roomMap 为被重访房间自己的地图）。
+      this.placePlayerAtRoomEntry(this.roomMap, dx, dy)
     } finally {
       this.roomLoading = false
       this.client.sendFinishLoading()
@@ -835,31 +1848,132 @@ export class PvfDungeonEngine {
     }
   }
 
-  onItemPickedUpPacket(objId: number, isGold: boolean, goldAmount: number): void {
+  /**
+   * t103（t96 §2.1）：0:39 拾取成功通知。actorId/selfActorId/selfRig 为可选尾部参数（旧 3 参调用保持兼容）：
+   *  - actorId===selfActorId 且 selfRig 有 `.chr [getitem motion]` → GetItem.ani（`pickupAnimTotalMs` 150/200）→ 播放一次非循环拾取动作 overlay；
+   *  - 其他 actor（队友拾取，0:39 广播）→ 不播放（只做本地掉落移除/飘字）；自机缺动作 → warnOnce 退化不播（不抛错）。
+   * 掉落移除与飘字（t98）对所有 actor 保持原语义：0:39 是服务端入包成功的权威。
+   */
+  onItemPickedUpPacket(
+    objId: number,
+    isGold: boolean,
+    goldAmount: number,
+    actorId?: number,
+    selfActorId?: number,
+    selfRig?: PaperdollRig | null,
+  ): void {
+    // t98：0:39 拾取成功（服务端入包成功才发）→ 成功到达即把本次请求移出在途队列（失败回包不会走到 0:39）。
+    const pendingIdx = this.pendingPickupObjIds.indexOf(objId)
+    if (pendingIdx >= 0) this.pendingPickupObjIds.splice(pendingIdx, 1)
     const idx = this.drops.findIndex((d) => d.objId === objId)
+    // t147：拾取成功后音效判断用（splice 前取；金币 = isGold 或 itemId===0）
+    const pickedItemId = idx >= 0 ? this.drops[idx].itemId : undefined
     if (idx >= 0) {
       const d = this.drops[idx]
       this.drops.splice(idx, 1)
       if (isGold || d.itemId === 0) {
+        // t121（t109 HINT-GAIN-01/02）：金币飘字用语义 kind='gold'（不再借 crit 通道决定样式；crit 字段保留兼容旧测试/读码）。
         this.dmgTexts.push({
           x: d.x,
           y: d.y - 24,
           text: `+${(goldAmount || d.count).toLocaleString()} 金币`,
           crit: true,
+          kind: 'gold',
           lifeMs: 950,
         })
       } else {
         const det = this.tooltipEngine.peekItem(d.itemId)
+        // t121：获得物品用语义 kind='item'（不再借 isHeal 通道；isHeal 字段保留兼容 t62 等旧测试的 filter）。
         this.dmgTexts.push({
           x: d.x,
           y: d.y - 28,
           text: `获得 [${det?.name ?? '#' + d.itemId}]`,
           crit: false,
           isHeal: true,
+          kind: 'item',
           lifeMs: 1100,
         })
       }
     }
+    // t103：仅自机播放拾取动作（GetItem.ani，非循环；A12 无 pickup 命名动作——动作来自 `.chr [getitem motion]`）。
+    if (actorId !== undefined && selfActorId !== undefined && actorId === selfActorId) {
+      // t147：自机拾取成功音（0:39 成功包到达才播；发送 1:46 时不播，避免失败也响）。
+      // [推断/中] 非金币 → ITEM_PICK；金币 → GOLD_DROP1 / GOLD_DROP2 随机（名称是「drop」但按任务书用于拾取，[待证]）；
+      // 二选一而非叠加（避免双音）。队友拾取不播。
+      const goldPick = isGold || pickedItemId === 0
+      this.playSfxSafe(goldPick ? (Math.random() < 0.5 ? 'GOLD_DROP1' : 'GOLD_DROP2') : 'ITEM_PICK')
+      const total = selfRig?.pickupAnimTotalMs ?? 0
+      if (selfRig?.pickupAniPath && total > 0) {
+        this.pPickupAnimActive = true
+        this.pPickupAnimMs = 0
+        this.pPickupAnimTotalMs = total
+      } else {
+        this.warnOnce(
+          `pickup.getitem.missing.${selfRig?.job ?? 'none'}`,
+          `[t103] 自机 job=${selfRig?.job ?? '?'} 无 [getitem motion] / GetItem.ani 不可用 → 拾取动作退化（不播放；掉落移除/飘字照常；t96 §2.1）`,
+        )
+      }
+    }
+  }
+
+  /**
+   * t98（GAP-PICK-02）：记录一次 1:46 GET_ITEM 请求（FIFO）。由点击拾取（main.ts dg:pickup）、金币 44px 自动、X 键 54px 三处调用。
+   */
+  notePickupRequest(objId: number): void {
+    this.pendingPickupObjIds.push(objId)
+  }
+
+  /**
+   * t103（t96 §2.1）：拾取动作 overlay 计时推进（由 stepDungeon 开头每 tick 调用；纯表现层，不改 pMotion/输入/移动/攻击）。
+   * 非循环：`pPickupAnimMs` 从 0 累加到 `pPickupAnimTotalMs`（=GetItem.ani totalMs：150/200），到达即结束并回原状态。
+   */
+  tickPickupAnim(dtMs: number): void {
+    if (!this.pPickupAnimActive) return
+    this.pPickupAnimMs += dtMs
+    if (this.pPickupAnimMs >= this.pPickupAnimTotalMs) {
+      this.pPickupAnimActive = false
+      this.pPickupAnimMs = 0
+      this.pPickupAnimTotalMs = 0
+    }
+  }
+
+  /**
+   * t98（GAP-PICK-02）：1:46 失败回包 → 复位对应掉落的 pickedSent=false（可再次拾取；服务端失败保留地面掉落）。
+   * 传 objId 则精准复位该对象；不传则取在途队列队首（最近一次尚未成功的请求，FIFO）。已被 0:39 成功移除/换房清空的
+   * 对象不在 drops 中 → 跳过。返回是否实际复位了某个掉落的 pickedSent。
+   */
+  resetPickup(objId?: number): boolean {
+    while (this.pendingPickupObjIds.length > 0) {
+      let id: number | undefined
+      if (objId !== undefined) {
+        const i = this.pendingPickupObjIds.indexOf(objId)
+        if (i < 0) return false
+        this.pendingPickupObjIds.splice(i, 1)
+        id = objId
+      } else {
+        id = this.pendingPickupObjIds.shift() as number
+      }
+      const d = this.drops.find((x) => x.objId === id)
+      if (!d) continue // 已不在本房间地面（成功/换房清空）→ 跳过，继续取下一个
+      if (d.pickedSent) {
+        d.pickedSent = false
+        return true
+      }
+      return false // 该 drop 本来就未标记发送 → 不再继续跳过后续请求
+    }
+    return false
+  }
+
+  /**
+   * t98（GAP-PORTAL-04）：1:48 MOVE_MAP 失败回包 → 清理换房失败后的本地等待状态。
+   * `checkOpenDoorPortal` 发送前已设 roomDoorCooldownTicks=60；失败时归 0，但设置 `doorRetryBlocked=true`，
+   * 须先离开门触发区才允许再次发送（否则玩家站在门口每 tick 重发 1:48 → 每 tick 弹一次「无法换房」toast）。
+   * a12Client.pendingRpcs 的 48 已在 1:48 回包 dispatch（a12Client.ts:810 clearRpcPending）清除，无需再清。
+   * roomLoading 只用于换房成功后的 0:29 加载阶段（失败不会进入），保持不动。
+   */
+  onMoveMapFailed(): void {
+    this.roomDoorCooldownTicks = 0
+    this.doorRetryBlocked = true
   }
 
   onBossDiedRankReq(): void {
@@ -908,7 +2022,7 @@ export class PvfDungeonEngine {
     this.pAlive = alive
     if (alive) {
       pctx.onModifyHpMp(pctx.hpMax, pctx.mpMax)
-      this.invulnMs = 2000
+      this.invulnMs = this.profile.lineA.invuln.onCharacterLiveMs
     }
   }
 
@@ -920,24 +2034,35 @@ export class PvfDungeonEngine {
     return n
   }
 
+  /**
+   * t139（CF-25）：连击杀伤率（PC 实测样本：0 击 → 0%、3 击 → 100%；其它连击数回退旧 web 公式，provisional）。
+   * 旧实现 `Math.min(99, …)` 使 100% 永不可达 → 上限改 min(100)。
+   */
   private getTechHitRatePct(): number {
-    if (this.totalHitsDealt <= 0) return 0
-    return Math.min(99, Math.round((this.bonusTechHits * 100) / Math.max(1, this.totalHitsDealt)))
+    return resolveComboKillRatePct({
+      comboCount: this.comboCount,
+      totalHitsDealt: this.totalHitsDealt,
+      bonusTechHits: this.bonusTechHits,
+    }).pct
   }
 
   /** Live in-dungeon score rank index (0=SSS .. 8=F) matching bottom-right `评分` in native screenshots. */
   private getLiveRankIdx(): number {
-    if (this.totalHitsDealt === 0 && this.killCount === 0) return 8 // F
-    const score = this.killCount * 360 + this.maxCombo * 165 + this.getTechHitRatePct() * 36 - this.hitTakenCount * 110
-    if (score >= 6200) return 0 // SSS
-    if (score >= 4600) return 1 // SS
-    if (score >= 3400) return 2 // S
-    if (score >= 2400) return 3 // A
-    if (score >= 1600) return 4 // B
-    if (score >= 1000) return 5 // C
-    if (score >= 550) return 6  // D
-    if (score >= 220) return 7  // E
-    return 8                    // F
+    const res = resolveLiveRankIdx({
+      comboCount: this.comboCount,
+      totalHitsDealt: this.totalHitsDealt,
+      bonusTechHits: this.bonusTechHits,
+      killCount: this.killCount,
+      maxCombo: this.maxCombo,
+      hitTakenCount: this.hitTakenCount,
+    })
+    if (res.source === 'legacy-fallback' && res.pct > 0) {
+      this.warnOnce(
+        't139:combo-killrate-fallback',
+        `[t139] 连击杀伤率/评分：连击数 ${this.comboCount} 不在 PC 实测样本（0/3 击）内 → 回退旧 web 公式（provisional，公式/阈值 [待证]；docs/verify/t139-impact-batch1.md §遗留）`,
+      )
+    }
+    return res.idx
   }
 
   private getLearnedSkillLevel(skillId: number, pctx: DungeonPlayerContext): number {
@@ -961,7 +2086,11 @@ export class PvfDungeonEngine {
   // Fixed 60Hz Dungeon Logic Step
   // ============================================================================
   stepDungeon(dtMs: number, snap: FrameInputSnapshot, pctx: DungeonPlayerContext): void {
+    // t139（CF-27）：每 tick 清空命中火花限流集合（每怪每 tick 最多 1 个默认命中火花）。
+    this.hitFxTickMobs.clear()
     if (this.titleBannerMs > 0) this.titleBannerMs = Math.max(0, this.titleBannerMs - dtMs)
+    // t103（t96 §2.1）：自机拾取动作 overlay 计时（表现层；不改 pMotion/输入/移动/攻击；播完自动回原状态）。
+    this.tickPickupAnim(dtMs)
     if (this.roomDoorCooldownTicks > 0) this.roomDoorCooldownTicks--
     if (this.invulnMs > 0) this.invulnMs = Math.max(0, this.invulnMs - dtMs)
     if (this.skillCalloutMs > 0) this.skillCalloutMs = Math.max(0, this.skillCalloutMs - dtMs)
@@ -1012,8 +2141,24 @@ export class PvfDungeonEngine {
 
     // Advance PVF .ani VFX, Laser Beams, Projectiles & Floating Damage Numbers
     for (let i = this.aniVfxs.length - 1; i >= 0; i--) {
-      this.aniVfxs[i].elapsedMs += dtMs
-      if (this.aniVfxs[i].elapsedMs >= this.aniVfxs[i].maxLifeMs) this.aniVfxs.splice(i, 1)
+      const vfx = this.aniVfxs[i]
+      vfx.elapsedMs += dtMs
+      // t137：`.ani` 帧 sound（tag 0x10 PLAY_SOUND → AniFrameDef.sound）逐帧触发：
+      // 进入「带 sound 的帧」时播一次；同一帧停留多 tick 不重复（每个 ani 记上次已触发帧键 `frameIdx:sound`）。
+      // [待证] 帧内精确触发时刻（帧起点/延迟）未动态实测；动画未缓存时跳过（下 tick 缓存后可从当前帧起播）。
+      if (!vfx.soundKeys) vfx.soundKeys = {}
+      for (const aniPath of vfx.anis) {
+        const ani = this.res.getCachedAni(aniPath)
+        if (!ani) continue
+        const sampled = sampleAniFrame(ani, vfx.elapsedMs)
+        const snd = sampled?.frame.sound
+        if (!sampled || !snd) continue
+        const key = `${sampled.frameIdx}:${snd}`
+        if (vfx.soundKeys[aniPath] === key) continue
+        vfx.soundKeys[aniPath] = key
+        void this.audio.playSfxTag(snd)
+      }
+      if (vfx.elapsedMs >= vfx.maxLifeMs) this.aniVfxs.splice(i, 1)
     }
     for (let i = this.beams.length - 1; i >= 0; i--) {
       this.beams[i].elapsedMs += dtMs
@@ -1038,11 +2183,14 @@ export class PvfDungeonEngine {
     for (const d of this.drops) {
       if (d.z > 0 || d.vz !== 0) {
         d.z += d.vz
-        d.vz -= 0.55
+        // 掉落物重力：profile lineA.droppedItemGravityPxPerSecSq（provisional：旧 0.55 px/tick² ×60²=1980 px/s²），
+        // 以 px/s² × dtSec / tickHz 换算回 px/tick²（dtSec≈1/60 时等价 0.55）；d.z/d.vz 仍为 px/tick 单位（掉落物数据化归 t20）。
+        d.vz -= (this.profile.lineA.droppedItemGravityPxPerSecSq.value * (dtMs / 1000)) / this.profile.tickHz
         if (d.z <= 0) { d.z = 0; d.vz = 0 }
       }
       if (!d.pickedSent && d.itemId === 0 && this.pAlive && Math.hypot(d.x - this.px, d.y - this.py) <= 44) {
         d.pickedSent = true
+        this.notePickupRequest(d.objId)
         this.client.sendGetItem(d.objId, d.x, d.y)
       }
     }
@@ -1066,10 +2214,55 @@ export class PvfDungeonEngine {
 
     if (this.roomLoading || !this.roomMap) return
 
+    // t49：玩家 .chr 尺寸（[width] 40/10 → halfW 20/halfH 5）；job 元数据由 pvfCatalog.jobs 提供（.chr 解析）。
+    {
+      const jm = this.catalog.jobs.get(pctx.selfJob)
+      this.pChrDims = jm ? { width: jm.width, depth: jm.depth } : null
+    }
+
     if (!this.pAlive) {
       if (snap.justPressedCodes.has('KeyC') && pctx.coins > 0) {
         this.client.sendUseCoin(pctx.selfActorId)
       }
+      return
+    }
+
+    // t49：玩家受击硬直（provisional：硬直时长取 computeHitReaction 的 delay、击退初速取 hit.knockbackDefault，
+    // 减速度 -1000×speed/delay 的整数截断；PC 端玩家受击公式未定位）。硬直期间不响应技能/普攻/移动/跳跃/道具，
+    // 仅推进击退位移（integrateKnockbackVx 线性减速 + moveWithinRoom 边界钳制）、怪物 AI 与相机。
+    if (this.pHitstunMs > 0) {
+      const hurtDtSec = dtMs / 1000
+      this.pHitstunMs = Math.max(0, this.pHitstunMs - dtMs)
+      // 受击硬直期间仍走垂直物理（半隐式 Euler，与正常跳跃同一公式），避免腾空被击后卡在空中。
+      if (this.pz > 0 || this.pvz !== 0) {
+        this.pvz -= this.profile.physics.gravity * hurtDtSec
+        this.pz += this.pvz * hurtDtSec
+        if (this.pz <= 0) {
+          this.pz = 0
+          this.pvz = 0
+          this.pDashJump = false
+        }
+      }
+      if (this.pHurtVx !== 0) {
+        this.moveWithinRoom(this.pHurtVx * hurtDtSec, 0)
+        const kst = integrateKnockbackVx(this.pHurtVx, this.pHurtAccel, hurtDtSec)
+        this.pHurtVx = kst.vx
+        if (kst.done) {
+          this.pHurtVx = 0
+          this.pHurtAccel = 0
+        }
+      }
+      if (this.pHitstunMs <= 0) {
+        this.pHurtVx = 0
+        this.pHurtAccel = 0
+        // 硬直结束回到待机（若期间被击倒/死亡由 !pAlive 分支处理）；t66/A-11：down 动作同样在硬直结束回 stay
+        if (this.pMotion === 'damage1' || this.pMotion === 'damage2' || this.pMotion === 'down') {
+          this.pMotion = 'stay'
+          this.pMotionMs = 0
+        }
+      }
+      this.stepMonsters(dtMs, pctx)
+      this.updateCamera()
       return
     }
 
@@ -1081,38 +2274,54 @@ export class PvfDungeonEngine {
     }
 
     // Consumable Quickslots 1..6 (Digit1..Digit6 -> bag slots 3..8, active during fighting)
+    // t62（B-06，P0）：1:47 是成功权威（t8 §2.2：收成功后客户端才执行 PVF 效果）——按下只发送请求，
+    // **不**在本地预加 HP/MP、不预飘字（失败无需回滚/不会白回血）；恢复在 main.ts 的 onStackableUsed
+    // 收到 1:47 成功 ack 后由 applyStackableAck 应用（PVF stackable 数值；缺失显式回退 35% 并告警）。
     if (this.clearPhase === 'fighting') {
       for (let i = 0; i < 6; i++) {
         if (snap.justPressedCodes.has(`Digit${i + 1}`)) {
           const bSlot = 3 + i
-          if (pctx.bagItems.has(bSlot)) {
+          const cell = pctx.bagItems.get(bSlot)
+          if (cell) {
+            // t62（E-13）：发送前预热 PVF stackable 使用效果（t61 catalog.loadStackable），使 1:47 成功 ack 到达时数值就绪；
+            // 未就绪时 ack 端走显式回退 35% + 告警。测试桩可能未提供该方法 → 防御性调用（不影响发送）。
+            const stk = this.catalog as unknown as { loadStackable?: (itemId: number) => Promise<unknown> }
+            if (typeof stk.loadStackable === 'function' && cell.itemId > 0) void stk.loadStackable(cell.itemId)
             this.client.sendUseStackable(bSlot, 0)
-            const healHp = Math.round(pctx.hpMax * 0.35)
-            const healMp = Math.round(pctx.mpMax * 0.35)
-            pctx.onModifyHpMp(Math.min(pctx.hpMax, pctx.hpCur + healHp), Math.min(pctx.mpMax, pctx.mpCur + healMp))
-            this.dmgTexts.push({ x: this.px, y: this.py - 88, text: `+${healHp} HP`, crit: false, isHeal: true, lifeMs: 850 })
           }
         }
       }
     }
 
     // Jump physics (C key) & Backstep (↓ + C if #169 learned)
+    // 线 A：单位统一 px/s（pvz 起跳初速 = [jump power] 430 provisional；重力 = profile.physics.gravity=1500
+    // px/s²，半隐式 Euler：vz -= g*dt; z += vz*dt，与 core/sim 同序；积分次序待 t4 校准）。
+    const prof = this.profile
+    const dtSec = dtMs / 1000
     if (snap.justPressedCodes.has('KeyC') && this.pz === 0 && !this.activeAction) {
       if ((snap.mask & INPUT.DOWN) !== 0 && this.getLearnedSkillLevel(169, pctx) > 0) {
         const dir = this.pFacingLeft ? -1 : 1
-        this.recoilVx = -dir * 4.4
-        this.pvz = 4.2
+        // 后跳（技能 #169）：provisional 旧值（recoilVx 仍按 px/tick 由技能区消费；pvz 为 px/s）
+        this.recoilVx = -dir * prof.lineA.backstep.recoilVxPerTick
+        this.pvz = prof.lineA.backstep.vzPerTick * prof.tickHz
         this.pMotion = 'jump'
       } else {
-        this.pvz = 8.4
+        const jp = pctx.selfJumpPower
+        // t137：玩家跳跃（C 键起跳）→ 职业 jump 标签（SM_JUMP / FT_JUMP / GN_JUMP / WZ_JUMP / PR_JUMP / FG_JUMP / MF_JUMP；
+        // 暗夜使者无 TF_JUMP 标签 → 不播）。[待证] 精确触发帧（起跳瞬间）未动态实测。
+        this.playPlayerSfx(pctx.selfJob, 'jump')
+        this.pvz = prof.physics.jumpVzFromPvf && jp && jp > 0 ? jp : prof.lineA.jumpVzFallbackPxPerSec.value
+        // 冲刺跳：起跳瞬间按住 DASH（或处于 dash 状态）→ 空中 X=dashJumpX、Y=0（t1 §3.2）
+        this.pDashJump = this.pDashing || (snap.mask & INPUT.DASH) !== 0
       }
     }
     if (this.pz > 0 || this.pvz !== 0) {
-      this.pz += this.pvz
-      this.pvz -= 0.46
+      this.pvz -= prof.physics.gravity * dtSec
+      this.pz += this.pvz * dtSec
       if (this.pz <= 0) {
         this.pz = 0
         this.pvz = 0
+        this.pDashJump = false
       }
     }
 
@@ -1152,10 +2361,12 @@ export class PvfDungeonEngine {
       const nearDrop = this.pz === 0 && !this.activeAction ? this.findNearestItemDrop(54) : null
       if (nearDrop) {
         nearDrop.pickedSent = true
+        this.notePickupRequest(nearDrop.objId)
         this.client.sendGetItem(nearDrop.objId, nearDrop.x, nearDrop.y)
       } else if (
         !this.activeAction ||
-        (this.activeAction.kind === 'normal_shot' && this.activeAction.phaseMs >= 165)
+        (this.activeAction.kind === 'normal_shot' &&
+          this.activeAction.phaseMs >= (this.profile.lineA.playerCombo?.reattackThresholdMs ?? PLAYER_COMBO_REATTACK_THRESHOLD_MS))
       ) {
         this.performNormalAttack(pctx)
       }
@@ -1164,6 +2375,17 @@ export class PvfDungeonEngine {
     // Step Active Multi-Phase Skill / Hold-to-Charge / Spray / Grab Action
     if (this.activeAction) {
       this.stepActiveSkillAction(dtMs, snap, pctx)
+    }
+
+    // t49：空中跳跃普攻动作（jumpAttack）按攻速缩放时钟推进（墙钟 remainMs 递减）；落地即结束。
+    if (this.jumpAttack) {
+      if (this.pz <= 0) {
+        this.jumpAttack = null
+      } else {
+        // t52（BF-R1-02）：jumpAttack.remainMs 与 pMotionMs 同一缩放时钟（原 dtMs 墙钟 → 850 攻速剑士 300ms 清空，应 353ms）。
+        this.jumpAttack.remainMs -= scaledStepMs(dtMs, this.jumpAttack.actionScale)
+        if (this.jumpAttack.remainMs <= 0) this.jumpAttack = null
+      }
     }
 
     // Player 2.5D movement (allowed when idle, mid-air, OR walking with Flame Pillar `#36`!)
@@ -1186,20 +2408,42 @@ export class PvfDungeonEngine {
       }
       const isDash = !actionWalk && (mask & INPUT.DASH) !== 0
       this.pDashing = isDash
-      const spd = Math.max(0.9, Math.min(1.5, pctx.selfMoveSpeed / 85)) * (actionWalk ? 0.78 : 1.0)
-      const vx = (isDash ? 4.3 : 2.5) * spd * dx
-      const vy = (isDash ? 2.5 : 1.65) * spd * dy
-      this.moveWithinRoom(vx, vy)
+      // 线 A（MOVE-01..06）：PC 表（walk 143/119/114/95、dash 286/238/136/114、斜向按轴取表）来自 profile；
+      // 两段缩放 = 层 A getMoveSpeedRate(axis)（25 槽默认空→1.0，不 clamp）× 层 B 属性千分比 s=attr*0.001
+      // （attr 来自 0:2 属性包原值 850 → 0.85；未收到 true 前不启用倍率；/85 与旧 clamp 作废）。
+      const attrScale = moveAttrScale(pctx.selfMoveSpeed, prof.movement.speedRateScale) * (actionWalk ? prof.lineA.actionWalkSpeedFactor : 1.0)
+      const rate0 = getMoveSpeedRate(null, 0)
+      const rate1 = getMoveSpeedRate(null, 1)
+      const mode = this.pz > 0 ? (this.pDashJump ? 'dashJump' : 'air') : isDash ? 'dash' : 'walk'
+      const vel = computeMoveVelocity(prof, { dx, dy, mode }, rate0, rate1, attrScale)
+      // px/s → px/tick（60Hz：moveWithinRoom 仍按每步位移）
+      this.moveWithinRoom(vel.vx * dtSec, vel.vy * dtSec)
       if (!this.activeAction) {
-        this.pMotion = this.pz > 0 ? 'jump' : isDash ? 'dash' : 'move'
-        this.pMotionMs += dtMs
+        if (this.jumpAttack && this.pz > 0) {
+          // 空中跳跃普攻：保持 jumpattack 动作，动作时钟按攻速缩放（帧采样时钟同步）
+          this.pMotion = 'jumpattack'
+          this.pMotionMs += scaledStepMs(dtMs, this.jumpAttack.actionScale)
+        } else {
+          this.pMotion = this.pz > 0 ? 'jump' : isDash ? 'dash' : 'move'
+          this.pMotionMs += dtMs
+        }
       }
     } else {
       this.pDashing = false
       if (!this.activeAction) {
-        this.pMotion = this.pz > 0 ? 'jump' : 'stay'
-        this.pMotionMs += dtMs
+        if (this.jumpAttack && this.pz > 0) {
+          this.pMotion = 'jumpattack'
+          this.pMotionMs += scaledStepMs(dtMs, this.jumpAttack.actionScale)
+        } else {
+          this.pMotion = this.pz > 0 ? 'jump' : 'stay'
+          this.pMotionMs += dtMs
+        }
       }
+    }
+
+    // t49：跳跃普攻帧级判定（pMotionMs 已在移动段按攻速缩放推进；.ani 0x0F 帧框 + sampleFrameBoxes）。
+    if (this.jumpAttack && this.jumpAttack.melee && this.pz > 0) {
+      this.stepMeleeFrameHitFor(this.jumpAttack.melee, 'jumpattack', this.pMotionMs, pctx)
     }
 
     // Step Monster AI & Physics
@@ -1217,6 +2461,29 @@ export class PvfDungeonEngine {
     }
 
     this.updateCamera()
+  }
+
+  /** 怪物受击水平位移 + 撞房间 X 边界时按 X 轴水平反弹 trunc(vx×-0.2)（线 A，t1 §7，provisional 触发条件）。 */
+  private moveMonsterX(m: LiveMonster, dx: number): void {
+    const wr = this.roomMap?.walkRects[0]
+    const rMinX = wr ? wr.x + 18 : 24
+    const rMaxX = wr ? wr.x + wr.w - 18 : (this.roomMap?.width ?? 896) - 24
+    const nx = m.x + dx
+    if (nx < rMinX) {
+      m.x = rMinX
+      if (m.vx < 0) {
+        m.vx = bounceHorizontal(m.vx, this.profile.hit.bounceFactor)
+        m.knockbackAccel = -m.knockbackAccel
+      }
+    } else if (nx > rMaxX) {
+      m.x = rMaxX
+      if (m.vx > 0) {
+        m.vx = bounceHorizontal(m.vx, this.profile.hit.bounceFactor)
+        m.knockbackAccel = -m.knockbackAccel
+      }
+    } else {
+      m.x = nx
+    }
   }
 
   private moveWithinRoom(vx: number, vy: number): void {
@@ -1302,10 +2569,93 @@ export class PvfDungeonEngine {
     }
   }
 
+  /** t49：取玩家 rig body 层某动作的 `.ani`（未就绪/未缓存 → undefined，并触发异步载入与动作预热）。 */
+  private playerMotionAni(pctx: DungeonPlayerContext, motion: string): AniDef | undefined {
+    const rig = pctx.selfRig
+    if (!rig) return undefined
+    const bodyLayer = rig.layers.find((l) => l.partType === 'body') ?? rig.layers[0]
+    if (!bodyLayer) return undefined
+    const stem = motion.toLowerCase().replace(/\.ani$/i, '')
+    const aniPath = bodyLayer.anis[stem] ?? `${bodyLayer.layerDir}/${stem}.ani`
+    const cached = this.res.getCachedAni(aniPath)
+    if (!cached && !this.pendingAniReads.has(aniPath)) {
+      this.pendingAniReads.add(aniPath)
+      void this.res.readAnis([aniPath]).then(() => this.pendingAniReads.delete(aniPath)).catch(() => this.pendingAniReads.delete(aniPath))
+    }
+    return cached
+  }
+
+  /** t49：普攻/冲刺/跳跃动作时长（`.ani` 基时长 ÷ attack speed scale；未就绪回退旧值并告警去重）。 */
+  /**
+   * t138：表现表某段动作的真实时长（`.ani` 已缓存 → 非哨兵帧累计；未缓存 → 表内同值 fallbackMs）。
+   * 供枪手技能 maxHoldMs 数据化时回退与测试断言使用（不改变判定/伤害）。
+   */
+  private skillPresentationDurationMs(pres: SkillPresentationEntry | undefined, seg: number): number | undefined {
+    if (!pres) return undefined
+    const ani = this.res.getCachedAni(pres.motionAnis[seg])
+    const dur = aniActionDurationMs(ani)
+    if (dur && dur.durationMs > 0) return dur.durationMs
+    const fb = pres.fallbackMs[seg]
+    return fb && fb > 0 ? fb : undefined
+  }
+
+  private basicAttackTiming(pctx: DungeonPlayerContext, motion: string, isGunner: boolean) {
+    const ani = this.playerMotionAni(pctx, motion)
+    const timing = resolveBasicAttackTiming({
+      motion,
+      ani,
+      attackSpeed: pctx.selfAttackSpeed,
+      weaponKey: pctx.selfRig?.weaponKey,
+      isGunner,
+    })
+    for (const w of timing.warnings) this.warnOnce(`t49:${w}`, w)
+    return timing
+  }
+
+  /** t49：冲刺/跳跃普攻 `.atk` 路径（character/<class>/attackinfo/<motion>.atk；AT 版走 atattackinfo）。 */
+  private motionAttackAtkPath(pctx: DungeonPlayerContext, motion: 'dashattack' | 'jumpattack', isGunner: boolean): string {
+    const ld = pctx.selfRig?.layers.find((l) => l.partType === 'body')?.layerDir ?? ''
+    const JOB_INFO_DIR: Record<number, string> = {
+      0: 'character/swordman/attackinfo',
+      2: 'character/gunner/attackinfo',
+      5: 'character/gunner/atattackinfo',
+    }
+    let dir = JOB_INFO_DIR[pctx.selfJob] ?? ''
+    if (/\/atanimation$/i.test(ld)) dir = ld.replace(/atanimation$/i, 'atattackinfo')
+    else if (/\/animation$/i.test(ld)) dir = ld.replace(/animation$/i, 'attackinfo')
+    if (!dir && isGunner) dir = 'character/gunner/attackinfo'
+    return dir ? `${dir}/${motion}.atk` : ''
+  }
+
+  /** t49：冲刺/跳跃普攻命中断言（`.atk` 就绪 → PVF；未就绪 → 显式回退并告警去重）。 */
+  private motionAttackHit(pctx: DungeonPlayerContext, motion: 'dashattack' | 'jumpattack', isGunner: boolean) {
+    const atkPath = this.motionAttackAtkPath(pctx, motion, isGunner)
+    const atk = atkPath ? this.catalog.peekPvfAtk(atkPath) : null
+    const hit = resolveMotionAttackHit({ motion, isGunner, atkPath, atk })
+    for (const w of hit.warnings) this.warnOnce(`t49:${w}`, w)
+    return hit
+  }
+
   private performNormalAttack(pctx: DungeonPlayerContext): void {
     const isGunner = pctx.selfJob === 2 || pctx.selfJob === 5
     const dir: 1 | -1 = this.pFacingLeft ? -1 : 1
-    const baseAtk = Math.max(pctx.physAtk, pctx.magAtk, 45 + pctx.selfLevel * 18)
+    // t137：普攻挥砍起手 → 职业 attack 标签（R_SM_ATK / R_WZ_ATK / R_FT_ATK；圣职者按连段 R_PR_ATK_01..03；
+    // 枪手/女枪手/暗夜使者/男格斗无 R_XX_ATK 标签 → 不播）。[待证] 挥砍音精确起手帧未动态实测（t132 §7），
+    // 此处挂「普攻动作创建」入口。comboStep 在此函数内于地面连段处递增，故预告段= (comboStep%3)+1。
+    const nextComboStep = (this.comboStep % 3) + 1
+    const playedClassSwing = this.playPlayerSfx(pctx.selfJob, 'attack', nextComboStep)
+    // t147：`.chr [weapon wav]` 武器挥砍（A/B 按段号交替，[待证]）。与角色 R_*_ATK 的关系无证据：本实现取「角色标签为空才用武器挥砍」，
+    // 不叠加（避免同一事件双音）；job6 暗夜使者 / job7 男格斗由此补上挥砍音；job2/5 枪手 `.chr` 12 块全空 → 仍无声（数据缺失，不猜）。
+    if (!playedClassSwing) {
+      const weaponSwing = this.weaponWavTag(pctx, 'swing', nextComboStep)
+      if (weaponSwing) void this.audio.playSfxTag(weaponSwing)
+    }
+    // t66（B-04）：普攻攻击力自造下限（旧 45 + Level×18）已移除（t57 审计 B-04：无来源、托低属性角色）；取 max(physAtk, magAtk)。
+    const baseAtk = Math.max(pctx.physAtk, pctx.magAtk)
+    this.warnOnce(
+      't66:attack-floor-removed:normal',
+      '[t66/B-04] 普攻攻击力 baseAtk 自造下限（旧 45 + Level×18）已移除（t57 审计 B-04）；现取 max(physAtk, magAtk)',
+    )
 
     // 1. Dash Slide Attack (`dashattack` + `dashattackdust1/2.ani`)
     if (this.pDashing && this.pz === 0) {
@@ -1313,6 +2663,10 @@ export class PvfDungeonEngine {
       this.recoilVx = dir * 5.2
       this.pMotion = 'dashattack'
       this.pMotionMs = 0
+      // t49：动作时长 = dashattack `.ani` 总时长（排除哨兵帧）÷ attackSpeed scale；动作时钟缩放由 actionScale 实现。
+      const dashTiming = this.basicAttackTiming(pctx, 'dashattack', isGunner)
+      const dashAni = this.playerMotionAni(pctx, 'dashattack')
+      const dashHasFrameBoxes = (dashAni?.frames ?? []).some((f) => (f.attackBoxes?.length ?? 0) > 0)
       this.activeAction = {
         kind: 'dash_attack',
         skillId: 0,
@@ -1322,7 +2676,8 @@ export class PvfDungeonEngine {
         phaseMs: 0,
         chargeMs: 0,
         fullChargeMs: 0,
-        maxHoldMs: 320,
+        maxHoldMs: dashTiming.baseMs,
+        actionScale: dashTiming.attackScale,
         canCharge: false,
         allowWalk: false,
         aimUp: false,
@@ -1334,17 +2689,40 @@ export class PvfDungeonEngine {
         underAnis: [],
         overAnis: isGunner ? ['character/gunner/effect/animation/dashattackdust1.ani'] : [],
       }
-      this.applyHitboxDamage(
-        this.px + (dir > 0 ? -12 : -96),
-        this.px + (dir > 0 ? 96 : 12),
-        this.py - 34,
-        this.py + 34,
-        Math.round(baseAtk * 1.25),
-        22,
-        3.8,
-        'down',
-        pctx,
-      )
+      if (dashHasFrameBoxes) {
+        // t49：`.ani` 有 0x0F 帧框 → 帧级判定（命中点在帧框出现时刻，随攻速同步）；参数取 dashattack `.atk`（未就绪显式回退并告警）。
+        const hit = this.motionAttackHit(pctx, 'dashattack', isGunner)
+        const dmg = composeBasicAttackDamageTs(baseAtk, 1.25, hit.damageBonus)
+        this.activeAction.melee = {
+          damage: dmg,
+          reaction: hit.reaction,
+          liftUpPxPerSec: hit.liftUpPxPerSec,
+          damageBonus: hit.damageBonus,
+          pushAside: hit.pushAside,
+          source: hit.source === 'atk' ? 'atk' : 'fallback',
+          hitMobs: new Set<number>(),
+          fellBack: hit.source === 'fallback',
+          // t137：冲刺普攻 `.atk [hit wav]`（命中时播；空则不播）；t147：空 → `.chr [weapon wav]` 命中标签回退
+          hitWav: this.attackHitWav(hit.atkPath, pctx, nextComboStep),
+          // `.ani` 缓存失效（异步加载窗口）时用旧一次性矩形近似（局部框；provisional）
+          fallbackBox: { x: -12, y: -34, z: this.profile.lineA.hitboxes.playerAttackZMin, w: 108, h: 68, d: this.profile.lineA.hitboxes.playerAttackDepth },
+        }
+      } else {
+        // `.ani` 未就绪/无 0x0F 帧框：保留旧一次性矩形（provisional；不与帧级判定混用，避免双重命中）。
+        this.activeAction.melee = undefined
+        this.warnOnce('t66:skill-rect:dashattack', '[t66/B-07] 矩形命中判定回退（冲刺普攻 dashattack 矩形回退）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
+        this.applyHitboxDamage(
+          this.px + (dir > 0 ? -12 : -96),
+          this.px + (dir > 0 ? 96 : 12),
+          this.py - 34,
+          this.py + 34,
+          Math.round(baseAtk * 1.25),
+          22,
+          3.8,
+          'down',
+          pctx,
+        )
+      }
       return
     }
 
@@ -1352,9 +2730,25 @@ export class PvfDungeonEngine {
     if (this.pz > 0) {
       this.pMotion = 'jumpattack'
       this.pMotionMs = 0
+      // t49：跳跃普攻动作时长 = jumpattack `.ani` 非哨兵总时长（剑士 300ms / 枪手 100ms）÷ attackSpeed scale。
+      // 不建 activeAction（保持空中可移动的旧手感）：独立 jumpAttack 状态推进缩放时钟与帧级判定。
+      const jumpTiming = this.basicAttackTiming(pctx, 'jumpattack', isGunner)
+      const jumpAni = this.playerMotionAni(pctx, 'jumpattack')
+      const jumpHasFrameBoxes = (jumpAni?.frames ?? []).some((f) => (f.attackBoxes?.length ?? 0) > 0)
       if (isGunner) {
+        // 枪手 jumpattack.ani 无 0x0F 帧框（实测 0 框）→ 保留子弹路径（provisional：无帧框可作帧级）。
+        // t55（D）：子弹命中参数改读 `.atk`（character/<class>/attackinfo/jumpattack.atk：down / lift up 0 / damage bonus 10 / push aside 100，
+        // 未就绪显式回退 MOTION_ATTACK_FALLBACKS.jumpattack.gunner 并告警）；旧硬编码 damage×1.15 / knockback 16 / launchVz 2.2 / reaction damage 移除。
+        this.jumpAttack = { remainMs: jumpTiming.baseMs, actionScale: jumpTiming.attackScale, melee: null }
+        this.warnOnce(
+          't55:jump:gunner-bullet',
+          '[t55] 枪手跳跃普攻 jumpattack.ani 无 0x0F 帧框：保留子弹路径（provisional）；命中参数改由 .atk jumpattack.atk 数据化（原 damage×1.15/knockback16/launchVz2.2/reaction damage 硬编码已移除）',
+        )
+        const jHit = this.motionAttackHit(pctx, 'jumpattack', isGunner)
+        const jDmg = composeBasicAttackDamageTs(baseAtk, 1.15, jHit.damageBonus)
+        const jReaction: 'damage' | 'down' | 'none' = jHit.reaction === 'damage except human' ? 'damage' : jHit.reaction
         const bSpec = this.resolveGunnerBulletAssets(pctx, 'jump')
-        this.pvz = Math.max(this.pvz, 2.5) // authentic Hand Cannon aerial shot hover recoil!
+        this.pvz = Math.max(this.pvz, 2.5 * this.profile.tickHz) // Hand Cannon aerial recoil（旧 2.5 px/tick → px/s，技能表现参数）
         this.recoilVx = -dir * 1.6
         this.aniVfxs.push({
           anis: [bSpec.muzzleAni],
@@ -1378,14 +2772,43 @@ export class PvfDungeonEngine {
           dir,
           elapsedMs: 0,
           maxLifeMs: 420,
-          damage: Math.round(baseAtk * 1.15),
-          knockbackX: 16,
-          launchVz: 2.2,
-          reaction: 'damage',
-          pierceLeft: bSpec.pierce,
+          damage: jDmg,
+          knockbackX: jHit.pushAside,
+          launchVz: 0,
+          // t55（D）：.atk [lift up] px/s（枪手 jumpattack.atk 为 0）；damageSingleMonster 内 ×liftUpVz.scale 一次
+          launchPxPerSec: jHit.liftUpPxPerSec,
+        reaction: jReaction,
+        atkSource: jHit.source,
+        // t137：跳跃普攻子弹 `.atk [hit wav]`；t147：空 → `.chr [weapon wav]` 命中标签回退（枪手块全空 → ''）
+        hitWav: this.attackHitWav(jHit.atkPath, pctx, nextComboStep),
+        pierceLeft: bSpec.pierce,
           hitMobIds: new Set(),
         })
+      } else if (jumpHasFrameBoxes) {
+        // t49：.ani 有 0x0F 帧框 → 帧级判定（jumpattack `.atk`；未就绪显式回退并告警）。
+        const hit = this.motionAttackHit(pctx, 'jumpattack', isGunner)
+        const dmg = composeBasicAttackDamageTs(baseAtk, 1.2, hit.damageBonus)
+        this.jumpAttack = {
+          remainMs: jumpTiming.baseMs,
+          actionScale: jumpTiming.attackScale,
+          melee: {
+            damage: dmg,
+            reaction: hit.reaction,
+            liftUpPxPerSec: hit.liftUpPxPerSec,
+            damageBonus: hit.damageBonus,
+            pushAside: hit.pushAside,
+            source: hit.source === 'atk' ? 'atk' : 'fallback',
+            hitMobs: new Set<number>(),
+            fellBack: hit.source === 'fallback',
+            // t137：跳跃普攻近战 `.atk [hit wav]`；t147：空 → `.chr [weapon wav]` 命中标签回退
+            hitWav: this.attackHitWav(hit.atkPath, pctx, nextComboStep),
+            fallbackBox: { x: -16, y: -38, z: this.profile.lineA.hitboxes.playerAttackZMin, w: 126, h: 76, d: this.profile.lineA.hitboxes.playerAttackDepth },
+          },
+        }
       } else {
+        // `.ani` 未就绪/无 0x0F 帧框：保留旧一次性矩形（provisional；不与帧级判定混用）。
+        this.jumpAttack = { remainMs: jumpTiming.baseMs, actionScale: jumpTiming.attackScale, melee: null }
+        this.warnOnce('t66:skill-rect:jumpattack-swordman', '[t66/B-07] 矩形命中判定回退（剑士跳跃普攻 jumpattack 矩形回退）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
         this.applyHitboxDamage(
           this.px + (dir > 0 ? -16 : -110),
           this.px + (dir > 0 ? 110 : 16),
@@ -1403,7 +2826,6 @@ export class PvfDungeonEngine {
 
     // 3. Ground Combo (`attack1` -> `attack2` -> `attack1shootdown` / `attack3`)
     this.comboStep = (this.comboStep % 3) + 1
-    this.comboResetMs = 700
     const motion: PaperdollMotion =
       isGunner
         ? this.comboStep === 1
@@ -1420,6 +2842,18 @@ export class PvfDungeonEngine {
     this.pMotionMs = 0
 
     const mult = this.comboStep === 3 ? 1.42 : this.comboStep === 2 ? 1.16 : 1.0
+    // t49：地面连段动作时长 = 对应 `.ani` 非哨兵总时长（剑士 600/650/550ms；枪手 200/500/100ms）× 攻速缩放；
+    // 动作时钟（phaseMs/pMotionMs）由 actionScale 同步缩放 → 帧采样时点与 `.ani` 帧序一致。
+    const comboTiming = this.basicAttackTiming(pctx, String(motion), isGunner)
+    // t52（BF-R1-03）：连段窗口 = 该段动作缩放后墙钟时长 + 输入容差（原固定 700ms：850 攻速 attack1 墙钟 706ms/attack2 765ms >
+    // 700 → 动作未结束 comboStep 已被清零，自然节奏只能反复 attack1，连段 2/3 丢失）。
+    // t102（t95 §5 B3 [待证]）：容差（旧 COMBO_RESET_GRACE_MS=250）经 profile lineA.playerCombo.resetGraceMs 覆盖；默认保持 250。
+    const comboGraceMs = this.profile.lineA.playerCombo?.resetGraceMs ?? COMBO_RESET_GRACE_MS
+    this.comboResetMs = resolveComboWindowMs(comboTiming.durationMs, comboGraceMs)
+    this.warnOnce(
+      't52:combo-window',
+      `[t52] 普攻连段窗口按「动作墙钟时长(${comboTiming.durationMs}ms @攻速 ${pctx.selfAttackSpeed ?? '?'}‰) + ${resolveComboWindowMs(comboTiming.durationMs, comboGraceMs) - comboTiming.durationMs}ms 容差」联动（provisional：容差为输入缓冲占位；t102 profile lineA.playerCombo.resetGraceMs=${comboGraceMs}）`,
+    )
     this.activeAction = {
       kind: 'normal_shot',
       skillId: 0,
@@ -1429,7 +2863,8 @@ export class PvfDungeonEngine {
       phaseMs: 0,
       chargeMs: 0,
       fullChargeMs: 0,
-      maxHoldMs: isGunner && (pctx.selfRig?.weaponKey || '').includes('hcan') ? 310 : 240,
+      maxHoldMs: comboTiming.baseMs,
+      actionScale: comboTiming.attackScale,
       canCharge: false,
       allowWalk: false,
       aimUp: false,
@@ -1443,10 +2878,18 @@ export class PvfDungeonEngine {
     }
 
     if (isGunner) {
+      // 枪手普攻（线 A，R2-A2）：与剑士同一条数据路径——按 basicAttackAtkPath 读 PVF `.atk` 的
+      // damageReaction / liftUp(px/s) / damageBonus / pushAside；未就绪时回退 profile lineA.attackFallbacks.gunner
+      // 并去重告警。子弹命中进入 stepProjectiles → damageSingleMonster，参数与近战共用同一受击物理。
       const shotMode = this.comboStep === 3 ? 'down' : 'up'
       const bSpec = this.resolveGunnerBulletAssets(pctx, shotMode)
       const isHandCannon = (pctx.selfRig?.weaponKey || 'hcan').includes('hcan')
       if (isHandCannon) this.recoilVx = -dir * 1.4
+      if (pctx.selfRig) void this.catalog.ensurePaperdollMotion(pctx.selfRig, motion)
+      const key = this.comboStep === 3 ? 'attack3' : this.comboStep === 2 ? 'attack2' : 'attack1'
+      const hit = this.basicAttackHitParams(pctx, key, true)
+      // [damage bonus] 百分比乘区（t2 §2.4；Go 内核为加法简化式，合成公式统一归线 B/t20，docs §9#17）。
+      const dmg = composeBasicAttackDamageTs(baseAtk, mult, hit.damageBonus)
       this.aniVfxs.push({
         anis: [bSpec.muzzleAni],
         x: this.px,
@@ -1469,26 +2912,162 @@ export class PvfDungeonEngine {
         dir,
         elapsedMs: 0,
         maxLifeMs: Math.round((bSpec.rangePx / bSpec.speed) * 16.67),
-        damage: Math.round(baseAtk * mult),
-        knockbackX: isHandCannon ? 22 : 10,
-        launchVz: isHandCannon && this.comboStep === 3 ? 3.8 : 0,
-        reaction: isHandCannon && this.comboStep === 3 ? 'down' : 'damage',
+        damage: dmg,
+        // 子弹击退/浮空：.atk 的 [push aside] 记入待机（默认不参与 sub_5062F0 初速，Go 同；t83/round-7 F1：仅 profile 显式
+        // lineA.pushAsidePolicy='legacy-go-times-3.6' 才用旧 Go 近似 |pushAside|×3.6，默认保持 reaction 初速）；
+        // 初速统一取反应类（damage=800 / down=400 px/s）与 [lift up]×scale（px/s）；旧硬编码 3.8/down 已移除。
+        knockbackX: hit.pushAside,
+        launchVz: 0,
+        // launchPxPerSec 为 px/s 原始 [lift up]（damageSingleMonster 内 ×liftUpVz.scale 一次）；旧字段 launchVz px/tick 仅技能保留。
+        launchPxPerSec: hit.liftUpPxPerSec,
+        reaction: hit.reaction === 'damage except human' ? 'damage' : hit.reaction,
+        atkSource: hit.source,
+        // t137：枪手普攻子弹 `.atk [hit wav]`（命中怪物时播）；t147：空 → `.chr [weapon wav]` 命中标签回退（枪手块全空 → ''）
+        hitWav: this.attackHitWav(hit.atkPath, pctx, nextComboStep),
         pierceLeft: bSpec.pierce,
         hitMobIds: new Set(),
       })
     } else {
-      this.applyHitboxDamage(
-        this.px + (dir > 0 ? -10 : -130),
-        this.px + (dir > 0 ? 130 : 10),
-        this.py - 42,
-        this.py + 42,
-        Math.round(baseAtk * mult),
-        this.comboStep === 3 ? 28 : 12,
-        this.comboStep === 3 ? 4.4 : 0,
-        this.comboStep === 3 ? 'down' : 'damage',
-        pctx,
-      )
+      // 剑士近战普攻（线 A，BOX-01/06 + R1-A2）：命中参数从 PVF `.atk` 读取（damageReaction → reaction、
+      // [lift up] px/s、[damage bonus]、[push aside]）；未就绪时用 profile lineA.attackFallbacks（与 core.json 同值）
+      // 并去重告警。不再有 comboStep 写死的 down/damage 与 4.4 px/tick。
+      // 判定盒仍按 .ani 帧 delay_ms 逐帧取 0x0F attackBoxes（attack1/2 无 0x0F → profile fallback 表）。
+      if (pctx.selfRig) void this.catalog.ensurePaperdollMotion(pctx.selfRig, motion)
+      const key = this.comboStep === 3 ? 'attack3' : this.comboStep === 2 ? 'attack2' : 'attack1'
+      const hit = this.basicAttackHitParams(pctx, key, false)
+      // [damage bonus] 语义：PVF 百分比增量（t2 §2.4）；TS 伤害公式为 baseAtk×mult，故并入百分比乘区。
+      // （Go 内核为 baseDmg + DamageBonus 的简化式，合成公式统一归线 B/t20；此处只保证字段被读取并进入。）
+      const dmg = composeBasicAttackDamageTs(baseAtk, mult, hit.damageBonus)
+      this.activeAction!.melee = {
+        damage: dmg,
+        reaction: hit.reaction,
+        liftUpPxPerSec: hit.liftUpPxPerSec,
+        damageBonus: hit.damageBonus,
+        pushAside: hit.pushAside,
+        source: hit.source,
+        hitMobs: new Set<number>(),
+        fellBack: hit.source === 'fallback',
+        // t137：近战普攻 `.atk [hit wav]`（命中时播；剑士普攻 .atk 未写 hit wav → 空）；t147：空 → `.chr [weapon wav]` 命中标签回退
+        hitWav: this.attackHitWav(hit.atkPath, pctx, nextComboStep),
+      }
     }
+  }
+
+  /**
+   * 普攻命中参数读取（线 A，R2-A2/R2-A3）：`.atk` 就绪 → PVF 数据（reaction/liftUp px/s/damageBonus/pushAside）；
+   * 未就绪 → profile lineA.attackFallbacks（剑士顶层 attack1..3 / 枪手 gunner.attack1..3）并去重 console.warn。
+   * 剑士与枪手共用；首击异步加载窗口（预载完成前）见 docs/impl/line-a-physics.md §9#20。
+   */
+  private basicAttackHitParams(pctx: DungeonPlayerContext, key: 'attack1' | 'attack2' | 'attack3', isGunner: boolean): BasicAttackHit {
+    const atkPath = this.basicAttackAtkPath(pctx, key, isGunner)
+    const atk = atkPath ? this.catalog.peekPvfAtk(atkPath) : null
+    const hit = resolveBasicAttackHit({ key, isGunner, atkPath, atk, fallbacks: this.profile.lineA.attackFallbacks })
+    if (hit.source === 'fallback') {
+      const wkey = `atk-fallback:${hit.fbKey}:${atkPath || 'none'}`
+      if (!this.warnedKeys.has(wkey)) {
+        this.warnedKeys.add(wkey)
+        console.warn(
+          `[line-a] 普攻 ${key}${isGunner ? '（枪手）' : ''} 的 .atk 未就绪（${atkPath || '无路径'}）：显式回退 profile lineA.attackFallbacks.${hit.fbKey}（随后就绪即用 PVF 数据）`,
+        )
+      }
+    }
+    return hit
+  }
+
+  /**
+   * 线 A（R2-A3）：进入副本/首次加载 rig 后预载普攻三段 `.atk`（hand cannon 第 3 段为 passiveobject 子弹 atk），
+   * 关闭首击异步回退窗口。失败/不存在时保持回退路径（basicAttackHitParams 会告警一次）。
+   */
+  public async preloadBasicAttackAtks(pctx: DungeonPlayerContext): Promise<void> {
+    const isGunner = pctx.selfJob === 2 || pctx.selfJob === 5
+    const keys: Array<'attack1' | 'attack2' | 'attack3'> = ['attack1', 'attack2', 'attack3']
+    await Promise.all(
+      keys.map(async (k) => {
+        const path = this.basicAttackAtkPath(pctx, k, isGunner)
+        if (!path) return
+        try {
+          await this.catalog.loadPvfAtk(path)
+        } catch {
+          // 读取失败/不存在 → 保持回退（命中时 basicAttackHitParams 会告警一次）
+        }
+      }),
+    )
+    // t49：冲刺/跳跃普攻 `.atk`（dashattack/jumpattack）同期预载，关掉首次使用时的回退窗口。
+    const extra: Array<'dashattack' | 'jumpattack'> = ['dashattack', 'jumpattack']
+    await Promise.all(
+      extra.map(async (k) => {
+        const path = this.motionAttackAtkPath(pctx, k, isGunner)
+        if (!path) return
+        try {
+          await this.catalog.loadPvfAtk(path)
+        } catch {
+          // 读取失败/不存在 → 命中时 motionAttackHit 走显式回退并告警一次
+        }
+      }),
+    )
+    // t52（BF-R1-04）：预载已学/快捷技能的 .skl 战斗规格（[casting time] 等），关闭读条首击「spec 未就绪丢读条」窗口。
+    // 原名保留（调用点 main.onDungeonRoom 不改）；技能 spec 加载失败/不存在时不抛错，运行期仍按延迟等待 + 告警处理。
+    const skillIds = new Set<number>()
+    for (const sk of pctx.quickSkills.values()) if (sk && sk.skillId > 0) skillIds.add(sk.skillId)
+    if (pctx.allSkillSlots) for (const sk of pctx.allSkillSlots.values()) if (sk && sk.skillId > 0) skillIds.add(sk.skillId)
+    await Promise.all(
+      Array.from(skillIds).map(async (id) => {
+        try {
+          await this.catalog.loadSkillCombatSpec(pctx.selfJob, id)
+        } catch {
+          // 读取失败 → 首击时 stepActiveSkillAction 等待并告警（t49:skill-spec-missing）
+        }
+      }),
+    )
+  }
+
+  /**
+   * 普攻三段 `.atk` 路径（线 A，R1-A2）：character/<class>/attackinfo/attackN.atk；
+   * AT 版（神枪手(女) job 5、格斗家(男) job 7，aniDir 为 atanimation）→ atattackinfo。
+   * 目录优先由纸娃娃 body 层的 layerDir（character/<class>/animation|atanimation）推导，缺 rig 时按 job 表回退。
+   */
+  private basicAttackAtkPath(pctx: DungeonPlayerContext, key: 'attack1' | 'attack2' | 'attack3', isGunner = pctx.selfJob === 2 || pctx.selfJob === 5): string {
+    const ld = pctx.selfRig?.layers.find((l) => l.partType === 'body')?.layerDir ?? ''
+    const wk = pctx.selfRig?.weaponKey ?? (isGunner ? 'hcan' : null)
+    return basicAttackAtkPathFor(pctx.selfJob, ld, key, wk)
+  }
+
+  /** t137：取 `.atk` 的 [hit wav]（atkParser 已解析到 PvfAtkDef.hitWav；空=该 .atk 未写命中音，不播）。 */
+  private atkHitWav(atkPath: string): string {
+    if (!atkPath) return ''
+    return this.catalog.peekPvfAtk(atkPath)?.hitWav ?? ''
+  }
+
+  /** t137/t147：播放玩家事件音效（职业映射见 data-pvf/playerAudioTags.ts；该职业无对应标签 → 不播，不猜）。返回是否真播了标签。 */
+  private playPlayerSfx(job: number, event: PlayerAudioEvent, comboStep = 1): boolean {
+    const tag = pickPlayerAudioTag(job, event, comboStep)
+    if (!tag) return false
+    void this.audio.playSfxTag(tag)
+    return true
+  }
+
+  /** t147：`.chr [weapon wav]` 武器音标签（按 job + weaponKey + 段号选）；无 rig / 无数据 / 枪手空块 → ''。 */
+  private weaponWavTag(pctx: DungeonPlayerContext, kind: 'swing' | 'hit', comboStep: number): string {
+    const blocks = pctx.selfRig?.weaponWav
+    if (!blocks || blocks.length === 0) return ''
+    return pickWeaponWav(blocks, pctx.selfJob, pctx.selfRig?.weaponKey ?? '', comboStep, kind)
+  }
+
+  /**
+   * t147：玩家普攻命中音——所用 `.atk [hit wav]` 非空优先；为空时回退 `.chr [weapon wav]` 的命中标签（不叠加，[待证]）。
+   * 背景：剑士/格斗等普攻 `.atk` 的 hit wav 为空（t135 §1.4）→ 此前普攻命中无音；武器命中标签（A_HIT/B_HIT 按段号）补齐。
+   */
+  private attackHitWav(atkPath: string, pctx: DungeonPlayerContext, comboStep: number): string {
+    const atkTag = this.atkHitWav(atkPath)
+    if (atkTag) return atkTag
+    return this.weaponWavTag(pctx, 'hit', comboStep)
+  }
+
+  /** t147：安全播 SFX（旧测试 stub 没有 playSfxTag 时不抛错；GameAudio 内部自带 enabled/ctx 检查）。 */
+  private playSfxSafe(tag: string | undefined | null): void {
+    if (!tag) return
+    const a = this.audio as unknown as { playSfxTag?: (t: string) => void } | undefined
+    if (a && typeof a.playSfxTag === 'function') void a.playSfxTag(tag)
   }
 
   private castPlayerSkill(skillId: number, level: number, holdKey: string, pctx: DungeonPlayerContext): void {
@@ -1498,10 +3077,31 @@ export class PvfDungeonEngine {
       return
     }
     const det = this.tooltipEngine.peekSkill(pctx.selfJob, skillId)
+    const spec = this.catalog.peekSkillCombatSpec(pctx.selfJob, skillId)
     void this.catalog.loadSkillCombatSpec(pctx.selfJob, skillId)
     const lvIdx = Math.max(0, level - 1)
-    const mpCost = det?.mpValues[Math.min(lvIdx, (det.mpValues.length || 1) - 1)] ?? (16 + level * 3)
-    const cdMs = Math.max(700, Math.min(25000, det?.cdValuesMs[Math.min(lvIdx, (det?.cdValuesMs.length || 1) - 1)] || 2400))
+    const vp = this.versionProfile as unknown as VersionProfile
+    // 线 B（§8.1#2）：技能 MP/冷却从 .skl [consume mp]/[cool time] 经 data-pvf 解析（不再写死 16+3L / 700..25000 / 2400）。
+    // spec 异步未就绪时用 tooltip 的旧值作 base 回退（仍经 resolveMpCost/resolveCooldown 的显式回退表）。
+    const mpRes = resolveMpCost({
+      profile: vp,
+      consumeMpValues: spec?.consumeMp,
+      baseMpCost: spec ? undefined : det?.mpValues[Math.min(lvIdx, (det?.mpValues.length || 1) - 1)],
+      level,
+      maxLevel: spec?.maxLevel,
+      commandAdvantageRaw: spec?.skillCommandAdvantage?.mpRaw,
+    })
+    const cdRes = resolveCooldown({
+      profile: vp,
+      coolTimeValues: spec?.coolTimeMs,
+      baseCooldownMs: spec ? undefined : det?.cdValuesMs[Math.min(lvIdx, (det?.cdValuesMs.length || 1) - 1)],
+      level,
+      maxLevel: spec?.maxLevel,
+      commandAdvantageRaw: spec?.skillCommandAdvantage?.cooldownRaw,
+    })
+    const mpCost = mpRes.mpCost
+    const cdMs = cdRes.cooldownMs
+    for (const w of [...mpRes.warnings, ...cdRes.warnings]) this.warnOnce(`skill:${w}`, `[skill] ${w}`)
 
     if (pctx.mpCur < mpCost) {
       pctx.onToast('MP 不足，无法施放技能', 85)
@@ -1515,17 +3115,52 @@ export class PvfDungeonEngine {
     this.skillCalloutMs = 950
 
     const isGunner = pctx.selfJob === 2 || pctx.selfJob === 5
-    const buffMul = this.miracleVisionMs > 0 ? 1.26 : 1.0
-    const rawAtk = Math.max(pctx.physAtk, pctx.magAtk, 65 + pctx.selfLevel * 22)
-    const baseSkillDmg = Math.round(rawAtk * (1.65 + level * 0.13) * buffMul)
+    // t66（B-05）：潜能爆发倍率/维持与状态异常数值不再硬编码——profile.statusEffects 可覆盖，缺省走显式回退表（带告警）。
+    const statFx = resolveT66StatusEffects(this.versionProfile)
+    for (const w of statFx.warnings) this.warnOnce(`t66:stat:${w}`, w)
+    const buffMul = this.miracleVisionMs > 0 ? statFx.values.miracleVisionMul : 1.0
+    // t66（B-04）：攻击力自造下限（旧 65 + selfLevel×22）已移除——不再把低等级/低属性角色伤害人为托底；
+    // 如需保留下限必须在 profile/回退表显式登记并告警（t57 B-04）。见 docs/impl/battle-feel.md §15 与验证记录。
+    const rawAtk = Math.max(pctx.physAtk, pctx.magAtk)
+    this.warnOnce(
+      't66:attack-floor-removed',
+      '[t66/B-04] 技能攻击力 rawAtk 自造下限（旧 65 + Level×22）已移除（t57 审计 B-04：无来源、托底低属性角色）；现取 max(physAtk, magAtk)',
+    )
+    // 线 B（§8.1#3）：技能倍率取自 .skl [level info] 第 0/3 列（resolveSkillMultiplierFromLevelInfo）；
+    // 行缺失（.skl 尚未异步就绪）时仍用显式回退公式（1.65 + 0.13×Lv，provisional 告警）。
+    let baseSkillDmg: number
+    const lvRow = spec && spec.levelInfoRows.length ? spec.levelInfoRows[Math.min(lvIdx, spec.levelInfoRows.length - 1)] : null
+    if (lvRow) {
+      const mulW: string[] = []
+      const mulF: string[] = []
+      const mul = resolveSkillMultiplierFromLevelInfo(lvRow, mulW, mulF)
+      baseSkillDmg = Math.round((rawAtk * mul.multiplier + mul.flatBonus) * buffMul)
+      for (const w of mulW) this.warnOnce(`skillmul:${w}`, `[skill] ${w}`)
+    } else {
+      // t66（B-04）：`.skl [level info]` 行缺失 → 走 resolveSkillMultiplierFromLevelInfo(null,…) 取得显式回退与告警
+      // （旧 inline `1.65 + 0.13×Lv` 无告警）；回退倍率 1 / flat 0（provisional），并经 warnOnce 输出。
+      const mulW: string[] = []
+      const mulF: string[] = []
+      const mul = resolveSkillMultiplierFromLevelInfo(null, mulW, mulF)
+      for (const w of mulW) this.warnOnce(`skillmul:${w}`, `[skill] ${w}`)
+      baseSkillDmg = Math.round((rawAtk * mul.multiplier + mul.flatBonus) * buffMul)
+      this.warnOnce(
+        't66:B04-skill-fallback',
+        `[t66/B-04] .skl [level info] 行缺失：技能倍率回退 ×${mul.multiplier} + ${mul.flatBonus}（provisional；t65 数据层 resolveSkillMultiplierFromLevelInfo(null) 告警）`,
+      )
+      void mulF
+    }
     const dir: 1 | -1 = this.pFacingLeft ? -1 : 1
+    // t138：技能表现表查询（剑士专属表现分支 + 枪手 3 技能时长数据化共用；非枪手且已登记技能才走表驱动表现）。
+    const pres = lookupSkillPresentation(pctx.selfJob, skillId)
 
     if (isGunner) {
       // 1. #62 潜能爆发 (Miracle Vision Buff)
       if (skillId === 62 || skName.includes('潜能爆发')) {
-        this.miracleVisionMs = 35000
+        this.miracleVisionMs = statFx.values.miracleVisionDurationMs
         this.pMotion = 'buff'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#62-miracle-vision', '[t66/B-08] 技能 #62 潜能爆发 maxHoldMs=520 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'buff',
           skillId,
@@ -1560,6 +3195,7 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'subweaponfrontrapid1'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#39-laser', '[t66/B-08] 技能 #39 激光炮 maxHoldMs=2400 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'laser',
           skillId,
@@ -1591,6 +3227,7 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'subweaponfrontrapid1'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#36-focus', '[t66/B-08] 技能 #36/#41 聚焦/蓄电激光炮 maxHoldMs=isBoost ? 4200 : 2600 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'flamethrower',
           skillId,
@@ -1623,6 +3260,22 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'subweaponfrontrapid1'
         this.pMotionMs = 0
+        // t138：maxHoldMs 数据化 —— .skl [level info] 第 2 列「최대 발사 시간」（gatling.skl = 2000）；
+        // 缺失/非法时回退表现表第 0 段 .ani 真实帧时长，再兜底 2000 并告警。
+        const gatlingHoldMs =
+          lvRow && lvRow.length > 2 && Number.isFinite(lvRow[2]) && lvRow[2] > 0
+            ? lvRow[2]
+            : this.skillPresentationDurationMs(pres, 0) ?? 2000
+        if (!(lvRow && lvRow.length > 2 && lvRow[2] > 0)) {
+          this.warnOnce(
+            't138:skill-hold:12-skl-fallback',
+            `[t138] 技能 #12 格林机枪：.skl [level info] 第 2 列（최대 발사 시간）缺失/非法 -> maxHoldMs 回退 ${gatlingHoldMs}ms（表现表 .ani 时长或 2000 兜底）`,
+          )
+        }
+        this.warnOnce(
+          't138:skill-hold:12-datadriven',
+          `[t138] 技能 #12 格林机枪 maxHoldMs=${gatlingHoldMs}ms 来自 .skl [level info] 第 2 列「최대 발사 시간」（原 t66/B-08 字面量 2000 已数据化）`,
+        )
         this.activeAction = {
           kind: 'gatling',
           skillId,
@@ -1632,7 +3285,7 @@ export class PvfDungeonEngine {
           phaseMs: 0,
           chargeMs: 0,
           fullChargeMs: 0,
-          maxHoldMs: 2000,
+          maxHoldMs: gatlingHoldMs,
           canCharge: false,
           allowWalk: false,
           aimUp: false,
@@ -1652,6 +3305,13 @@ export class PvfDungeonEngine {
         this.pMotion = 'aerialknee'
         this.pMotionMs = 0
         this.recoilVx = dir * 3.2
+        // t138：maxHoldMs 数据化 —— 动作 `.ani`（gunner aerialknee.ani = 750ms，非哨兵帧累计）；缺缓存用表现表同值。
+        // 注：bbq 的 step 分支现有 draw 300 / loop 1020 硬编码结束判定未改（保持行为，见 t138 报告遗留）。
+        const bbqHoldMs = this.skillPresentationDurationMs(pres, 0) ?? 750
+        this.warnOnce(
+          't138:skill-hold:14-datadriven',
+          `[t138] 技能 #14 BBQ maxHoldMs=${bbqHoldMs}ms 来自真实动作 .ani（aerialknee.ani；原 t66/B-08 字面量 1350 已数据化）`,
+        )
         this.activeAction = {
           kind: 'bbq',
           skillId,
@@ -1661,7 +3321,7 @@ export class PvfDungeonEngine {
           phaseMs: 0,
           chargeMs: 0,
           fullChargeMs: 0,
-          maxHoldMs: 1350,
+          maxHoldMs: bbqHoldMs,
           canCharge: false,
           allowWalk: false,
           aimUp: true,
@@ -1681,6 +3341,7 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'subweaponfrontonce1'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#40-antitank', '[t66/B-08] 技能 #40 反坦克炮 maxHoldMs=560 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'steyr',
           skillId,
@@ -1709,6 +3370,7 @@ export class PvfDungeonEngine {
       if (skillId === 45 || skName.includes('量子爆弹')) {
         this.pMotion = 'subweaponuponce1'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#45-quantum', '[t66/B-08] 技能 #45 量子爆弹 maxHoldMs=520 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'quantum',
           skillId,
@@ -1763,6 +3425,7 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'extruderready'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#71-compressed', '[t66/B-08] 技能 #71 压缩量子爆弹 maxHoldMs=2200 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'extruder',
           skillId,
@@ -1795,6 +3458,7 @@ export class PvfDungeonEngine {
         this.triggerSubweaponDrawHit(pctx, rawAtk)
         this.pMotion = 'subweaponuponce1'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#75#80-steyr', '[t66/B-08] 技能 #75/#80 刺弹 maxHoldMs=560 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'stinger',
           skillId,
@@ -1823,6 +3487,7 @@ export class PvfDungeonEngine {
       if (skillId === 73 || skName.includes('加农炮')) {
         this.pMotion = 'subweaponfrontrapid2'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#73-cannon', '[t66/B-08] 技能 #73 加农炮 maxHoldMs=1200 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'cannon',
           skillId,
@@ -1854,6 +3519,7 @@ export class PvfDungeonEngine {
       if (skillId === 54 || skName.includes('卫星射线')) {
         this.pMotion = 'buff'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#54-satellite', '[t66/B-08] 技能 #54 卫星射线 maxHoldMs=560 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'buff',
           skillId,
@@ -1914,6 +3580,7 @@ export class PvfDungeonEngine {
         this.pMotion = 'trytread'
         this.pMotionMs = 0
         this.recoilVx = dir * 2.6
+        this.warnOnce('t66:skill-hold:skill#6-punisher', '[t66/B-08] 技能 #6 踏射 maxHoldMs=1150 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'punisher',
           skillId,
@@ -1944,6 +3611,7 @@ export class PvfDungeonEngine {
         const isFreeze = skillId === 58 || skName.includes('冰冻')
         this.pMotion = 'throw2'
         this.pMotionMs = 0
+        this.warnOnce('t66:skill-hold:skill#58-freeze-grenade', '[t66/B-08] 技能 #58 冰冻手雷 maxHoldMs=320 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
         this.activeAction = {
           kind: 'grenade',
           skillId,
@@ -1997,6 +3665,12 @@ export class PvfDungeonEngine {
       if (skillId === 47 || skName.includes('浮空弹')) {
         this.pMotion = 'attack1'
         this.pMotionMs = 0
+        // t138：maxHoldMs 数据化 —— 动作 `.ani`（gunner attack1.ani 3 帧 100+100+10000 哨兵 → 非哨兵 200ms；原 280 字面量）。
+        const liftingHoldMs = this.skillPresentationDurationMs(pres, 0) ?? 200
+        this.warnOnce(
+          't138:skill-hold:47-datadriven',
+          `[t138] 技能 #47 浮空弹 maxHoldMs=${liftingHoldMs}ms 来自真实动作 .ani（attack1.ani 非哨兵帧累计；原 t66/B-08 字面量 280 已数据化）`,
+        )
         this.activeAction = {
           kind: 'normal_shot',
           skillId,
@@ -2006,7 +3680,7 @@ export class PvfDungeonEngine {
           phaseMs: 0,
           chargeMs: 0,
           fullChargeMs: 0,
-          maxHoldMs: 280,
+          maxHoldMs: liftingHoldMs,
           canCharge: false,
           allowWalk: false,
           aimUp: false,
@@ -2044,7 +3718,8 @@ export class PvfDungeonEngine {
       if (skillId === 4 || skillId === 7 || skillId === 3 || skName.includes('膝撞') || skName.includes('瞬踢') || skName.includes('回旋踢')) {
         const isMach = skillId === 7 || skName.includes('瞬踢')
         const isWindmill = skillId === 3 || skName.includes('回旋踢')
-        this.pMotion = isWindmill ? 'windmillroll' : 'fastknee'
+        const skillMotion = isWindmill ? 'windmillroll' : 'fastknee'
+        this.pMotion = skillMotion
         this.pMotionMs = 0
         if (!isMach && !isWindmill) this.recoilVx = dir * 2.8
         const effAni = isWindmill
@@ -2052,6 +3727,17 @@ export class PvfDungeonEngine {
           : isMach
             ? 'character/gunner/effect/animation/turningshoot.ani'
             : 'character/gunner/effect/animation/fastknee.ani'
+        // t55（D）：技能动作时长优先 `.ani` 总时长（gunner fastknee 565ms / windmillroll 400ms，非哨兵帧累加）÷ attackSpeed；
+        // `.ani` 未就绪 → 保留旧字面量（isWindmill?440:320，provisional 告警）。
+        const skTiming = this.basicAttackTiming(pctx, skillMotion, true)
+        // t55（D）：技能命中判定改 `.ani 0x0F` 帧级（fastknee 4 框 / windmillroll 4 框 → 与普攻同一 stepMeleeFrameHitFor + boxToWorld +
+        // boxesOverlap + mobHurtBox 同源）；`.ani` 未就绪/无 0x0F 帧框 → 保留旧一次性矩形（applyHitboxDamage，provisional）。
+        if (pctx.selfRig) void this.catalog.ensurePaperdollMotion(pctx.selfRig, skillMotion)
+        const skAni = this.playerMotionAni(pctx, skillMotion)
+        const hasSkFrames = !!skAni && skAni.frames.some((f) => (f.attackBoxes?.length ?? 0) > 0)
+        const skReaction = isMach ? 'damage' : 'down'
+        const skPush = isMach ? 54 : 18
+        const skLPxPerSec = (isMach ? 1.8 : isWindmill ? 2.4 : 6.0) * this.profile.tickHz // 旧 launchVz(px/tick) → px/s
         this.activeAction = {
           kind: 'melee',
           skillId,
@@ -2061,7 +3747,8 @@ export class PvfDungeonEngine {
           phaseMs: 0,
           chargeMs: 0,
           fullChargeMs: 0,
-          maxHoldMs: isWindmill ? 440 : 320,
+          maxHoldMs: skTiming.baseMs,
+          actionScale: skTiming.attackScale,
           canCharge: false,
           allowWalk: false,
           aimUp: false,
@@ -2073,25 +3760,119 @@ export class PvfDungeonEngine {
           underAnis: isWindmill ? ['character/gunner/effect/animation/windmilldust1.ani'] : [],
           overAnis: [effAni],
         }
-        this.applyHitboxDamage(
-          this.px + (isWindmill ? -105 : dir > 0 ? -16 : -108),
-          this.px + (isWindmill ? 105 : dir > 0 ? 108 : 16),
-          this.py - 44,
-          this.py + 44,
-          Math.round(baseSkillDmg * 1.55),
-          isMach ? 54 : 18,
-          isMach ? 1.8 : isWindmill ? 2.4 : 6.0,
-          isMach ? 'damage' : 'down',
-          pctx,
-          isMach ? 'stun' : undefined,
-        )
+        if (hasSkFrames) {
+          this.warnOnce(
+            't55:skill-frame',
+            '[t55] 技能命中判定优先 `.ani 0x0F` 帧框（fastknee/windmillroll 等，走 stepMeleeFrameHitFor + boxToWorld + boxesOverlap）；无帧框/`.ani` 未就绪的技能保留矩形回退（provisional）',
+          )
+          this.activeAction.melee = {
+            damage: Math.round(baseSkillDmg * 1.55),
+            reaction: skReaction,
+            liftUpPxPerSec: skLPxPerSec,
+            damageBonus: 0,
+            pushAside: skPush,
+            source: 'fallback',
+            hitMobs: new Set<number>(),
+            fellBack: true,
+            ...(isMach ? { statusKind: 'stun' as const } : {}),
+            // `.ani` 已缓存并含 0x0F 框 → 不会走 fallbackBox；保留旧一次性矩形近似（仅 `.ani` 异步窗口兜底）
+            fallbackBox: {
+              x: isWindmill ? -105 : -16,
+              y: -44,
+              z: this.profile.lineA.hitboxes.playerAttackZMin,
+              w: isWindmill ? 210 : 124,
+              h: 88,
+              d: this.profile.lineA.hitboxes.playerAttackDepth,
+            },
+          }
+        } else {
+          this.warnOnce(
+            't55:skill-rect-fallback',
+            '[t55] 技能 `.ani` 未就绪或无 0x0F 帧框：该技能保留旧一次性矩形判定（applyHitboxDamage，provisional）',
+          )
+          this.warnOnce('t66:skill-rect:gunner#4#7#3-no-frame', '[t66/B-07] 矩形命中判定回退（枪手 #4/#7/#3 无帧框矩形回退）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
+          this.applyHitboxDamage(
+            this.px + (isWindmill ? -105 : dir > 0 ? -16 : -108),
+            this.px + (isWindmill ? 105 : dir > 0 ? 108 : 16),
+            this.py - 44,
+            this.py + 44,
+            Math.round(baseSkillDmg * 1.55),
+            isMach ? 54 : 18,
+            isMach ? 1.8 : isWindmill ? 2.4 : 6.0,
+            isMach ? 'damage' : 'down',
+            pctx,
+            isMach ? 'stun' : undefined,
+          )
+        }
         return
       }
     }
 
-    // Generic PVF class skill execution (uses real paperdoll attack/skill motion + PVF explosion/slash .ani!)
+    // t138（P0 技能表现第一批）：表驱动的专属技能表现（剑士上挑 #46 / 三段斩 #8 / 鬼斩 #5 / 月光斩 #77）。
+    // 只替换「动作 + 特效 + 时长」表现层；命中判定/伤害/受击仍沿用下方同一处通用 applyHitboxDamage（t66/B-07 计数与告警不变）。
+    // 其余职业/技能仍走下方旧通用分支（attack2 + fireexplosion + 360ms 回退，行为不变）。
+    if (pres && !isGunner) {
+      const durationsMs = pres.motions.map((_, i) => {
+        const ani = this.res.getCachedAni(pres.motionAnis[i])
+        const dur = aniActionDurationMs(ani)
+        return dur && dur.durationMs > 0 ? dur.durationMs : pres.fallbackMs[i]
+      })
+      const totalMs = durationsMs.reduce((a, b) => a + b, 0)
+      if (pctx.selfRig) for (const m of pres.motions) void this.catalog.ensurePaperdollMotion(pctx.selfRig, m)
+      this.pMotion = pres.motions[0]
+      this.pMotionMs = 0
+      this.warnOnce(
+        `t138:skill-hold:${pctx.selfJob}:${skillId}`,
+        `[t138] 技能 #${skillId} 表现批次：动作=${pres.motions.join('+')}，各段时长=${durationsMs.join('+')}ms（真实 .ani 帧累计，缺缓存兜底同值）；映射确定度=${pres.certainty}`,
+      )
+      this.activeAction = {
+        kind: 'melee',
+        skillId,
+        level,
+        holdKey,
+        phase: 'fire',
+        phaseMs: 0,
+        chargeMs: 0,
+        fullChargeMs: 0,
+        maxHoldMs: totalMs,
+        canCharge: false,
+        allowWalk: false,
+        aimUp: false,
+        isBoostFlame: false,
+        baseDamage: Math.round(baseSkillDmg * 2.1),
+        tickAccumMs: 0,
+        shotsFired: 1,
+        grabTarget: null,
+        underAnis: [],
+        overAnis: [],
+        presentation: {
+          motions: pres.motions.slice(),
+          durationsMs,
+          segFx: pres.segmentFx.slice(),
+          startedSeg: -1,
+          hitAni: pres.hitAni,
+        },
+      }
+    } else {
+    // Generic PVF class skill execution（t148 去占位：未映射技能统一回退该职业默认普攻动作 attack2 + 无 over 特效；
+    // 不再静默拿枪手系 `passiveobject/common/animation/fireexplosion.ani` 充当技能特效。判定/伤害/冷却不变。）
     this.pMotion = 'attack2'
     this.pMotionMs = 0
+    // t55（D）：通用职业技能动作时长优先 `.ani` 总时长（此时动作为 attack2；`.ani` 未就绪 → 旧字面量 360ms，provisional 告警）。
+    // 注：`.skl` 不直接存技能动画总时长（只有 [casting time] 读条），故以当前动作的 `.ani` 为基时长（provisional）。
+    const genAni = this.playerMotionAni(pctx, 'attack2')
+    const genDur = aniActionDurationMs(genAni)
+    if (!genDur) {
+      this.warnOnce(
+        't55:skill-duration-fallback',
+        '[t55] 通用职业技能动作 `.ani`（attack2）未就绪：maxHoldMs 回退旧字面量 360ms（provisional）',
+      )
+    }
+    this.warnOnce('t66:skill-hold:generic-class-skill', '[t66/B-08] 技能 通用职业技能（genDur 未就绪回退 360ms） maxHoldMs=genDur ? genDur.durationMs : 360 为 web 现状字面量（蓄力/连射/维持时长；无 .ani/.skl 数据可接；provisional，登记见 docs/impl/battle-feel.md §15）')
+    this.warnOnce(
+      `t148:skill-unmapped:${pctx.selfJob}:${skillId}`,
+      `[t148] 技能 #${skillId}（job ${pctx.selfJob}）未映射技能表现 → 回退职业默认普攻动作 attack2、无 over 特效（不再用 fireexplosion.ani 占位）；判定/伤害/冷却不变（通用矩形 applyHitboxDamage）`,
+    )
     this.activeAction = {
       kind: 'melee',
       skillId,
@@ -2101,7 +3882,7 @@ export class PvfDungeonEngine {
       phaseMs: 0,
       chargeMs: 0,
       fullChargeMs: 0,
-      maxHoldMs: 360,
+      maxHoldMs: genDur ? genDur.durationMs : 360,
       canCharge: false,
       allowWalk: false,
       aimUp: false,
@@ -2111,8 +3892,12 @@ export class PvfDungeonEngine {
       shotsFired: 1,
       grabTarget: null,
       underAnis: [],
-      overAnis: ['passiveobject/common/animation/fireexplosion.ani'],
+      overAnis: [],
     }
+    }
+    // t138：命中判定/伤害/受击沿用原通用分支（if/else 之外同一处 applyHitboxDamage 调用，t66/B-07 计数与告警不变）；
+    // 专属表现分支只在命中时追加真实命中特效（pres.hitAni，来自 PVF common/hiteffect；映射为命名推断）。
+    this.warnOnce('t66:skill-rect:generic-class-skill', '[t66/B-07] 矩形命中判定回退（通用职业技能 attack2 矩形判定）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
     this.applyHitboxDamage(
       this.px + (dir > 0 ? -30 : -260),
       this.px + (dir > 0 ? 260 : 30),
@@ -2123,6 +3908,8 @@ export class PvfDungeonEngine {
       4.8,
       'down',
       pctx,
+      undefined,
+      pres?.hitAni,
     )
   }
 
@@ -2141,6 +3928,7 @@ export class PvfDungeonEngine {
       maxLifeMs: 260,
       followPlayer: true,
     })
+    this.warnOnce('t66:skill-rect:skill#34-subweapon-draw', '[t66/B-07] 矩形命中判定回退（#34 重火器拔击矩形判定）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
     this.applyHitboxDamage(
       this.px + (dir > 0 ? -8 : -92),
       this.px + (dir > 0 ? 92 : 8),
@@ -2154,11 +3942,109 @@ export class PvfDungeonEngine {
     )
   }
 
+  /**
+   * t138：技能表现段切换（仅表驱动技能；见 `ActiveSkillAction.presentation`）。
+   * 按各段真实 `.ani` 帧累计时长推进：切换 `pMotion` 并把 `pMotionMs` 对齐到段内偏移，段首触发该段真实特效 `.ani`。
+   * 不改变伤害/判定：命中仍由共用矩形（applyHitboxDamage）与各技能原有逻辑负责。
+   */
+  private stepPresentationAction(act: ActiveSkillAction, pctx: DungeonPlayerContext): void {
+    const ps = act.presentation
+    if (!ps || ps.motions.length === 0) return
+    let acc = 0
+    let seg = ps.motions.length - 1
+    for (let i = 0; i < ps.durationsMs.length; i++) {
+      if (act.phaseMs < acc + ps.durationsMs[i]) {
+        seg = i
+        break
+      }
+      acc += ps.durationsMs[i]
+    }
+    if (seg === ps.startedSeg) return
+    ps.startedSeg = seg
+    const motion = ps.motions[seg] ?? ps.motions[0]
+    this.pMotion = motion
+    this.pMotionMs = Math.max(0, act.phaseMs - acc)
+    if (pctx.selfRig) void this.catalog.ensurePaperdollMotion(pctx.selfRig, motion)
+    const fx = ps.segFx[seg]
+    if (fx) this.pushPresentationFx(fx, ps.durationsMs[seg])
+  }
+
+  /**
+   * t138：段首特效（跟随玩家）。
+   * t148：寿命优先取特效 `.ani` 的**非哨兵帧累计时长**（`aniActionDurationMs`；含 10000ms 哨兵帧的
+   * `.ani` 如法师 HandStrike 特效不再按 totalMs 残留 10 秒）；缺缓存/无有效非哨兵帧时回退该段时长。
+   */
+  private pushPresentationFx(aniPath: string, fallbackLifeMs: number): void {
+    const ani = this.res.getCachedAni(aniPath)
+    const dur = aniActionDurationMs(ani)
+    const lifeMs = dur && dur.durationMs > 0 ? dur.durationMs : fallbackLifeMs
+    this.aniVfxs.push({
+      anis: [aniPath],
+      x: this.px,
+      y: this.py,
+      z: 0,
+      flipX: this.pFacingLeft,
+      elapsedMs: 0,
+      maxLifeMs: lifeMs,
+      followPlayer: true,
+    })
+  }
+
   private stepActiveSkillAction(dtMs: number, snap: FrameInputSnapshot, pctx: DungeonPlayerContext): void {
     const act = this.activeAction
     if (!act) return
-    act.phaseMs += dtMs
-    this.pMotionMs += dtMs
+    // t49：动作时序（provisional，PC EXE 的攻速/施放消费点未定位）：
+    //  - 读条技能（.skl [casting time] 存在且 >0）：读条墙钟 = casting ÷ castSpeed scale，读条期间冻结动作时钟；
+    //  - 其余动作：phaseMs/pMotionMs/chargeMs/tickAccumMs 均按 attackSpeed scale 累加（动作墙钟 = 基时长 ÷ scale）。
+    //  - 首 tick 懒初始化（ActiveSkillAction 创建点不逐一改）：普攻/冲刺已由 performNormalAttack 预置 actionScale。
+    if (act.actionScale === undefined) {
+      if (act.skillId > 0) {
+        const spec = this.catalog.peekSkillCombatSpec(pctx.selfJob, act.skillId)
+        if (!spec) {
+          // t52（BF-R1-04）：.skl 经 worker 往返读取通常 >33ms；原先只等 2 tick（33ms）→ 首击大概率丢 [casting time]。
+          // 延长到 60 tick（≈1s 墙钟；.skl 正常远快于此）：等待期间冻结动作时钟（等同读条准备）；超时仍按无读条处理 + 去重告警。
+          // 另：preloadBasicAttackAtks（main.onDungeonRoom 调用）已预载 quickSkills/allSkillSlots 的技能 spec，常态下首击不再等。
+          act.timingWaitTicks = (act.timingWaitTicks ?? 0) + 1
+          if (act.timingWaitTicks <= 60) {
+            // 主动触发一次加载（peek 内部已触发；这里确保 promise 被调度而非静默失败）
+            void this.catalog.loadSkillCombatSpec(pctx.selfJob, act.skillId).catch(() => {})
+            return
+          }
+          this.warnOnce(`t52:skill-spec-missing:${act.skillId}`, `[t52] 技能 #${act.skillId} 的 .skl 在动作开始 60 tick（约 1s）内未就绪：按无读条处理（provisional）`)
+        }
+        const timing = resolveSkillActionTiming({
+          castingTimeMs: spec?.castingTimeMs,
+          level: act.level,
+          maxLevel: spec?.maxLevel,
+          attackSpeed: pctx.selfAttackSpeed,
+          castSpeed: pctx.selfCastSpeed,
+        })
+        act.actionScale = timing.actionScale
+        act.castRemainMs = timing.castMs
+        for (const w of timing.warnings) this.warnOnce(`t49:${w}`, w)
+        if (timing.castSource === 'skl') {
+          this.warnOnce('t49:cast-rule', '[t49] 技能读条 [casting time] 按 castSpeed ÷ scale 且读条期间冻结动作时钟为 provisional（PC EXE 消费点未定位）')
+        }
+      } else {
+        const timing = resolveSkillActionTiming({
+          castingTimeMs: null,
+          level: act.level,
+          attackSpeed: pctx.selfAttackSpeed,
+          castSpeed: pctx.selfCastSpeed,
+        })
+        act.actionScale = timing.actionScale
+        act.castRemainMs = 0
+        for (const w of timing.warnings) this.warnOnce(`t49:${w}`, w)
+      }
+    }
+    // 读条期间（墙钟）：只递减读条计时，不推进 phase/pMotion（读条完成后进入动作）。
+    if ((act.castRemainMs ?? 0) > 0) {
+      act.castRemainMs = Math.max(0, (act.castRemainMs ?? 0) - dtMs)
+      return
+    }
+    const step = scaledStepMs(dtMs, act.actionScale ?? 1)
+    act.phaseMs += step
+    this.pMotionMs += step
     const dir: 1 | -1 = this.pFacingLeft ? -1 : 1
     const isHeld = snap.heldCodes.has(act.holdKey)
 
@@ -2172,6 +4058,9 @@ export class PvfDungeonEngine {
       act.kind === 'quantum'
     ) {
       if (act.kind === 'quantum' && act.phaseMs >= 240) this.pMotion = 'subweaponuponce2'
+      // t138：表驱动技能表现（剑士 4 技能）按段切换动作/触发段首特效；普通 melee 无 presentation → 不进入。
+      if (act.presentation) this.stepPresentationAction(act, pctx)
+      if (act.melee) this.stepMeleeFrameHit(act, pctx)
       if (act.phaseMs >= act.maxHoldMs) {
         this.activeAction = null
       }
@@ -2193,7 +4082,7 @@ export class PvfDungeonEngine {
         return
       }
       if (act.phase === 'charge') {
-        act.chargeMs += dtMs
+        act.chargeMs += step
         if (act.chargeMs < act.fullChargeMs) {
           act.underAnis = ['character/gunner/effect/animation/subweapon/laserrifleeffect/frontrapid2a.ani']
           act.overAnis = [
@@ -2247,11 +4136,12 @@ export class PvfDungeonEngine {
         return
       }
       if (act.phase === 'loop') {
-        act.tickAccumMs += dtMs
+        act.tickAccumMs += step
         const tickInterval = act.isBoostFlame ? 170 : 220
         const reachX = act.isBoostFlame ? 410 : 290
         if (act.tickAccumMs >= tickInterval) {
           act.tickAccumMs -= tickInterval
+          this.warnOnce('t66:skill-rect:flamethrower#13#36', '[t66/B-07] 矩形命中判定回退（#13/#36 喷火器 tick 矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(
             this.px + (dir > 0 ? 18 : -reachX),
             this.px + (dir > 0 ? reachX : -18),
@@ -2308,7 +4198,7 @@ export class PvfDungeonEngine {
               'character/gunner/effect/animation/gatlinggunshootfront.ani',
               'character/gunner/effect/animation/gatlingshell.ani',
             ]
-        act.tickAccumMs += dtMs
+        act.tickAccumMs += step
         if (act.tickAccumMs >= 95 && act.shotsFired < 20) {
           act.tickAccumMs -= 95
           act.shotsFired++
@@ -2360,7 +4250,7 @@ export class PvfDungeonEngine {
             hit.y = this.py
             hit.z = 115
             hit.vz = 4.2
-            this.invulnMs = 1500
+            this.invulnMs = this.profile.lineA.invuln.grabMs
             this.damageSingleMonster(hit, Math.round(act.baseDamage * 1.4), 0, 4.5, 'down', pctx)
             act.phase = 'loop'
             act.phaseMs = 0
@@ -2383,7 +4273,7 @@ export class PvfDungeonEngine {
       }
       if (act.phase === 'loop') {
         const gt = act.grabTarget
-        act.tickAccumMs += dtMs
+        act.tickAccumMs += step
         if (gt && gt.state !== 'dead') {
           gt.x = this.px + dir * 56
           gt.y = this.py
@@ -2439,7 +4329,10 @@ export class PvfDungeonEngine {
             hit.y = this.py
             hit.z = 0
             hit.state = 'down'
-            this.invulnMs = 1300
+            // 抓取锁定期间不跑 stepMonsters 受击分支（grabbedByPlayer 早退）；给足 downTicks 以免释放后立即起身。
+            hit.downTicksLeft = this.profile.lineA.downTicks.value
+            hit.hurtTicks = 0
+            this.invulnMs = this.profile.lineA.invuln.grabLoopMs
             act.phase = 'loop'
             act.phaseMs = 0
             act.tickAccumMs = 120
@@ -2457,7 +4350,7 @@ export class PvfDungeonEngine {
       }
       if (act.phase === 'loop') {
         const gt = act.grabTarget
-        act.tickAccumMs += dtMs
+        act.tickAccumMs += step
         if (act.tickAccumMs >= 145 && act.shotsFired < 5) {
           act.tickAccumMs -= 145
           act.shotsFired++
@@ -2467,6 +4360,7 @@ export class PvfDungeonEngine {
             this.damageSingleMonster(gt, act.baseDamage, isLast ? 44 : 0, isLast ? 3.5 : 0, 'down', pctx)
           }
           if (isLast) {
+            this.warnOnce('t66:skill-rect:punisher#6-splash', '[t66/B-07] 矩形命中判定回退（#6 踏射末击溅射矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
             this.applyHitboxDamage(
               this.px - 96,
               this.px + 96,
@@ -2540,7 +4434,7 @@ export class PvfDungeonEngine {
         return
       }
       if (act.phase === 'charge') {
-        act.chargeMs += dtMs
+        act.chargeMs += step
         const full = act.chargeMs >= act.fullChargeMs
         act.underAnis = [
           full
@@ -2580,8 +4474,8 @@ export class PvfDungeonEngine {
           this.pMotion = 'extrudershoot'
           this.pMotionMs = 0
           this.recoilVx = -dir * 4.8
-          this.shakeMs = 480
-          this.shakeAmp = 3.5
+          // t138：extruder.skl [shake screen] = 5 100 → shakeAmp=5、shakeMs=100（无标签回退原 480/3.5）
+          this.applySkillShake(71, 480, 3.5, pctx, 'extruder-fire')
           act.underAnis = ['character/gunner/effect/animation/extruder/bodyshoot1.ani']
           act.overAnis = [
             'character/gunner/effect/animation/extruder/bodyshoot2.ani',
@@ -2662,7 +4556,7 @@ export class PvfDungeonEngine {
     // 10. #73 加农炮 (Hold-to-Charge -> Fire Heavy Cannonball)
     if (act.kind === 'cannon') {
       if (act.phase === 'charge') {
-        act.chargeMs += dtMs
+        act.chargeMs += step
         if (!isHeld || act.chargeMs >= act.maxHoldMs) {
           const full = act.chargeMs >= act.fullChargeMs
           act.phase = 'fire'
@@ -2713,8 +4607,8 @@ export class PvfDungeonEngine {
     this.pMotion = 'subweaponfrontonce2'
     this.pMotionMs = 0
     this.recoilVx = -dir * (isFullCharge ? 5.6 : 2.8)
-    this.shakeMs = isFullCharge ? 460 : 240
-    this.shakeAmp = isFullCharge ? 3.2 : 1.6
+    // t138：laserrifle.skl [shake screen] = 2 500（#39 激光炮；#41 蓄电激光炮的 .skl 无标签 → 保留原回退）
+    this.applySkillShake(act.skillId, isFullCharge ? 460 : 240, isFullCharge ? 3.2 : 1.6, pctx, 'laser-fire')
 
     act.underAnis = ['character/gunner/effect/animation/subweapon/laserrifleeffect/frontonce2a.ani']
     act.overAnis = isFullCharge
@@ -2743,6 +4637,7 @@ export class PvfDungeonEngine {
 
     const dmg = Math.round(act.baseDamage * (isFullCharge ? 1.42 : 1.0))
     const halfY = isFullCharge ? 62 : 42
+    this.warnOnce('t66:skill-rect:laser#39#41', '[t66/B-07] 矩形命中判定回退（#39/#41 激光炮 beam 矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
     this.applyHitboxDamage(
       dir > 0 ? this.px + 10 : this.px - beamLen,
       dir > 0 ? this.px + beamLen : this.px - 10,
@@ -2757,6 +4652,7 @@ export class PvfDungeonEngine {
   }
 
   private stepProjectiles(dtMs: number, snap: FrameInputSnapshot, pctx: DungeonPlayerContext): void {
+    const dtSec = dtMs / 1000
     const wr = this.roomMap?.walkRects[0]
     const minX = wr ? wr.x + 16 : 20
     const maxX = wr ? wr.x + wr.w - 16 : (this.roomMap?.width ?? 896) - 20
@@ -2804,8 +4700,8 @@ export class PvfDungeonEngine {
         p.z += p.vz
         if (p.z <= 0) {
           this.projectiles.splice(i, 1)
-          this.shakeMs = 560
-          this.shakeAmp = 4.5
+          // t138：uraniumbomb.skl [shake screen] = 3 300（#45 量子爆弹落地）
+          this.applySkillShake(45, 560, 4.5, pctx, 'quantum-warhead')
           this.aniVfxs.push({
             anis: [
               'passiveobject/character/gunner/animation/uraniumbomb/floor_normal.ani',
@@ -2821,6 +4717,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 780,
           })
+          this.warnOnce('t66:skill-rect:projectile:quantum_warhead', '[t66/B-07] 矩形命中判定回退（量子爆头 warhead 爆炸矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(
             p.x - 195,
             p.x + 195,
@@ -2846,8 +4743,8 @@ export class PvfDungeonEngine {
         }
         if (p.elapsedMs >= p.maxLifeMs) {
           this.projectiles.splice(i, 1)
-          this.shakeMs = 260
-          this.shakeAmp = 2.2
+          // t138：steyrheavyrifle.skl 无 [shake screen] → 回退原 260/2.2
+          this.applySkillShake(40, 260, 2.2, pctx, 'steyr-stuck')
           this.aniVfxs.push({
             anis: [
               'passiveobject/common/animation/fireexplosion.ani',
@@ -2860,6 +4757,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 460,
           })
+          this.warnOnce('t66:skill-rect:projectile:steyr_stuck', '[t66/B-07] 矩形命中判定回退（steyr 黏弹爆炸矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(
             p.x - 115,
             p.x + 115,
@@ -2879,7 +4777,9 @@ export class PvfDungeonEngine {
       if (p.kind === 'stinger_main') {
         p.x += p.vx
         p.z += p.vz
-        p.vz -= 0.25
+        // 投掷物重力：profile lineA.projectileGravityPxPerSecSq.stinger（provisional：旧 0.25 px/tick² ×60²=900 px/s²），
+        // 按 px/s² × dtSec / tickHz 换算回 px/tick²（投掷物速度仍为 px/tick，整条投掷物数据化归 t20）。
+        p.vz -= (this.profile.lineA.projectileGravityPxPerSecSq.stinger * dtSec) / this.profile.tickHz
         const holdStill = p.holdKey ? snap.heldCodes.has(p.holdKey) : false
         if ((p.elapsedMs >= 220 && !holdStill) || p.elapsedMs >= p.maxLifeMs) {
           this.projectiles.splice(i, 1)
@@ -2932,8 +4832,8 @@ export class PvfDungeonEngine {
         p.z += p.vz
         if (p.z <= 0 || p.elapsedMs >= p.maxLifeMs) {
           this.projectiles.splice(i, 1)
-          this.shakeMs = 240
-          this.shakeAmp = 2.0
+          // t138：stinger.skl 无 [shake screen] → 回退原 240/2.0
+          this.applySkillShake(75, 240, 2.0, pctx, 'stinger-sub')
           this.aniVfxs.push({
             anis: [
               'passiveobject/character/gunner/animation/stinger/expfloornormal.ani',
@@ -2947,6 +4847,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 460,
           })
+          this.warnOnce('t66:skill-rect:projectile:stinger_sub', '[t66/B-07] 矩形命中判定回退（飞弹子子弹爆炸矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(p.x - 95, p.x + 95, p.y - 54, p.y + 54, p.damage, p.knockbackX, p.launchVz, 'down', pctx)
         }
         continue
@@ -2970,6 +4871,7 @@ export class PvfDungeonEngine {
         p.tickAccumMs = (p.tickAccumMs ?? 0) + dtMs
         if (p.tickAccumMs >= 240) {
           p.tickAccumMs -= 240
+          this.warnOnce('t66:skill-rect:projectile:satellite_beam', '[t66/B-07] 矩形命中判定回退（#54 卫星射线矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(p.x - 52, p.x + 52, p.y - 34, p.y + 34, p.damage, 3, 0, 'damage', pctx)
         }
         if (p.elapsedMs >= p.maxLifeMs) this.projectiles.splice(i, 1)
@@ -2980,7 +4882,8 @@ export class PvfDungeonEngine {
       if (p.kind === 'grenade') {
         p.x += p.vx
         p.z += p.vz
-        p.vz -= 0.42
+        // 投掷物重力：profile lineA.projectileGravityPxPerSecSq.grenade（provisional：旧 0.42 px/tick² ×60²=1512 px/s²）。
+        p.vz -= (this.profile.lineA.projectileGravityPxPerSecSq.grenade * dtSec) / this.profile.tickHz
         const hitMob = this.monsters.find(
           (m) => m.state !== 'dead' && m.hp > 0 && Math.abs(m.x - p.x) <= 36 && Math.abs(m.y - p.y) <= 32 && Math.abs(m.z + 36 - p.z) <= 44,
         )
@@ -3010,6 +4913,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 420,
           })
+          this.warnOnce('t66:skill-rect:projectile:grenade', '[t66/B-07] 矩形命中判定回退（grenade 爆炸矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(
             p.x - 108,
             p.x + 108,
@@ -3032,7 +4936,7 @@ export class PvfDungeonEngine {
       p.z = Math.max(0, p.z + p.vz)
 
       // Check destructible room objects along trajectory
-      this.damageBreakablesInBox(p.x - 24, p.x + 24, p.y - 24, p.y + 24)
+      this.damageBreakablesInBox(p.x - 24, p.x + 24, p.y - 24, p.y + 24, pctx)
 
       // X-1 Extruder Sphere drags hit monsters along with it until detonation!
       if (p.kind === 'extruder_ball') {
@@ -3044,8 +4948,8 @@ export class PvfDungeonEngine {
         }
         if (p.elapsedMs >= p.maxLifeMs || p.x <= minX || p.x >= maxX) {
           this.projectiles.splice(i, 1)
-          this.shakeMs = 520
-          this.shakeAmp = 4.2
+          // t138：extruder.skl [shake screen] = 5 100（球爆与开火同用技能级标签；无标签回退原 520/4.2）
+          this.applySkillShake(71, 520, 4.2, pctx, 'extruder-ball')
           this.aniVfxs.push({
             anis: [
               'passiveobject/character/gunner/animation/extruder/exp1.ani',
@@ -3059,6 +4963,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 620,
           })
+          this.warnOnce('t66:skill-rect:projectile:extruder_ball', '[t66/B-07] 矩形命中判定回退（extruder 子弹矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(p.x - 180, p.x + 180, p.y - 96, p.y + 96, p.damage, p.knockbackX, p.launchVz, 'down', pctx)
         }
         continue
@@ -3119,7 +5024,11 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 180,
           })
-          this.damageSingleMonster(mob, p.damage, p.knockbackX, p.launchVz, p.reaction, pctx)
+          // 普攻子弹：launchPxPerSec 为 .atk [lift up] px/s → 换成 damageSingleMonster 的 px/tick 入参（其内 ×tickHz×scale）；
+          // 其它投掷物（技能）仍走旧 launchVz px/tick（数据化归线 B/t20）。
+          const launchVzArg = p.launchPxPerSec !== undefined ? p.launchPxPerSec / this.profile.tickHz : p.launchVz
+          // t137：子弹 `.atk [hit wav]`（p.hitWav 由普攻子弹/跳跃子弹创建时写入；技能子弹无）
+          this.damageSingleMonster(mob, p.damage, p.knockbackX, launchVzArg, p.reaction, pctx, undefined, p.hitWav)
           p.pierceLeft--
           if (p.pierceLeft <= 0) {
             consumed = true
@@ -3142,6 +5051,7 @@ export class PvfDungeonEngine {
             elapsedMs: 0,
             maxLifeMs: 420,
           })
+          this.warnOnce('t66:skill-rect:projectile:cannon', '[t66/B-07] 矩形命中判定回退（#73 加农炮弹矩形）：applyHitboxDamage 硬编码盒，provisional（无 0x0F 帧框/投射物或爆炸类效果；登记见 docs/impl/battle-feel.md §15）')
           this.applyHitboxDamage(p.x - 120, p.x + 120, p.y - 64, p.y + 64, p.damage, p.knockbackX, p.launchVz, 'down', pctx)
         }
         this.projectiles.splice(i, 1)
@@ -3159,7 +5069,13 @@ export class PvfDungeonEngine {
     return null
   }
 
-  private damageBreakablesInBox(minX: number, maxX: number, minY: number, maxY: number): void {
+  private damageBreakablesInBox(
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    pctx?: DungeonPlayerContext,
+  ): void {
     for (const br of this.breakables) {
       if (br.state === 'destroyed') continue
       if (
@@ -3172,6 +5088,7 @@ export class PvfDungeonEngine {
           br.state = 'destroyed'
           br.stateMs = 0
           if (br.destroyWav) void this.audio.playSfxTag(br.destroyWav)
+          this.onBreakableDestroyed(br, pctx)
         } else if (br.state === 'intact') {
           br.state = 'shaking'
           br.stateMs = 0
@@ -3181,6 +5098,38 @@ export class PvfDungeonEngine {
     }
   }
 
+  /** ROOM-02（AI-09）：可破坏物破坏 → 1:42 DIE_MONSTER isObject=true（服务端按 body[26] 标识）＋本地生成预生成掉落（0:29 对象条目 uid）。 */
+  private onBreakableDestroyed(br: LiveBreakable, pctx?: DungeonPlayerContext): void {
+    if (br.dieSent) return
+    br.dieSent = true
+    this.client.sendDieMonster(br.poId, pctx?.selfActorId ?? 0, true)
+    if (br.dropObjId !== undefined && br.dropObjId > 0 && br.dropItemId !== undefined) {
+      const itemId = br.dropItemId
+      if (itemId > 0) {
+        void this.tooltipEngine.loadItem(itemId)
+        void this.catalog.getItemIcon(itemId)
+      }
+      this.drops.push({
+        objId: br.dropObjId,
+        itemId,
+        count: Math.max(1, br.dropCount ?? 1),
+        x: br.x,
+        y: br.y,
+        z: 4,
+        vz: 4.2,
+        pickedSent: false,
+      })
+    }
+  }
+
+  /**
+   * 命中判定：3D AABB 相交（线 A，BOX-01/03）。
+   * 旧实现是对 mob.x/mob.y 的 2D 点入矩形（无 Z、无体型、无 hurtbox）；现在：
+   *  - 攻击盒 = 调用方给出的 XY 矩形 + profile.lineA.hitboxes.playerAttackZMin..playerAttackDepth（Z 深度）；
+   *  - 受击盒 = 怪物 hurtbox（.mob width/floatingHeight 数据驱动 + profile lineA 缺省；down 时高度 28）；
+   *  - 相交用严格不等（boxesOverlap，与 Go Rect3D.Overlaps 同语义）。
+   * 帧级 .ani 0x0F 框（普攻普攻 attack3 帧 2/3）走 tryNormalAttackFrameHit；EXE 激活/去重函数未定位（t1 §8.2）。
+   */
   private applyHitboxDamage(
     minX: number,
     maxX: number,
@@ -3192,19 +5141,257 @@ export class PvfDungeonEngine {
     reaction: 'damage' | 'down' | 'none',
     pctx: DungeonPlayerContext,
     statusKind?: 'electro' | 'freeze' | 'stun',
+    /** t138：命中特效 `.ani`（仅专属技能表现分支传入；null/缺省 = 不追加，不影响判定/伤害）。 */
+    hitAni?: string | null,
   ): void {
-    this.damageBreakablesInBox(minX, maxX, minY, maxY)
+    this.damageBreakablesInBox(minX, maxX, minY, maxY, pctx)
+    const hb = this.profile.lineA.hitboxes
+    const atkBox: Box3D = {
+      x: minX,
+      y: minY,
+      z: hb.playerAttackZMin,
+      w: maxX - minX,
+      h: maxY - minY,
+      d: hb.playerAttackDepth,
+    }
     let hitAny = false
     for (const mob of this.monsters) {
       if (mob.state === 'dead' || mob.hp <= 0) continue
-      if (mob.x >= minX && mob.x <= maxX && mob.y >= minY && mob.y <= maxY) {
+      if (boxesOverlap(atkBox, this.mobHurtBox(mob))) {
         hitAny = true
         this.damageSingleMonster(mob, baseDamage, knockbackX, launchVz, reaction, pctx, statusKind)
+        // t138：专属表现技能的命中特效（hitAni 非空）；t139（CF-27）：通用矩形技能（hitAni 缺省/undefined）补默认中性火花；
+        // hitAni === null 为显式不追加（保留 t138 语义）。每怪每 tick 最多 1 个默认火花（多段/多调用去重）。
+        if (hitAni) this.spawnHitFxAt(hitAni, mob.x, mob.y, mob.z + 30)
+        else if (hitAni !== null) this.spawnDefaultHitFx(mob)
       }
     }
     if (hitAny) {
-      this.hitstopTicks = Math.max(this.hitstopTicks, 2)
+      // hitstop 独立顿帧：静态未定位（t1 §8.1）；profile 默认 0=不启用；旧 TS 写死 2 tick 作废。
+      if (this.profile.lineA.hitstop.ticks > 0) {
+        this.hitstopTicks = Math.max(this.hitstopTicks, this.profile.lineA.hitstop.ticks)
+      }
     }
+  }
+
+  /**
+   * t138：在命中点生成真实的命中特效 `.ani`（世界坐标；t148：寿命优先取非哨兵帧累计时长，缺缓存回退 200ms）。
+   * 不播放音效（t137：aniVfxs 帧 sound 循环负责；命中音效走 .atk [hit wav] 通道）。
+   */
+  private spawnHitFxAt(aniPath: string, x: number, y: number, z: number): void {
+    const ani = this.res.getCachedAni(aniPath)
+    const dur = aniActionDurationMs(ani)
+    const lifeMs = dur && dur.durationMs > 0 ? dur.durationMs : 200
+    this.aniVfxs.push({
+      anis: [aniPath],
+      x,
+      y,
+      z,
+      flipX: this.pFacingLeft,
+      elapsedMs: 0,
+      maxLifeMs: lifeMs,
+    })
+  }
+
+  /**
+   * t138：技能屏幕震动消费 `.skl [shake screen]`（`sklParser` 已解析：首值→shakeIntensity、次值→shakeMs）。
+   * 有标签 → 用 PVF 数据（强度直接作像素幅度，强度→px 映射尚未在 PC 实证，[待证]）；无标签/未就绪 → 保留原硬编码回退并告警一次。
+   * 仅影响镜头震动强度/时长，不影响判定/伤害。
+   */
+  private applySkillShake(
+    skillId: number,
+    fallbackMs: number,
+    fallbackAmp: number,
+    pctx: DungeonPlayerContext,
+    site: string,
+  ): void {
+    const spec = this.catalog.peekSkillCombatSpec(pctx.selfJob, skillId)
+    if (spec && spec.shakeMs > 0) {
+      this.shakeMs = spec.shakeMs
+      this.shakeAmp = spec.shakeIntensity > 0 ? spec.shakeIntensity : fallbackAmp
+      this.warnOnce(
+        `t138:shake:${skillId}:${site}`,
+        `[t138] 屏幕震动来自 .skl [shake screen]：技能 #${skillId} ${site} → shakeMs=${this.shakeMs}、shakeAmp=${this.shakeAmp}（强度=像素幅度，待证）`,
+      )
+    } else {
+      this.shakeMs = fallbackMs
+      this.shakeAmp = fallbackAmp
+      this.warnOnce(
+        `t138:shake-fallback:${skillId}:${site}`,
+        `[t138] 技能 #${skillId} ${site} 无 .skl [shake screen] 数据（未就绪或未写标签）→ 回退原硬编码 ${fallbackMs}ms/${fallbackAmp}`,
+      )
+    }
+  }
+
+  /**
+   * 剑士近战普攻帧级命中（线 A，BOX-01/06）：
+   *   - 取 pctx.selfRig 的 body 层 `.ani`（与 drawPaperdoll 同一路径与时钟），用 sampleFrameBoxes 按帧 delay_ms 取 0x0F attackBoxes；
+   *   - attack1/2 的 `.ani` 无 0x0F 攻击框（t2 §4，来源未定位）→ 用 profile lineA.hitboxes.playerAttack1/2Fallback（provisional），
+   *     生效帧与 Go 内核一致：帧索引 2..5；
+   *   - attack3 用真实 `.ani` 帧 2/3 的 box（x-32,y-13,z0,w179,h26,d94 / x15,y-13,z1,w137,h26,d138）；
+   *   - 3D AABB 与 mobHurtBox 相交；每目标每次攻击只命中一次（hitMobs）；不再用「按键当帧一次性
+   *     2D 矩形（x±130, y±42）」的旧逻辑。EXE 的激活/去重函数未定位，本轮按帧 delay_ms 逐帧采样并单次命中去重（provisional）。
+   */
+  private stepMeleeFrameHit(act: ActiveSkillAction, pctx: DungeonPlayerContext): void {
+    const melee = act.melee
+    if (!melee) return
+    const stem = (this.pMotion === 'attack' ? 'attack1' : this.pMotion).toLowerCase()
+    const animClock = this.pDashing ? this.pMotionMs * 1.55 : this.pMotionMs
+    this.stepMeleeFrameHitFor(melee, stem, animClock, pctx)
+  }
+
+  /**
+   * t49：帧级近战判定通用实现（地面普攻/冲刺/跳跃共用；时钟由调用方按攻速缩放后传入）。
+   * 逻辑与线 A 版本一致：`.ani` 当前帧 0x0F 框 → boxToWorld → 3D AABB；attack1/2 无 0x0F 帧框时在帧 2..5 用 profile 回退表；
+   * `.ani` 未缓存（首击异步窗口）时：有 fallbackBox（冲刺/跳跃）用该局部框近似，否则 attack1/2 用 profile 回退。
+   */
+  private stepMeleeFrameHitFor(melee: MeleeHitState, stem: string, animClock: number, pctx: DungeonPlayerContext): void {
+    const prof = this.profile
+    const hb = prof.lineA.hitboxes
+    const rig = pctx.selfRig
+    let localBoxes: Box3D[] = []
+    let frameIdx = -1
+    let aniReady = false
+    if (rig) {
+      const bodyLayer = rig.layers.find((l) => l.partType === 'body') ?? rig.layers[0]
+      if (bodyLayer) {
+        const aniPath = bodyLayer.anis[stem] ?? `${bodyLayer.layerDir}/${stem}.ani`
+        const ani = this.res.getCachedAni(aniPath)
+        if (ani) {
+          aniReady = true
+          const sampled = sampleFrameBoxes(ani.frames, animClock)
+          if (sampled) {
+            frameIdx = sampled.frameIdx
+            localBoxes = sampled.attackBoxes
+          }
+        }
+      }
+    }
+    if (localBoxes.length === 0) {
+      // .ani 无 0x0F 帧框（attack1/2，t2 §4）或 `.ani` 尚未缓存（首次攻击异步载入中，数据未就绪）→
+      // 用 profile lineA.hitboxes 的可配置 fallback 表（provisional；attack3 用 attack2 fallback 占位，并在此注明）。
+      // 数据就绪后（aniReady）才以帧框为准；attack3 帧 2/3 的帧窗内才有框，其余帧不命中。
+      if (!aniReady) {
+        // t66（B-10）：`.ani` 未就绪的 fallback 分支逐处带动作名告警（provisional 回退；t65 数据层 B-10 在 profile 侧标注来源）
+        if (melee.fallbackBox) {
+          this.warnOnce(
+            `t66:b10-fallback:${stem}:localbox`,
+            `[t66/B-10] 动作 ${stem} 的 .ani 未就绪 → 用该动作的局部 fallbackBox 近似判定（provisional；非 .ani 0x0F 帧框；登记 docs/impl/battle-feel.md §15）`,
+          )
+          localBoxes = [melee.fallbackBox]
+        } else if (stem === 'attack1' || stem === 'attack2') {
+          this.warnOnce(
+            `t66:b10-fallback:${stem}:profile`,
+            `[t66/B-10] 动作 ${stem} 的 .ani 未就绪 → 用 profile.lineA.hitboxes.${stem === 'attack1' ? 'playerAttack1Fallback' : 'playerAttack2Fallback'} 矩形（provisional；t49/t65 数据层标注）`,
+          )
+          localBoxes = [stem === 'attack1' ? hb.playerAttack1Fallback : hb.playerAttack2Fallback]
+        }
+      } else if (isPlayerAttackFallbackFrame(frameIdx, hb.playerAttackFrameWindow ?? [2, 5]) && (stem === 'attack1' || stem === 'attack2')) {
+        // t66（B-10）：.ani 就绪但无 0x0F 帧框（attack1/2）→ 帧窗 2..5 内用 profile 回退矩形（带动作名告警）
+        this.warnOnce(
+          `t66:b10-fallback:${stem}:frame2to5`,
+          `[t66/B-10] 动作 ${stem} 的 .ani 无 0x0F 帧框（t2 §4）→ 帧窗 2..5 用 profile.lineA.hitboxes.${stem === 'attack1' ? 'playerAttack1Fallback' : 'playerAttack2Fallback'} 矩形判定（provisional；帧 ${frameIdx}）`,
+        )
+        localBoxes = [stem === 'attack1' ? hb.playerAttack1Fallback : hb.playerAttack2Fallback]
+      } else {
+        // 数据就绪但当前帧无 0x0F 框（attack3 帧 0/1/4..8、dashattack/jumpattack 非框帧、枪手无框动作）→ 不命中
+        return
+      }
+    }
+    if (localBoxes.length === 0) return
+    const dir: 1 | -1 = this.pFacingLeft ? -1 : 1
+    for (const lb of localBoxes) {
+      const atkBox = boxToWorld(lb, this.px, this.py, this.pz, dir)
+      this.damageBreakablesInBox(atkBox.x, atkBox.x + atkBox.w, atkBox.y, atkBox.y + atkBox.h, pctx)
+      for (const mob of this.monsters) {
+        if (mob.state === 'dead' || mob.hp <= 0) continue
+        if (melee.hitMobs.has(mob.objId)) continue
+        // t52（X 普攻 Y 判定）：`.ani` 帧框 Y 半深仅 13–16（jumpattack/attack3/fallback），叠加 `.mob depth→halfH=5` 后
+        // 有效 |dy| ≤ 18–21px（旧版近战为 py±42）→ 2.5D 站位下 X 普攻频繁打空（t50 实测）。Y 方向改同源容差
+        // meleeAttackYHalfDepth（boxHalfH 与目标 hurtbox halfH 取大，|dy| ≤ PLAYER_MELEE_VERTICAL_TOLERANCE_PX=42 必相交）；
+        // X/Z 仍用 `.ani` 帧框几何（单侧朝向/boxToWorld 不变）。provisional，告警见 meleeAttackYHalfDepth 注册说明。
+        const mobDim = this.mobHurtDimsOf(mob)
+        const mobBox = hurtBoxAt(mob.x, mob.y, mob.z, mobDim)
+        const boxHalfH = Math.max(1, Math.round(atkBox.h / 2))
+        // t66（B-09 消费点，t65 数据层新接口）：容差走 profile 可选覆盖 `combat.meleeAttack.verticalTolerancePx`
+        // 或回退 `ext:player.melee.verticalTolerancePx`（缺省 42）——warnings/fallbackUsed 经 warnOnce 输出（去重）。
+        const meleeTolW: string[] = []
+        const meleeTolF: string[] = []
+        const meleeTol = resolveMeleeYTolerance({ profile: this.versionProfile as unknown as { combat?: import('./data-pvf/types.ts').CombatSection | null } | null, warnings: meleeTolW, fallbackUsed: meleeTolF })
+        for (const w of meleeTolW) this.warnOnce(`t66:b09-melee-tol:${w}`, w)
+        this.warnOnce(
+          't66:b09-melee-tol:info',
+          `[t66/B-09] 近战 Y 容差 = ${meleeTol.tolerancePx}px（来源 ${meleeTol.source}；profile.combat.meleeAttack.verticalTolerancePx 可覆盖，缺省回退 ext:player.melee.verticalTolerancePx=42；provisional 旧 web 现状）`,
+        )
+        const yHalf = meleeAttackYHalfDepth({ boxHalfH, targetHalfH: mobDim.halfH, tolerance: meleeTol.tolerancePx })
+        const cy = atkBox.y + atkBox.h / 2
+        const atkBoxY: Box3D = { ...atkBox, y: cy - yHalf, h: yHalf * 2 }
+        if (!boxesOverlap(atkBoxY, mobBox)) continue
+        melee.hitMobs.add(mob.objId)
+        // 与 Go 同单位：melee.liftUpPxPerSec = 原始 .atk [lift up]（px/s）；
+        // damageSingleMonster 的 launchVz 入参是旧 px/tick 语义（内部 ×tickHz×liftUpVz.scale），故此处 /tickHz 换算，
+        // 结果 = liftUpPxPerSec × scale（px/s），与 Go applyPlayerHit 的 info.LiftUp×scale 一致。
+        this.damageSingleMonster(
+          mob,
+          melee.damage,
+          melee.pushAside,
+          melee.liftUpPxPerSec / this.profile.tickHz,
+          melee.reaction,
+          pctx,
+          melee.statusKind,
+          // t137：`.atk [hit wav]`（空=不播）
+          melee.hitWav,
+        )
+        // t138：剑士普攻三段（attack1/2/3）命中时追加真实命中特效（common/hiteffect，200ms 3 帧；`.atk` 无 hit effect 字段）。
+        // 仅在命中成功后生成、不参与判定/伤害。
+        // t139（CF-27）：其他职业普攻 / 剑士冲刺·跳跃普攻 / 帧级技能命中（此前无火花）→ 补默认中性火花（每怪每 tick 限 1，不重复 t138 剑士普攻）。
+        const t138Covered =
+          pctx.selfJob === 0 && (stem === 'attack1' || stem === 'attack2' || stem === 'attack3')
+        if (t138Covered) {
+          const hitFx = NORMAL_ATTACK_HIT_FX[0]
+          if (hitFx) this.spawnHitFxAt(hitFx, mob.x, mob.y, mob.z + 30)
+        } else {
+          this.spawnDefaultHitFx(mob)
+        }
+        if (prof.lineA.hitstop.ticks > 0) {
+          this.hitstopTicks = Math.max(this.hitstopTicks, prof.lineA.hitstop.ticks)
+        }
+      }
+    }
+  }
+
+  /**
+   * t49：怪物受击盒（3D AABB）改用 t48 纯函数：.mob width/depth + `.ani` 0x0E 帧框（攻击动作 .ani 的 damageBoxes，provisional）
+   * → halfW/halfH/height；倒地用 heightDown=28。数据缺失回退与告警由 resolveMobHurtDims 产出（去重输出）。
+   */
+  private mobHurtDimsOf(mob: LiveMonster) {
+    const down = mob.state === 'down'
+    const attackAni = down ? undefined : this.res.getCachedAni(mob.def?.anis.attack ?? '')
+    const dims = resolveMobHurtDims(
+      this.versionProfile,
+      {
+        width: mob.def?.parsed?.width ?? mob.def?.width,
+        depth: mob.def?.depth,
+        floatingHeight: mob.def?.floatingHeight,
+      },
+      { down, ...(attackAni ? { aniDamageBoxes: damageBoxHurtDimsFromAni(attackAni) } : {}) },
+    )
+    for (const w of dims.warnings) this.warnOnce(`hurtdims:${w}`, `[t49] ${w}`)
+    return dims
+  }
+
+  private mobHurtBox(mob: LiveMonster): Box3D {
+    return hurtBoxAt(mob.x, mob.y, mob.z, this.mobHurtDimsOf(mob))
+  }
+
+  /**
+   * t49：玩家 hurtbox（3D AABB）改用 t48 纯函数：.chr [width]/[depth]（JobClassMeta；gunner/atfighter 40/10 → halfW 20/halfH 5）
+   * → halfW/halfH/height（92）；缺 .chr 尺寸回退 22/16/92 并告警。`pChrDims` 在 stepDungeon 每 tick 由 pctx.selfJob 刷新。
+   */
+  private playerHurtBox(): Box3D {
+    const dims = resolvePlayerHurtDims(this.versionProfile, this.pChrDims)
+    for (const w of dims.warnings) this.warnOnce(`phurtdims:${w}`, `[t49] ${w}`)
+    return hurtBoxAt(this.px, this.py, this.pz, dims)
   }
 
   private damageSingleMonster(
@@ -3212,17 +5399,28 @@ export class PvfDungeonEngine {
     baseDamage: number,
     knockbackX: number,
     launchVz: number,
-    reaction: 'damage' | 'down' | 'none',
+    reaction: 'damage' | 'down' | 'none' | 'damage except human',
     pctx: DungeonPlayerContext,
     statusKind?: 'electro' | 'freeze' | 'stun',
+    /** t137：所用 `.atk` 的 [hit wav]（命中成功时播；空=无）。 */
+    hitWav?: string,
   ): void {
     if (mob.state === 'dead' || mob.hp <= 0) return
+    // 起身无敌（standUpInvincibleMs.pve=500ms）：无敌期间不接受伤害与受击（线 A，BOUNCE-02）。
+    if (mob.invulnMs > 0) return
     const dir = this.pFacingLeft ? -1 : 1
     const isAerialHit = mob.z > 12
     const isBackHit = (dir > 0 && !mob.facingLeft) || (dir < 0 && mob.facingLeft)
-    const crit = Math.random() < 0.28
-    const variance = 0.92 + Math.random() * 0.16
-    let dmg = Math.max(1, Math.round(baseDamage * variance * (crit ? 1.5 : 1.0) * (isBackHit ? 1.08 : 1.0)))
+    // 线 B（§8.1#1）：伤害/暴击/背击/浮动经 computeDamage（profile.combat 数据驱动 + 显式回退表；默认值同旧硬编码，
+    // 全部 provisional 并逐项告警去重）。versionProfile 由 main.ts 按版本识别注入（exact 才进入玩法）。
+    const combatHit = computeDamage({
+      profile: this.versionProfile as unknown as VersionProfile,
+      attackPower: baseDamage,
+      backAttack: isBackHit,
+    })
+    const crit = combatHit.crit
+    let dmg = combatHit.damage
+    for (const w of combatHit.warnings) this.warnOnce(`combat:${w}`, `[combat] ${w}`)
 
     // Trigger Electrocution (`感电`) bonus lightning damage on hit!
     if (mob.electroMs > 0 && mob.electroBonusDmg > 0) {
@@ -3247,17 +5445,33 @@ export class PvfDungeonEngine {
       })
     }
 
-    if (statusKind === 'electro') {
-      mob.electroMs = 8000
-      mob.electroBonusDmg = Math.max(12, Math.round(baseDamage * 0.24))
-    } else if (statusKind === 'freeze') {
-      mob.freezeMs = 3500
-    } else if (statusKind === 'stun') {
-      mob.stunMs = 2400
+    // t66（B-05）：状态异常时长/附加伤害移入显式回退表（profile.statusEffects 可覆盖），逐项告警（不再硬编码静默）。
+    if (statusKind) {
+      const fx = resolveT66StatusEffects(this.versionProfile)
+      for (const w of fx.warnings) this.warnOnce(`t66:stat:${w}`, w)
+      if (statusKind === 'electro') {
+        mob.electroMs = fx.values.electroDurationMs
+        mob.electroBonusDmg = Math.max(fx.values.electroBonusMin, Math.round(baseDamage * fx.values.electroBonusPct))
+      } else if (statusKind === 'freeze') {
+        mob.freezeMs = fx.values.freezeDurationMs
+      } else if (statusKind === 'stun') {
+        mob.stunMs = fx.values.stunDurationMs
+      }
     }
 
     mob.hp = Math.max(0, mob.hp - dmg)
     this.targetMonster = mob
+
+    // t137：命中音效（数据驱动；逐 hit 一次）：玩家攻击命中 → 所用 `.atk [hit wav]`；
+    // 怪物受击 → `.mob [damage sound]`；致死 → `.mob [die sound]`（在下方死亡分支播）。
+    // [待证] PC 精确触发帧/多段命中节流未实测；空标签不播。
+    if (hitWav) void this.audio.playSfxTag(hitWav)
+    if (mob.hp > 0) {
+      if (mob.def?.damageSound) void this.audio.playSfxTag(mob.def.damageSound)
+      // t147：`.act [MOTION][SOUND]` 受击动作（damage1）起手首条（[推断/中]；与 `.mob [damage sound]` 同标签 → 去重不重播）
+      const actDmgTag = mob.def?.actDamageSound ?? ''
+      if (actDmgTag && actDmgTag !== mob.def?.damageSound) void this.audio.playSfxTag(actDmgTag)
+    }
 
     this.totalHitsDealt++
     if (isAerialHit || isBackHit || this.comboCount >= 2) {
@@ -3270,22 +5484,81 @@ export class PvfDungeonEngine {
     this.dmgTexts.push({
       x: mob.x + Math.round((Math.random() - 0.5) * 24),
       y: mob.y - 78 - mob.z,
-      text: String(dmg),
+      // t139（CF-20）：PC 实测暴击数字「暴击 94」→ 暴击时前缀「暴击 」；普通伤害仍为纯数字（PC 实测「12」）。[待证] 字号/颜色未改。
+      text: crit ? `暴击 ${dmg}` : String(dmg),
       crit,
       lifeMs: 820,
     })
 
-    // Weight-scaled PVF knockback & launch physics (`.mob` `[weight]` + `[hit recovery]`)
-    const weightScale = Math.max(0.45, Math.min(1.25, 45000 / Math.max(20000, mob.def?.weight ?? 45000)))
+    // 线 A 受击硬直/击退/浮空（sub_5062F0，t1 §5.2）：profile 驱动；不再用旧 TS 的即时跳位、
+    // weightScale=45000/weight、hitstunMs=clamp(520-0.22*recov,220,560) 自造公式。
+    // 初速：reaction damage(1)→800 px/s、down(2)→400 px/s、none(0)→else 分支（400/150 与插值取 min）；
+    // delay=trunc(hitStopRaw*0.01*333)=199ms（hitStopRaw=60 为 provisional/工具默认/待 t4 校准）；
+    // 减速：-1000*speed/delay 的整数截断（随朝向取反）。击退由速度积分（stepMonsters）完成，不再瞬时跳位。
+    // t80（SA2-05/06）：hitRecovery 异常 clamp + 硬直策略（默认 pc-evidence 不消费 hitRecovery 并显式告警；
+    // profile.lineA.hitRecoveryPolicy='web-formula' 才走旧 web 公式）；.atk [push aside]/技能 knockbackX → 受击初速
+    // （provisional ×3.6；0/缺失回退 reaction 原速）；accel 按最终 speed/delay 以同式重算。
+    const reactionCls = reactionClass(reaction)
+    const recSan = sanitizeT80MonsterHitRecovery(mob.def?.hitRecovery, this.profile.lineA.fallbacks.hitRecoveryMs)
+    const hit = computeHitReaction(this.profile, {
+      reactionClass: reactionCls,
+      hitStopRaw: this.profile.lineA.hitStopRaw.value,
+      hitRecovery: recSan.hitRecovery,
+      mode: 'pve',
+    })
+    // 线 A（R1-A8）：hit.warnings 去重输出（同一消息只警告一次）；reaction=3 等 provisional 分支必须可见。
+    for (const w of hit.warnings) {
+      const wk = `hitwarn:${w}`
+      if (this.warnedKeys.has(wk)) continue
+      this.warnedKeys.add(wk)
+      console.warn(`[line-a] ${w}`)
+    }
+    // t80/SA2-05：damage/down 硬直策略（默认 pc-evidence：沿用 computeHitReaction.delayMs、不消费 hitRecovery → 显式告警+登记；
+    // profile.lineA.hitRecoveryPolicy='web-formula' 显式 opt-in → 旧 web 公式覆盖 delay（provisional，走 resolveMonsterHitstunMs））。
+    const hitstunPol = resolveT80MonsterHitstun({
+      profile: this.profile,
+      versionProfile: this.versionProfile as VersionProfile | null,
+      reactionClass: reactionCls,
+      baseDelayMs: hit.delayMs,
+      hitRecovery: recSan.hitRecovery,
+    })
+    // t83（round-7 F1/F5）：受击初速默认 = reaction 初速（damage 800 / down 400 px/s，sub_5062F0 class 1/2 已实证）；
+    // knockbackX/.atk [push aside] **默认不消费**（仅诊断告警）；只有 profile 显式 lineA.pushAsidePolicy='legacy-go-times-3.6'
+    // 才用旧 Go 近似 |knockbackX|×3.6（provisional、未实证）+ 告警 + fallbackUsed 登记。负值（语义未评估）回退 reaction 原速并登记待校准。
+    const kbSpeed = resolveT80MonsterKnockbackSpeed({
+      reactionSpeed: hit.speed,
+      decayEnabled: hit.decayEnabled,
+      knockbackX,
+      profile: this.profile,
+    })
+    // 策略可能覆盖 delay（仅 opt-in web-formula）；写回 hit.delayMs，保持既有命名（physics R2-A4 源码断言锁定 hit.delayMs）。
+    if (hitstunPol.delayMs !== hit.delayMs) hit.delayMs = hitstunPol.delayMs
+    // 默认 reaction：kbSpeed.speed === hit.speed（800/400），accel 与旧实现一致（hit.accel = -trunc(1000×speed/delay)）；
+    // opt-in legacy-go：按 |knockbackX|×3.6 重算 accel（-trunc(1000×speed/delay)）。
+    const hitSpeedUsed = kbSpeed.speed
+    const hitAccelUsed =
+      hit.decayEnabled && hit.delayMs > 0 ? -Math.trunc((this.profile.hit.knockbackDecelPerMs * hitSpeedUsed) / hit.delayMs) : 0
+    for (const w of [...recSan.warnings, ...hitstunPol.warnings, ...kbSpeed.warnings]) this.warnOnce(`t80:${w}`, w)
     const wr = this.roomMap?.walkRects[0]
     const rMinX = wr ? wr.x + 18 : 24
     const rMaxX = wr ? wr.x + wr.w - 18 : (this.roomMap?.width ?? 896) - 24
     if (!mob.grabbedByPlayer && mob.freezeMs <= 0) {
-      mob.x = Math.max(rMinX, Math.min(rMaxX, mob.x + dir * knockbackX * weightScale))
-      if (launchVz > 0) {
-        const effVz = launchVz * (mob.z > 0 ? 0.82 : weightScale)
-        mob.vz = Math.max(mob.vz, effVz)
+      mob.vx = dir * hitSpeedUsed
+      mob.knockbackAccel = dir * hitAccelUsed
+      // 浮空初速 / 状态（与 Go applyPlayerHit 同条件）：
+      //   Go: if LiftUp>0 && (Reaction=="down" || !Grounded) → VZ=liftUp*scale; StateHit("hit")；
+      //       否则若 Reaction=="down" → 直接 StateDown（DownTicks=配置）；
+      //       否则 StateHit（地面受击，Hitstun=ceil(delayMs/tickMs)）。
+      // 单位：launchVz 入参仍是旧技能表 px/tick（技能表现参数，数据化归线 B/t20）→ ×tickHz = px/s；
+      //       普攻（stepMeleeFrameHit）传 .atk [lift up] 的 px/s 等价值（/tickHz），结果与 Go 同为 liftUp*scale px/s。
+      const liftPx = launchVz * this.profile.tickHz * this.profile.lineA.liftUpVz.scale
+      const mobGrounded = mob.z === 0 && mob.vz === 0
+      if (liftPx > 0 && (reaction === 'down' || !mobGrounded)) {
+        mob.vz = Math.max(mob.vz, liftPx)
+      } else if (reaction === 'down') {
+        mob.vz = 0
       }
+      mob.x = Math.max(rMinX, Math.min(rMaxX, mob.x))
     }
 
     if (mob.hp <= 0 && !mob.deadSent) {
@@ -3294,37 +5567,77 @@ export class PvfDungeonEngine {
       mob.state = 'dead'
       mob.stateMs = 0
       this.killCount++
+      // t137：怪物死亡 → `.mob [die sound]`（provisional 时机=致死瞬间）
+      if (mob.def?.dieSound) void this.audio.playSfxTag(mob.def.dieSound)
+      // t147：`.act [MOTION][SOUND]` 倒地动作（down）起手首条（无 down 标签时用 damage1 的；与 `.mob [die sound]` 同标签去重）
+      const actDownTag = mob.def?.actDownSound || mob.def?.actDamageSound || ''
+      if (actDownTag && actDownTag !== mob.def?.dieSound) void this.audio.playSfxTag(actDownTag)
       this.client.sendDieMonster(mob.objId, pctx.selfActorId, false)
     } else if (reaction !== 'none' && mob.freezeMs <= 0) {
-      if (reaction === 'down' || launchVz > 2.6 || mob.z > 8) {
+      const tms = 1000 / this.profile.tickHz
+      const liftPx = launchVz * this.profile.tickHz * this.profile.lineA.liftUpVz.scale
+      const mobGrounded = mob.z === 0 && mob.vz === 0
+      // 状态名与 Go 统一（R1-A3）：浮空期间保持 hit，落地（或 reaction=down 且无 liftUp）才转 down。
+      if (liftPx > 0 && (reaction === 'down' || !mobGrounded)) {
+        mob.state = 'hit'
+      } else if (reaction === 'down') {
         mob.state = 'down'
+        mob.downTicksLeft = this.profile.lineA.downTicks.value
+        // t147：倒地动作（down 的 .act）起手首条（非致死击倒；[推断/中]）；与本次已播的 .mob damage / act damage 同标签去重
+        const actDownTag = mob.def?.actDownSound ?? ''
+        if (actDownTag && actDownTag !== mob.def?.damageSound && actDownTag !== mob.def?.actDamageSound) {
+          void this.audio.playSfxTag(actDownTag)
+        }
       } else {
-        mob.state = mob.state === 'damage' ? 'damage2' : 'damage'
+        mob.state = 'hit'
       }
       mob.stateMs = 0
-      const recov = mob.def?.hitRecovery ?? 500
-      mob.hitstunMs = Math.max(220, Math.min(560, Math.round(520 - recov * 0.22)))
-      mob.aiCooldownMs = Math.max(mob.aiCooldownMs, 460)
+      mob.hitstunMs = hit.delayMs
+      mob.hurtTicks = hit.delayMs > 0 ? Math.ceil(hit.delayMs / tms) : 0
+      // t102（t95 §3.5/§5 A5）：旧 Web 自造「受击后 aiCooldownMs = max(aiCooldownMs, hit.delayMs)」默认去除 → 受击不额外抬 AI 冷却；
+      // 仅 profile `lineA.monsterCooldown.hitCooldownMode='hit-delay'` 显式 opt-in 才恢复旧行为（PC 受击硬直/冷却时机未定位 [待证]）。
+      if (this.profile.lineA.monsterCooldown?.hitCooldownMode === 'hit-delay') {
+        mob.aiCooldownMs = Math.max(mob.aiCooldownMs, hit.delayMs > 0 ? hit.delayMs : this.profile.lineA.fallbacks.hitstunAfterHitMs)
+      }
     }
   }
 
   private stepMonsters(dtMs: number, pctx: DungeonPlayerContext): void {
+    const prof = this.profile
+    const dtSec = dtMs / 1000
     for (const m of this.monsters) {
       m.stateMs += dtMs
+      // t124（CE-07 第一阶段）：多技能独立冷却每 tick 递减（[cooltime] 同索引；到 0 钳制）
+      if (Array.isArray(m.skillCooldownsMs)) {
+        for (let k = 0; k < m.skillCooldownsMs.length; k++) {
+          const rem = m.skillCooldownsMs[k]
+          if (rem > 0) m.skillCooldownsMs[k] = Math.max(0, rem - dtMs)
+        }
+      }
+      if (m.invulnMs > 0) m.invulnMs = Math.max(0, m.invulnMs - dtMs)
       if (m.stunMs > 0) m.stunMs = Math.max(0, m.stunMs - dtMs)
       if (m.freezeMs > 0) m.freezeMs = Math.max(0, m.freezeMs - dtMs)
       if (m.electroMs > 0) m.electroMs = Math.max(0, m.electroMs - dtMs)
 
-      if (!m.grabbedByPlayer && (m.z > 0 || m.vz !== 0)) {
-        m.z += m.vz
-        m.vz -= 0.42
+      // 线 A：垂直物理 px/s²（profile.physics.gravity=1500），半隐式 Euler（vz -= g*dt; z += vz*dt），
+      // 与 core/sim stepGoblin 同序；旧 TS 0.42 px/tick²（=1512）与 Z 落地弹跳 ×0.28（无出处）作废。
+      // 受击/倒地（hit/down）由下方 stepMonsterHurtTick 一并积分垂直物理（与 Go stepGoblin 同序，
+      // 避免「前置通用垂直积分 + 受击分支」双重积分）；其余状态（air/attack/stay 等）由此处积分。
+      if (m.state !== 'hit' && m.state !== 'down' && !m.grabbedByPlayer && (m.z > 0 || m.vz !== 0)) {
+        m.vz -= prof.physics.gravity * dtSec
+        m.z += m.vz * dtSec
         if (m.z <= 0) {
-          // Small authentic ground bounce after high launch
-          if (m.vz < -5.2) {
-            m.z = 1
-            m.vz = -m.vz * 0.28
+          m.z = 0
+          // 水平反弹（0x5075B8，t1 §7）：落地时 X 轴 vx = trunc(vx × -0.2)（provisional 触发条件）。
+          if (prof.lineA.horizontalBounce.enabledOnLand) {
+            m.vx = bounceHorizontal(m.vx, prof.hit.bounceFactor)
+            m.knockbackAccel = 0
+          }
+          // Z 轴落地弹跳：无 PC 静态证据默认禁用（profile lineA.groundBounce.enabled=false）；
+          // 旧 TS 的 vz<-5.2 → vz=-vz*0.28 已移除，仅在 profile 显式开启时按配置执行。
+          if (prof.lineA.groundBounce.enabled && m.vz < prof.lineA.groundBounce.threshold / prof.tickHz) {
+            m.vz = -m.vz * prof.lineA.groundBounce.factor
           } else {
-            m.z = 0
             m.vz = 0
           }
         }
@@ -3338,63 +5651,472 @@ export class PvfDungeonEngine {
         continue
       }
 
-      if (m.state === 'damage' || m.state === 'damage2' || m.state === 'down') {
-        const minWait = m.state === 'down' ? 620 : m.hitstunMs || 320
-        if (m.stateMs >= minWait && m.z === 0) {
+      if (m.state === 'hit' || m.state === 'down') {
+        // 线 A（R1-A3）：受击/倒地单 tick 与 Go stepGoblin 的 StateHit/StateDown 逐行镜像（同一 profile、同一顺序），
+        // 统一约定见 docs/impl/line-a-physics.md §5.4：
+        //   - 浮空期间命中后状态名 = hit（不再立即 down）；落地才切 down。
+        //   - 击退线性减速（-1000*speed/delay 的整数截断）只在地面受击（hit && grounded）生效；
+        //   - StateDown 不消费 knockbackAccel，仅 vx *= downFriction（与 Go 同，无 |vx|<1 截断）；
+        //   - 落地水平反弹 trunc(vx×bounceFactor)；Z 轴弹跳默认禁用；downTicks 用尽 → idle + 起身无敌窗。
+        const st: MonsterHurtState = {
+          state: m.state,
+          x: m.x,
+          z: m.z,
+          vx: m.vx,
+          vz: m.vz,
+          accel: m.knockbackAccel,
+          grounded: m.z === 0 && m.vz === 0,
+          hitstunTicks: m.hurtTicks,
+          downTicks: m.downTicksLeft,
+        }
+        const res = stepMonsterHurtTick(prof, st)
+        // 先写回纯函数算出的 vx/z/vz/accel（落地水平反弹已含在 res.vx 内），
+        // 再把 dx 交给 moveMonsterX 做房间边界钳制/反弹（房间宽度语义保留在引擎侧；n=0 时 m.x 不变）。
+        m.vx = res.vx
+        m.knockbackAccel = res.accel
+        m.z = res.z
+        m.vz = res.vz
+        const dxMove = res.x - st.x
+        if (dxMove !== 0) this.moveMonsterX(m, dxMove)
+        m.hurtTicks = res.hitstunTicks
+        m.downTicksLeft = res.downTicks
+        if (res.wokeUp) {
           m.state = 'stay'
           m.stateMs = 0
+          m.vx = 0
+          m.knockbackAccel = 0
+          m.invulnMs = prof.hit.standUpInvincibleMs.pve
+        } else {
+          m.state = res.state === 'idle' ? 'stay' : res.state
+          if (res.landed) m.stateMs = 0
         }
         continue
       }
 
       if (m.state === 'attack') {
-        if (!m.attackDidHit && m.stateMs >= 220) {
+        // 线 B（§8.1#5）：攻击节奏（命中时点 windupMs / 总时长 totalMs / 结束冷却 attackDelay×jitter）经 decideMonsterAction
+        // （.mob [attack delay] 数据驱动 + 显式回退 220/520/1500ms，与旧常量同值；provisional 逐项告警去重）。
+        const decision = decideMonsterAction({
+          profile: this.versionProfile,
+          mob: this.monsterCapsOf(m.def),
+          state: {
+            state: 'attack',
+            stateMs: m.stateMs - dtMs,
+            hitstunMs: m.hitstunMs,
+            aiCooldownMs: m.aiCooldownMs,
+            x: m.x,
+            y: m.y,
+            z: m.z,
+            facingLeft: m.facingLeft,
+            attackDidHit: m.attackDidHit,
+          },
+          target: { x: this.px, y: this.py, z: this.pz },
+          dtMs,
+          reach: this.monsterReachInput(m),
+          attackAni: this.monsterAttackAniInput(m),
+          attackIndex: m.attackIndex,
+        })
+        this.warnCombatOnce(decision.warnings)
+        this.warnOnce(
+          't55:mob-attack-timing',
+          '[t55/t102] 怪物攻击时序：优先 `.mob [attack motion]` 的 `.ani` 帧时序（total=非哨兵帧 delay 累加、windup=首个 0x0F 框帧起点）；action-only 怪（无 attack motion）改取 `[attack action][0]` 的 `.act [BASE ANI]`（botticelli/chiefmong 等）；再按 attackSpeedScale（t102 默认 divide）缩放；无 `.ani` 时回退 220/520（provisional）',
+        )
+        if (decision.attack?.hitPoint && !m.attackDidHit) {
           m.attackDidHit = true
-          const distX = Math.abs(m.x - this.px)
-          const distY = Math.abs(m.y - this.py)
-          const reach = m.def?.isRanged ? 180 : 72
-          if (this.invulnMs <= 0 && this.pz < 28 && distX <= reach && distY <= 34) {
-            const rawMobDmg = Math.max(6, Math.round((12 + m.level * 4.5) * (1 + this.activeDifficulty * 0.25)))
+          const reach = decision.reachPx
+          // t49（BOX-05/03 修正）：怪物攻击盒改为「单侧、朝向前伸」——面向左 x=[m.x-reach, m.x]，面向右 x=[m.x, m.x+reach]；
+          // 旧实现 x=m.x-reach..m.x+reach 左右对称、不看朝向（背对玩家也能打到身后）。Y 纵深/Z 高度改用 t48 hurtbox
+          // 维度（.mob width/depth → halfH；height 76），不再写死 y-34/h=68。windup/total 由 t48 已按 attackSpeed 缩放后给出，
+          // 命中时点继续消费 decision.attack.hitPoint。尺寸数据缺失回退/告警由 resolveMobHurtDims 产出（去重）。
+          const mobDims = resolveMobHurtDims(this.versionProfile, {
+            width: m.def?.parsed?.width ?? m.def?.width,
+            depth: m.def?.depth,
+            floatingHeight: m.def?.floatingHeight,
+          }, { down: false })
+          for (const w of mobDims.warnings) this.warnOnce(`hurtdims:${w}`, `[t49] ${w}`)
+          // t52（BF-R1-01）：攻击盒 Y 半深与「发起攻击」容差同源。t48 的 decide 在 |dy| <= verticalTolerancePx（回退 28）即发起；
+          // t49 用 halfDepth = mobDims.halfH（goblin 5）+ 玩家 hurtbox halfH（.chr depth/2=5）→ 两盒 Y 相交需 |dy|<10，
+          // |dy|∈[10,28] 必出招必落空（旧版命中 |dy|<=34 无此死区）。同源修复：halfDepth = max(mobHalfH, 容差 + 2 - 玩家 halfH)
+          // → |dy| <= 容差时两盒 Y 必相交（容差外 decide 不发起）。单侧朝向与 reach 链保持不变。
+          // t55（C，O3）：容差直接用 decide 本次实际消费的值（decide 内 need('ext:monster.attack.verticalTolerancePx') 同源），
+          // 不再在引擎侧自读回退表 → decide 与攻击盒容差不可能分叉（profile 覆盖时也同步）。
+          // t66（B-01）：decide 未回传 attackVerticalTolerancePx（仅旧路径/缺省）→ 显式回退 28 并告警来源
+          // （ext:monster.attack.verticalTolerancePx 回退表；正常路径 decide 总会回传该值，走上面的来源说明）。
+          const attackYTolFromDecide = decision.attackVerticalTolerancePx
+          const attackYTol = typeof attackYTolFromDecide === 'number' && Number.isFinite(attackYTolFromDecide) ? attackYTolFromDecide : 28
+          if (typeof attackYTolFromDecide !== 'number' || !Number.isFinite(attackYTolFromDecide)) {
+            this.warnOnce(
+              't66:b01-attack-y-tol-fallback',
+              '[t66/B-01] 怪物攻击 Y 容差：decide 未回传 attackVerticalTolerancePx → 显式回退 28（ext:monster.attack.verticalTolerancePx 回退表；provisional）',
+            )
+          }
+          const playerHalfH = resolvePlayerHurtDims(this.versionProfile, this.pChrDims).halfH
+          const atkHalfDepth = monsterAttackBoxHalfDepth({ mobHalfH: mobDims.halfH, playerHalfH, verticalTolerancePx: attackYTol })
+          this.warnOnce(
+            't52:mob-atk-y',
+            `[t52] 怪物攻击盒 Y 半深按发起容差同源：max(.mob halfH=${mobDims.halfH}, 容差 ${attackYTol} + 2 - 玩家 halfH ${playerHalfH}) = ${atkHalfDepth}px（provisional：旧版固定 y±34；容差来自 ext:monster.attack.verticalTolerancePx 回退表 28）`,
+          )
+          const mobAtkBox = mobAttackBoxAt({
+            x: m.x,
+            y: m.y,
+            z: m.z,
+            facingLeft: m.facingLeft,
+            reach,
+            halfDepth: atkHalfDepth,
+            height: mobDims.height,
+          }) as Box3D
+          if (this.invulnMs <= 0 && boxesOverlap(mobAtkBox, this.playerHurtBox())) {
+            // 线 B（§8.1#4）：怪物伤害数据化（回退公式与旧 12+4.5×Lv/(1+diff×0.25)/min 6 同值，provisional 告警去重）。
+            const atkRes = computeMonsterAttackDamage(this.versionProfile, m.level, this.activeDifficulty)
+            this.warnCombatOnce(atkRes.warnings)
+            const rawMobDmg = atkRes.damage
             const nextHp = Math.max(0, pctx.hpCur - rawMobDmg)
             pctx.onModifyHpMp(nextHp, pctx.mpCur)
+            // t137：怪物攻击命中玩家 → 该怪物攻击 `.atk [hit wav]`（若存在）+ 玩家受击职业标签；
+            // 致死不播受击（下方播 die 标签）。[待证] 命中/受击音精确时序未动态实测。
+            const mobAtkHitDef = m.attackAtkPath ? this.catalog.peekPvfAtk(m.attackAtkPath) : null
+            if (mobAtkHitDef?.hitWav) void this.audio.playSfxTag(mobAtkHitDef.hitWav)
+            if (nextHp > 0) this.playPlayerSfx(pctx.selfJob, 'damage')
             this.hitTakenCount++
-            this.invulnMs = 650
-            this.dmgTexts.push({ x: this.px, y: this.py - 92, text: `-${rawMobDmg}`, crit: false, lifeMs: 780 })
+            this.invulnMs = this.profile.lineA.invuln.monsterHitMs
+            // t139（CF-21）：玩家受击数字改红字（isHurt → floatingDmgStyle 红色；文本/来源/时长不变，PC「伤害 5」字面来源未定不改）。
+            this.dmgTexts.push({ x: this.px, y: this.py - 92, text: `-${rawMobDmg}`, crit: false, isHurt: true, lifeMs: 780 })
+            // t49：命中后玩家受击反馈（不能仅扣血）——硬直计时 + 击退（方向 怪物→玩家）+ 受击动作 damage1。
+            // 硬直基时长沿用受击物理公式 hitStopRaw 的 delay（与怪物受击同式，provisional）；击退初速取 profile.hit.knockbackDefault
+            // （400 px/s，t1 静态实证的 Go 默认击退常量），减速度 -1000×speed/delay 整数截断；provisional 告警去重。
+            // 玩家受击动作 .ani（damage1）由 preloadCombatMotions 预载；未缓存动作时仍做硬直+击退，仅渲染回退（告警一次）。
+            const pHit = computeHitReaction(this.profile, {
+              reactionClass: reactionClass('damage'),
+              hitStopRaw: this.profile.lineA.hitStopRaw.value,
+              hitRecovery: pctx.selfHitRecovery ?? this.profile.lineA.fallbacks.hitRecoveryMs,
+              mode: 'pve',
+            })
+            for (const w of pHit.warnings) this.warnOnce(`phitwarn:${w}`, `[line-a] ${w}`)
+            const fb = resolvePlayerHurtFeedback(
+              {
+                damage: rawMobDmg,
+                hitstunMs: pHit.delayMs > 0 ? pHit.delayMs : this.profile.lineA.fallbacks.hitstunAfterHitMs,
+                knockbackPxPerSec: this.profile.hit.knockbackDefault,
+                // t66（A-12）：传入 hitStopRaw 原值与 uncertain 标记（profile.lineA.hitStopRaw），使 t65 的逐项告警可见；
+                // hitStopRaw 可经 profile 调整 → delay/accel 随之变化（T66-A12 测试）。
+                hitStopRaw: this.profile.lineA.hitStopRaw.value,
+                hitStopRawUncertain: this.profile.lineA.hitStopRaw.uncertain !== false,
+              },
+              { knockbackDecelPerMs: this.profile.hit.knockbackDecelPerMs },
+            )
+            // t66（A-12）：t65 的逐项 warnings 经 warnOnce 去重输出（键前缀 t49:/phitwarn: 已有；此处逐条记录 fb 告警）
+            for (const w of fb.warnings) this.warnOnce(`t49:${w}`, w)
+            if (nextHp > 0) {
+              const away: 1 | -1 = this.px >= m.x ? 1 : -1
+              this.pHitstunMs = fb.hitstunMs
+              this.pHurtVx = away * this.profile.hit.knockbackDefault
+              this.pHurtAccel = -away * fb.knockbackAccel
+              this.pHurtFeedback = { hitstunMs: fb.hitstunMs, knockbackMs: fb.knockbackMs, knockbackAccel: fb.knockbackAccel, source: 'monster' }
+              this.activeAction = null
+              this.jumpAttack = null
+              this.pDashing = false
+              this.recoilVx = 0
+              this.comboStep = 0
+              // t66（A-11）：受击动作按怪物攻击 `.atk [damage reaction]` 映射（不再无条件 damage1）：down → 'down'；
+              // damage/damage except human/缺失 → 'damage1'；重击 damage2 未实证、默认不采用（仅 profile.lineA.hurtMotionByReaction 可覆盖）。
+              const mobAtkDef = m.attackAtkPath ? this.catalog.peekPvfAtk(m.attackAtkPath) : null
+              const hurtAnimOverrides = (this.profile.lineA as unknown as {
+                hurtMotionByReaction?: Partial<Record<'damage' | 'down' | 'damage except human' | 'none', string>>
+              }).hurtMotionByReaction
+              const hurtAnim = resolvePlayerHurtMotion(mobAtkDef?.damageReaction, hurtAnimOverrides)
+              for (const w of hurtAnim.warnings) this.warnOnce(`t66:hurt-anim:${w}`, w)
+              this.pMotion = hurtAnim.motion
+              this.pMotionMs = 0
+              if (pctx.selfRig) void this.catalog.ensurePaperdollMotion(pctx.selfRig, hurtAnim.motion)
+            }
             if (nextHp <= 0 && this.pAlive) {
               this.pAlive = false
               this.activeAction = null
+              this.pHitstunMs = 0
+              this.pHurtVx = 0
+              this.pHurtAccel = 0
+              // t137：玩家死亡 → 职业 die 标签（SM_DIE / R_GN_DIE / PR_DIE 等）
+              this.playPlayerSfx(pctx.selfJob, 'die')
               this.client.sendDieCharacter(this.px, this.py)
             }
           }
         }
-        if (m.stateMs >= 520) {
+        if (decision.nextState === 'stay') {
           m.state = 'stay'
           m.stateMs = 0
-          m.aiCooldownMs = (m.def?.attackDelayMs ?? 1300) * (0.75 + Math.random() * 0.35)
+          m.aiCooldownMs = decision.nextAiCooldownMs
+          // t124：本次攻击冷却写回对应技能索引（槽位存在时；否则只保留 t102 的整体 aiCooldownMs）
+          if (Array.isArray(m.skillCooldownsMs) && m.attackIndex >= 0 && m.attackIndex < m.skillCooldownsMs.length) {
+            m.skillCooldownsMs[m.attackIndex] = decision.nextAiCooldownMs
+          }
+        } else {
+          m.stateMs = decision.nextStateMs
         }
         continue
       }
 
-      const dx = this.px - m.x
-      const dy = this.py - m.y
-      m.facingLeft = dx < 0
-      m.aiCooldownMs = Math.max(0, m.aiCooldownMs - dtMs)
-      const atkRange = m.def?.isRanged ? 160 : 62
-
-      if (Math.abs(dx) <= atkRange && Math.abs(dy) <= 28 && m.aiCooldownMs <= 0) {
-        m.state = 'attack'
-        m.stateMs = 0
-        m.attackDidHit = false
-      } else if (Math.abs(dx) > atkRange * 0.85 || Math.abs(dy) > 20) {
-        m.state = 'move'
-        const baseSpd = Math.max(0.85, Math.min(2.1, (m.def?.moveSpeed ?? 300) / 260))
-        const spd = m.role >= 4 ? baseSpd * 1.2 : baseSpd
-        if (Math.abs(dx) > 12) m.x += Math.sign(dx) * spd
-        if (Math.abs(dy) > 6) m.y += Math.sign(dy) * spd * 0.65
-      } else {
-        m.state = 'stay'
+      // 线 B（§8.1#5）：stay/move 决策经 decideMonsterAction（攻击距离/移动速度/节奏全部数据驱动：
+      // .mob [move speed] px/s、[attack delay]、[think term] 等；回退链 .ani 攻击框 → .atk hit info → profile → fallback）。
+      {
+        // t124：Action.ai 懒加载（仅 `[ai pattern]` 各难度一致的 Action.ai；不支持的条件整树判 unknown → 不求值）
+        this.ensureMonsterActionAi(m)
+        // t124：多动作轮转（多 [attack action] + [cooltime] 数组 + 每技能冷却数组才启用；否则回退现状固定 [0]）
+        // t124 边界：带 `[attack motion]` 的怪保持 t55/t102 的优先动画规则（真实 PVF 中仅 2 个多动作样本），不启用轮转
+        const hasAttackMotion = !!m.def?.attackMotionPaths?.[0]
+        const sel = selectMonsterAttackAction({
+          attackActionCount: hasAttackMotion ? 0 : (m.def?.attackActionPaths?.length ?? 0),
+          attackActionAttackIndex: m.def?.attackActionAttackIndex,
+          cooltimeMs: m.def?.cooltimeMs,
+          skillCooldownsMs: m.skillCooldownsMs,
+          lastActionIndex: m.lastAttackActionIndex,
+        })
+        // t124：Action.ai 门控（仅受限子集整树可判定、且冷却数组覆盖其全部技能检查索引时）：返回 -1 → 本轮不攻击；>=0 → 允许
+        let actionAiGate: 'veto' | 'allow' | undefined
+        if (
+          m.actionAiProgram &&
+          m.actionAiProgram.ready &&
+          Array.isArray(m.skillCooldownsMs) &&
+          m.skillCooldownsMs.length > 0 &&
+          m.attackIndex >= 0 &&
+          m.attackIndex < m.skillCooldownsMs.length &&
+          m.actionAiProgram.skillChecks.every((idx) => idx >= 0 && Number.isFinite(idx) && idx < m.skillCooldownsMs.length)
+        ) {
+          const ev = evaluateActionAi(m.actionAiProgram, {
+            isSkillInCooltime: (idx) => (m.skillCooldownsMs[idx] ?? 0) > 0,
+          })
+          if (ev.status === 'value') actionAiGate = ev.value < 0 ? 'veto' : 'allow'
+        }
+        const plannedActionIndex = sel.enabled ? sel.actionIndex : 0
+        const selectionOverrides = sel.enabled
+          ? { attackIndex: sel.attackIndex, attackActionIndex: sel.actionIndex, attackUnavailable: !sel.available, skillCooldownsMs: m.skillCooldownsMs }
+          : {}
+        const decision = decideMonsterAction({
+          profile: this.versionProfile,
+          mob: this.monsterCapsOf(m.def),
+          state: {
+            state: m.state === 'move' ? 'move' : 'stay',
+            stateMs: m.stateMs - dtMs,
+            hitstunMs: m.hitstunMs,
+            aiCooldownMs: m.aiCooldownMs,
+            x: m.x,
+            y: m.y,
+            z: m.z,
+            facingLeft: m.facingLeft,
+          },
+          target: { x: this.px, y: this.py, z: this.pz },
+          dtMs,
+          reach: this.monsterReachInput(m),
+          attackAni: this.monsterAttackAniInput(m, plannedActionIndex),
+          attackIndex: this.monsterAttackIndexInput(m),
+          ...selectionOverrides,
+          ...(actionAiGate ? { actionAiGate } : {}),
+        })
+        this.warnCombatOnce(decision.warnings)
+        m.facingLeft = decision.facingLeft
+        m.aiCooldownMs = decision.nextAiCooldownMs
+        // t66（A-14，P1 语义审计）：撤销 t55 的「thinkTerm/destinationChangeTerm 当追/停节拍」占位实现。
+        // `.mob [think term]` / `[destination change term]` 被当作「重评追/停周期 / 重选目的地周期」、目的地=到期时玩家坐标快照
+        // 的语义无 PC 证据（PC 由 `.ai`/CNRDAIThink 驱动，尚未接入；t57 A-14）。未接 `.ai` 前**不得**用 think/dest 冻结意图或
+        // 保留旧目的地快照 → 回退为**每 tick 按 `decision.action` 行动**：移动直接消费 decide 同源的 `decision.dx/dy`
+        // （含 yScale / moveStop 阈值，均由 decide 的 need() 经 resolveCoef 读取并出 warnings，引擎不再直读回退表；B-01）。
+        // 诊断字段 aiChasing/aiDestX/aiDestY/aiThinkMs/aiDestMs 保留并每 tick 同步为当前 decision/当前玩家位置（不再跨周期冻结）。
+        m.aiChasing = decision.action === 'move'
+        m.aiDestX = this.px
+        m.aiDestY = this.py
+        m.aiThinkMs = 0
+        m.aiDestMs = 0
+        this.warnOnce(
+          't55:think-intent',
+          `[t66] 怪物移动：.mob [think term] ${decision.thinkTermMs}ms / [destination change term] ${decision.destinationChangeTermMs}ms 的「追/停节拍 / 目的地快照」语义未实证（PC 由 .ai/CNRDAIThink 驱动、未接）→ t66/A-14 撤销 t55 占位节拍（未启用）；改为每 tick 按 decision.action 行动（decision.dx/dy 与 decide 同源）`,
+        )
+        if (decision.action === 'attack') {
+          m.state = 'attack'
+          m.stateMs = 0
+          m.attackDidHit = false
+          // t137：怪物攻击发起 → `.mob [attack sound]`（若存在；[待证] 精确起手时机未动态实测）
+          if (m.def?.attackSound) void this.audio.playSfxTag(m.def.attackSound)
+          m.attackIndex = decision.attackIndexUsed
+          // t124：记录本次选中的 [attack action] 序号（轮转启用时用 selection 的 actionIndex；否则回退 [0]）
+          m.attackActionIndex =
+            typeof decision.attackActionIndexUsed === 'number'
+              ? decision.attackActionIndexUsed
+              : sel.enabled
+                ? sel.actionIndex
+                : 0
+          m.lastAttackActionIndex = m.attackActionIndex
+          // t147：`.act [MOTION][SOUND]` 攻击动作起手首条（按本次选中的 attack action 索引；[推断/中]、时机 [待证]）。
+          // 与 `.mob [attack sound]` 同标签 → 不重复播；不同标签则两者都播（字段语义不同，PC 是否叠加未证）。
+          // offset 语义未证（帧/毫秒/延迟未知）→ 不消费，只取首条标签。
+          const actAtkTag = m.def?.attackActionSounds?.[m.attackActionIndex] ?? ''
+          if (actAtkTag && actAtkTag !== m.def?.attackSound) void this.audio.playSfxTag(actAtkTag)
+        } else if (decision.action === 'move') {
+          // t55（A，P0）：撤销 t49「.map [fixed] → 原地不追击」的错误推断（约 99.4% `.map` 行带 [fixed] 且常与 [normal] 共存，
+          // fixed=不移动会使几乎所有怪站桩）；fixed 字段仅保留诊断，不再禁止移动。所有怪物按 decision 行动。
+          m.state = 'move'
+          const dx = decision.dx
+          const dy = decision.dy
+          if (dx === 0 && dy === 0) {
+            m.state = 'stay'
+          } else {
+            const wr = this.roomMap?.walkRects[0]
+            // t73（根因 4）：出生点在 walkRect 外时不再把 m.x/m.y 拉回边界（旧 clamp 会让第一步瞬移到边界）；
+            // 当前在界内/边界时照旧钳制（轴边距 x±18 / y±8 不变）；t49 C-03「.map 原坐标保留」语义不动。
+            const mv = clampMonsterMoveToWalkRect({ x: m.x, y: m.y }, { dx, dy }, wr, 18, 8)
+            m.x = mv.x
+            m.y = mv.y
+            if (m.fixed === true) {
+              this.warnOnce(
+                't55:fixed-not-immobile:' + m.monsterId,
+                `[t55] 怪物 ${m.monsterId} 带 .map [fixed] 标记：语义未实证，t55 已撤销「fixed=不追击/不移动」的 t49 推断，按普通怪物参与追击/移动（[fixed] 与 [normal] 常共存，不可能是「不移动」）`,
+              )
+            }
+          }
+        } else {
+          m.state = 'stay'
+        }
       }
     }
+  }
+
+  /**
+   * t49：怪物攻击 reach 输入（t48 数据链：.ani attackBoxes → .atk [hit info] → profile → fallback）。
+   * - aniAttackReachPx：`.mob [attack motion]` 的 `.ani`（loadMonsterDef 已 readAnis 缓存；未缓存返回 undefined，不阻塞回退链）。
+   * - atkHitInfoValues：`.mob [attack info]` 首个 `.atk` 的 [hit info].values（出生时已解析完整路径并异步预载；未就绪 undefined）。
+   * 具体取哪个候选由 decideMonsterAction → resolveMonsterReach 决定（t48），引擎不重复实现回退链。
+   */
+  /**
+   * t55（C）：`.mob [attack motion]` 的 `.ani` 帧时序 → decide 的 attackAni 输入（total/windup 基础值，未按攻速缩放）。
+   * 只认数据明确给出的攻击动画（`loadMonsterDef` 在缺省时把 anis.attack 回退为 stay 动画，站姿时长不能当攻击时长）；
+   * t102：`.mob [attack motion]` 缺失时改取 `[attack action][0]` 的 `.act [BASE ANI]`（t101 `attackActionAnis`；botticelli/chiefmong/foreman 等 action-only 怪）。
+   * 无攻击动画 / `.ani` 未缓存 → undefined（decide 走 220/520 回退并告警，provisional）。
+   */
+  private monsterAttackAniInput(
+    m: LiveMonster,
+    actionIdx?: number,
+  ): { totalDurationMs: number; hitFrameStartMs?: number; hitFrameEndMs?: number; source: 'ani' } | undefined {
+    const motionRel = m.def?.attackMotionPaths?.[0] ?? ''
+    let aniPath = ''
+    if (motionRel) aniPath = m.def?.anis.attack ?? ''
+    else {
+      // t102（t95 §5 A3）：action-only 怪用 `.act` 的 [BASE ANI] 作攻击时长/windup 来源（t101 已解析；`.ani` 解析失败则 undefined → 回退）
+      aniPath = m.def?.attackActionAnis?.[0] ?? ''
+      // t124：多动作轮转时按选中的 [attack action] 序号取同序 [BASE ANI]（缺该槽回退 [0]）
+      const idx =
+        typeof actionIdx === 'number' && Number.isFinite(actionIdx)
+          ? Math.max(0, Math.floor(actionIdx))
+          : typeof m.attackActionIndex === 'number' && Number.isFinite(m.attackActionIndex)
+            ? Math.max(0, Math.floor(m.attackActionIndex))
+            : 0
+      if (idx > 0) aniPath = m.def?.attackActionAnis?.[idx] ?? aniPath
+    }
+    if (!aniPath) return undefined
+    const ani = this.res.getCachedAni(aniPath)
+    if (!ani) return undefined
+    return monsterAttackAniTiming(ani)
+  }
+
+  /**
+   * t102（t95 §5 A2）：本次攻击的 `[cooltime]`/`[attack info]` 索引 n。
+   * 当前引擎每次攻击使用 `[attack action][0]`（与 `[attack motion][0]` 对应）；该 `.act` 的 `[SET ACTION][ATTACK] n` 若解析到（t101
+   * `attackActionAttackIndex`）即用 n；否则用攻击动作序号 0（t95 §6#4「SET ACTION 语义」[待证]，见 t102 报告）。
+   */
+  private monsterAttackIndexInput(m: LiveMonster): number {
+    const fromAct = m.def?.attackActionAttackIndex?.[0]
+    const first = typeof fromAct === 'number' && Number.isFinite(fromAct) && fromAct >= 0 ? Math.floor(fromAct) : 0
+    // t124：多动作轮转选中非 0 动作时，用该动作的 [SET ACTION][ATTACK] n；缺省回退动作序号（与轮转选择同口径）
+    const actIdx =
+      typeof m.attackActionIndex === 'number' && Number.isFinite(m.attackActionIndex) ? Math.max(0, Math.floor(m.attackActionIndex)) : 0
+    if (actIdx <= 0) return first
+    const fromSel = m.def?.attackActionAttackIndex?.[actIdx]
+    if (typeof fromSel === 'number' && Number.isFinite(fromSel) && fromSel >= 0) return Math.floor(fromSel)
+    return actIdx
+  }
+
+  /**
+   * t124：Action.ai 懒加载（`[ai pattern]` 的 Action.ai；仅各难度一致时）。解析失败/无文本 → 空程序（unknown、不求值）。
+   * 不阻塞怪物更新；加载完成后把同一路径的已加载结果回填给同路径的其他怪。
+   */
+  private ensureMonsterActionAi(m: LiveMonster): void {
+    if (m.actionAiTried) return
+    m.actionAiTried = true
+    const p = m.actionAiPath
+    if (!p) return
+    const cached = this.monsterActionAiPrograms.get(p)
+    if (cached) {
+      m.actionAiProgram = cached
+      return
+    }
+    const apply = (prog: ActionAiProgram): void => {
+      this.monsterActionAiPrograms.set(p, prog)
+      for (const mm of this.monsters) {
+        if (mm.actionAiPath === p && !mm.actionAiProgram) mm.actionAiProgram = prog
+      }
+    }
+    const empty = (): void => apply(parseActionAi(''))
+    try {
+      void this.res
+        .readPvfText(p, false)
+        .then((txt) => apply(parseActionAi(txt ?? '')))
+        .catch(empty)
+    } catch {
+      empty()
+    }
+  }
+
+  private monsterReachInput(m: LiveMonster): { isRanged?: boolean; aniAttackReachPx?: number; atkHitInfoValues?: number[] } {
+    const aniPath = m.def?.anis.attack ?? ''
+    let aniReach: number | undefined
+    if (aniPath) {
+      const ani = this.res.getCachedAni(aniPath)
+      if (ani) aniReach = aniAttackReachPx(ani)
+      else {
+        const k = `mobani:${aniPath}`
+        if (!this.warnedKeys.has(k)) {
+          this.warnedKeys.add(k)
+          // t52（BF-R1-05）：worker 失败不得产生 unhandled rejection；静默（loadMonsterDef 正常已预载，至此仅罕见路径）。
+          void this.res.readAnis([aniPath]).catch(() => {})
+        }
+      }
+    }
+    let atkValues: number[] | undefined
+    if (m.attackAtkPath) {
+      const atk = this.catalog.peekPvfAtk(m.attackAtkPath)
+      if (atk?.hitInfo?.values) atkValues = atk.hitInfo.values
+    }
+    return {
+      isRanged: m.def?.isRanged,
+      ...(aniReach !== undefined ? { aniAttackReachPx: aniReach } : {}),
+      ...(atkValues ? { atkHitInfoValues: atkValues } : {}),
+    }
+  }
+
+  /** `.mob` 解析结果 → 线 B MonsterCaps（怪物 AI/伤害数据驱动输入）。 */
+  private monsterCapsOf(def: PvfMonsterDef | null): MonsterCaps | null {
+    if (!def) return null
+    return {
+      moveSpeed: def.moveSpeed,
+      attackDelayMs: def.attackDelayMs,
+      thinkTermMs: def.thinkTermMs,
+      destinationChangeTermMs: def.destinationChangeTermMs,
+      cooltimeMs: def.cooltimeMs,
+      sight: def.sight,
+      vision: def.vision,
+      warlike: def.warlike,
+      keepDistanceWithTarget: def.keepDistanceWithTarget,
+      hitRecovery: def.hitRecovery,
+      weight: def.weight,
+      isRanged: def.isRanged,
+      hpMaxMultiplier: def.hpMaxMultiplier,
+      width: def.width,
+      depth: def.depth,
+      floatingHeight: def.floatingHeight,
+      attackSpeed: def.attackSpeed,
+    }
+  }
+
+  /** 数据模块 warnings 去重输出（同一消息仅打印一次）。 */
+  private warnCombatOnce(warnings: string[]): void {
+    for (const w of warnings) this.warnOnce(`combat:${w}`, `[combat] ${w}`)
   }
 
   private getCurrentRoomDoorMask(): number {
@@ -3499,11 +6221,15 @@ export class PvfDungeonEngine {
       const hitX = g.side === 'left' || g.side === 'right' ? Math.abs(this.px - g.x) <= 46 : Math.abs(this.px - g.x) <= 52
       const hitY = g.side === 'up' || g.side === 'down' ? Math.abs(this.py - g.y) <= 28 : Math.abs(this.py - g.y) <= 46
       if (hitX && hitY) {
+        // t98（GAP-PORTAL-04）：1:48 失败后仍在门区 → 不自动重发（等玩家离开门区；离开即由下方清守卫）
+        if (this.doorRetryBlocked) return
         this.roomDoorCooldownTicks = 60
         this.client.sendMoveMap(g.nx, g.ny)
         return
       }
     }
+    // t98：当前不在任何门触发区 → 解除 1:48 失败重试守卫（玩家重新进入门区即可再次请求换房）
+    this.doorRetryBlocked = false
   }
 
   private snapCamera(): void {
@@ -3736,7 +6462,13 @@ export class PvfDungeonEngine {
     const map = this.roomMap
     if (!map) {
       r.drawRect(0, 0, 640, 480, 0.03, 0.04, 0.07, 1)
-      this.text.drawText('正在从 PVF 加载地下城房间与怪物动画…', 320, 210, { align: 'center', r: 0.95, g: 0.86, b: 0.58 })
+      if (this.mapLoadError) {
+        // 防守分支：首访地图加载失败时显示明确错误（不留永久“正在加载…”），并提示可按 Esc 返回城镇。
+        this.text.drawText(`地下城房间地图加载失败 mapId=${this.mapLoadError.mapId}`, 320, 200, { align: 'center', r: 0.95, g: 0.42, b: 0.36 })
+        this.text.drawText('请按 Esc 返回城镇或重新进入副本（未调用 loadDungeonRoomMap(0)）', 320, 224, { align: 'center', r: 0.82, g: 0.8, b: 0.7 })
+      } else {
+        this.text.drawText('正在从 PVF 加载地下城房间与怪物动画…', 320, 210, { align: 'center', r: 0.95, g: 0.86, b: 0.58 })
+      }
       return
     }
 
@@ -3899,11 +6631,19 @@ export class PvfDungeonEngine {
             }
           }
 
-          const animClock = this.pDashing ? this.pMotionMs * 1.55 : this.pMotionMs
+          // t103（t96 §2.1）：自机拾取动作 overlay（0:39 actorId===selfActorId 触发一次，非循环 150/200ms）。
+          // 仅替换绘制 motion 为 `getitem`（各纸娃娃层 <layerDir>/getitem.ani 合成；`ensurePaperdollMotion` 预载），
+          // 不改 pMotion/移动/攻击/命中状态 → 表现层不阻断输入；计时结束（pPickupAnimActive=false）自动回原动作。
+          const pickupActive = this.pPickupAnimActive && pctx.selfRig.readyMotions.has('getitem') && !!pctx.selfRig.pickupAniPath
+          const animClock = pickupActive
+            ? this.pPickupAnimMs
+            : this.pDashing
+              ? this.pMotionMs * 1.55
+              : this.pMotionMs
           const topY = this.catalog.drawPaperdoll(
             r,
             pctx.selfRig,
-            this.pMotion,
+            pickupActive ? 'getitem' : this.pMotion,
             sx,
             sy,
             animClock,
@@ -4034,13 +6774,15 @@ export class PvfDungeonEngine {
     for (const dt of this.dmgTexts) {
       const sx = Math.round(dt.x - cx)
       const sy = Math.round(dt.y - cy)
+      // t121：样式由 floatingDmgStyle(kind) 决定（gold/item 独立；缺省 kind 时与旧 crit/isHeal/isElectro 规则一致）
+      const st = floatingDmgStyle(dt)
       this.text.drawText(dt.text, sx, sy, {
         align: 'center',
-        size: dt.crit ? 15 : 13,
+        size: st.size,
         bold: true,
-        r: dt.isElectro ? 0.55 : dt.isHeal ? 0.42 : dt.crit ? 1.0 : 0.98,
-        g: dt.isElectro ? 0.94 : dt.isHeal ? 1.0 : dt.crit ? 0.84 : 0.95,
-        b: dt.isElectro ? 1.0 : dt.isHeal ? 0.62 : dt.crit ? 0.18 : 0.78,
+        r: st.r,
+        g: st.g,
+        b: st.b,
       })
     }
 
@@ -4121,19 +6863,73 @@ export class PvfDungeonEngine {
     if (sx < -160 || sx > 800) return
 
     const alpha = m.state === 'dead' ? Math.max(0, m.fadeMs / 500) : 1
-    r.drawShadow(sx, sy, m.role >= 4 ? 34 : 24, 9, 0.55 * alpha)
+    r.drawShadow(sx, sy, isBossRole(m.role) ? 34 : 24, 9, 0.55 * alpha)
 
     const drawY = Math.round(sy - m.z - (m.def?.floatingHeight ?? 0))
-    const aniKey = m.state === 'dead' ? 'down' : m.state
+    // 线 A（R1-A3）：状态名与 Go 统一（hit/down）；.mob 动画键仍为 damage/damage2/down → hit 映射到 damage 动画。
+    const aniKey = m.state === 'dead' ? 'down' : m.state === 'hit' ? 'damage' : m.state
     const aniPath = m.def?.anis[aniKey] || m.def?.anis.stay || ''
     let topY = drawY - 78
     const animClock = m.freezeMs > 0 ? 0 : m.stateMs
     if (aniPath) {
-      const res = this.catalog.drawAniAt(r, aniPath, sx, drawY, animClock, !m.facingLeft, 0, 0, alpha)
+      // 朝向约定（t122 像素级判读，更正 t88/t94 的读图误判）：怪物素材默认朝右（14/15 代表怪种；goblin stay 帧红眼/獠牙/木棒在画面右侧，
+      // 全库 flipH 帧 0；hit→damage、dead→down 素材同朝右）。facingLeft = 玩家在左 → true → flipX=true 翻转（素材朝右→朝左=面向玩家）；
+      // 玩家在右 → false → flipX=false 不翻转（朝右=面向玩家）。旧实现 `!m.facingLeft` 把两侧都画反成背对玩家（用户 03:43「怪物朝向不对」的直接根因）。
+      // 仅视觉；逻辑朝向/单侧攻击盒/命中判定（均按 m.facingLeft）不变。
+      const res = this.catalog.drawAniAt(r, aniPath, sx, drawY, animClock, m.facingLeft, 0, 0, alpha)
       if (res.drawn) topY = res.topY
-      else r.drawRect(sx - 18, drawY - 64, 36, 64, m.role >= 4 ? 0.75 : 0.45, 0.22, 0.28, alpha)
+      else r.drawRect(sx - 18, drawY - 64, 36, 64, isBossRole(m.role) ? 0.75 : 0.45, 0.22, 0.28, alpha)
     } else {
-      r.drawRect(sx - 18, drawY - 64, 36, 64, m.role >= 4 ? 0.75 : 0.45, 0.22, 0.28, alpha)
+      r.drawRect(sx - 18, drawY - 64, 36, 64, isBossRole(m.role) ? 0.75 : 0.45, 0.22, 0.28, alpha)
+    }
+
+    // t139（CF-07）：受击闪白 —— 仅 `hit` 态且 stateMs < monsterHitFlashMs()（PC [IDA 推断] ~200ms，[待证] 未校准）。
+    // 用同一帧 sprite 以 additive 白重绘（与 drawAniAt 同几何/翻转）；无 sprite 时退回矩形叠加。
+    // 不影响下方冰冻蓝/眩晕星/感电条（独立叠加在怪物本体上，仅 hit 态）。
+    const flashA = monsterHitFlashAlpha(m.state, m.stateMs, this.monsterHitFlashMs())
+    if (flashA > 0) {
+      let overlaid = false
+      // 防御：renderMonster 的既有测试 harness 可能不提供 res（t88 makeRenderEngine 的 res 为 {}）→ 取不到 sprite 时退回矩形叠加。
+      const resAny = this.res as unknown as {
+        getCachedAni?: (p: string) => AniDef | undefined
+        ensureImg?: (p: string) => { frames: Array<GpuSpriteFrame | null> } | undefined
+      } | null
+      const hasResAni = !!resAny && typeof resAny.getCachedAni === 'function' && typeof resAny.ensureImg === 'function'
+      if (aniPath && hasResAni) {
+        const ani = resAny!.getCachedAni!(aniPath)
+        const sm = ani ? sampleAniFrame(ani, animClock) : null
+        const f = sm?.frame
+        if (ani && f && f.imageIndex >= 0 && f.imageIndex < ani.images.length) {
+          const imgPath = formatAniImageTemplate(ani.images[f.imageIndex], 0, 0)
+          const sheet = resAny!.ensureImg!(imgPath)
+          const spr = sheet?.frames[f.spriteIndex]
+          if (spr) {
+            const effFlipX = m.facingLeft !== f.flipH
+            const offX = f.posX + spr.keyX
+            const offY = f.posY + spr.keyY
+            const fa = flashA * alpha
+            if (Math.abs(f.rotation) > 0.001 || Math.abs(f.scaleX - 1) > 0.001 || Math.abs(f.scaleY - 1) > 0.001) {
+              const scx = m.facingLeft ? -f.scaleX : f.scaleX
+              r.drawSpriteRotated(
+                spr.gpu, spr.sx, spr.sy, spr.w, spr.h,
+                sx, drawY, offX, offY, scx, f.scaleY,
+                m.facingLeft ? -f.rotation : f.rotation,
+                f.flipH, f.flipV, 1, 1, 1, fa, BlendMode.Additive,
+              )
+            } else {
+              const dx = effFlipX ? sx - offX - spr.w : sx + offX
+              const dy = drawY + offY
+              // t143（R20-F4）：与本体 drawAniAt（pvfCatalog）一致，第 16 参传帧的 flipV（上下翻转），
+              // 否则命中帧 flipV=true 时闪白叠加层与本体上下镜像不一致。旋转分支已传 f.flipV。
+              r.drawSprite(spr.gpu, spr.sx, spr.sy, spr.w, spr.h, dx, dy, spr.w, spr.h, effFlipX, 1, 1, 1, fa, BlendMode.Additive, f.flipV)
+            }
+            overlaid = true
+          }
+        }
+      }
+      if (!overlaid) {
+        r.drawRect(sx - 18, topY, 36, Math.max(24, drawY - topY), 1, 1, 1, flashA * alpha, BlendMode.Additive)
+      }
     }
 
     // Visual status indicators (Stun stars / Freeze ice tint / Electrocution sparks)
@@ -4224,17 +7020,17 @@ export class PvfDungeonEngine {
       } else {
         r.drawRect(12, 9, 26, 26, 0.35, 0.16, 0.22, 0.95)
       }
-      const prefix = tm.role >= 4 ? '[领主] ' : tm.role >= 1 ? '[精英] ' : ''
+      const prefix = isBossRole(tm.role) ? '[领主] ' : tm.role >= 1 ? '[精英] ' : ''
       this.text.drawText(`${prefix}Lv.${tm.level} ${tm.def?.name ?? '#' + tm.monsterId}`, 44, 10, {
         size: 11,
         bold: true,
-        r: tm.role >= 4 ? 1.0 : 0.95,
-        g: tm.role >= 4 ? 0.72 : 0.92,
-        b: tm.role >= 4 ? 0.88 : 0.82,
+        r: isBossRole(tm.role) ? 1.0 : 0.95,
+        g: isBossRole(tm.role) ? 0.72 : 0.92,
+        b: isBossRole(tm.role) ? 0.88 : 0.82,
       })
       const ratio = Math.max(0, Math.min(1, tm.hp / Math.max(1, tm.hpMax)))
       r.drawRect(44, 25, 204, 9, 0.10, 0.06, 0.08, 0.95)
-      r.drawRect(44, 25, Math.round(204 * ratio), 9, tm.role >= 4 ? 0.96 : 0.88, 0.26, tm.role >= 4 ? 0.55 : 0.22, 0.96)
+      r.drawRect(44, 25, Math.round(204 * ratio), 9, isBossRole(tm.role) ? 0.96 : 0.88, 0.26, isBossRole(tm.role) ? 0.55 : 0.22, 0.96)
     }
 
     // 2. Authentic Top-Right `MiniMap.img` + `dg.minimapImg` (`map/minimap/act1.img`) Radar & Room Grid!
@@ -4343,7 +7139,8 @@ export class PvfDungeonEngine {
 
     // 3. Combo Counter above Score on Right
     if (this.comboCount >= 2) {
-      this.text.drawText(`${this.comboCount} Combo`, 630, 304, {
+      // t139（CF-24）：PC 实测原文「3 Hit Combo!」→ `N Hit Combo!`（旧 `N Combo` 缺 Hit 与 `!`）。
+      this.text.drawText(comboHudText(this.comboCount), 630, 304, {
         align: 'right',
         size: 16,
         bold: true,

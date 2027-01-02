@@ -1,0 +1,7 @@
+[MOTION]
+	[BASE ANI] `../Animation/Damage1.ani`
+	[SUB ANI]
+		`../Animation/Fire/Damage1.ani` 0 10
+	[/SUB ANI]
+[/MOTION]
+

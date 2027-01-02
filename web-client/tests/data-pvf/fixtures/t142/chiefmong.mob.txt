@@ -1,0 +1,193 @@
+[floating height] 20									// 0이면 지상형, 1이상이면 부유형 (값 = 부유 높이)
+[name] <7::ChiefMong_01>								// monster.kor.str 파일 내의 인덱스를 적어준다.
+[face image] `Monster/MonsterFace.img` 499						// 몬스터 얼굴 이미지의 파일과 프레임 인덱스
+
+[die effect] 0 14 0	// 죽을 때 보여줄 이펙트 지정
+// 	param1 : 0 - 사망이펙트 있음 ([die effect] 태그가 있을때는 무조건 0으로 할 것) -> 2007.8.22추가 사항 : 0보다 크면 심의 등급에 관계없이 무조검 보여줌(얼음파편등)
+// 	param2 : 육편의 색상번호
+// 	param3 : 사망이펙트 중 보여주지않을 것들의 비트값
+// 		0 : 모두 보여준다. (육편 + 피 + 스모크 + 번쩍플래쉬) 1 : 육편만 빼고 2 : 피만 빼고 4 : 스모크만 빼고 8 : 번쩍플래쉬만 빼고
+
+//[ambient sound] `ZKFATMAN_AMB`
+[damage sound] `DREAMMAN_DMG_01` //20
+//[die sound] `DGHOSTSOUL_DIE`
+
+[ability table] 0										// 따라갈 능력치 테이블 인덱스. 0이 기본, 1이 소환수, 경쟁던전 2. 기본값 0
+[ability category]
+`[HP MAX]` `*` 1160
+`[EQUIPMENT_PHYSICAL_ATTACK]` `*` 100
+`[EQUIPMENT_PHYSICAL_DEFENSE]` `*` 150
+`[EQUIPMENT_MAGICAL_ATTACK]` `*` 100
+`[EQUIPMENT_MAGICAL_DEFENSE]` `*` 150
+[/ability category]
+
+[category]
+`[undead]`
+`[full-superarmor]` 
+`[fixture]`
+//			 카테고리 목록
+//				 종족 : `[human]``[beast]``[plant]``[insect]``[machine]``[hybrid]``[undead]``[devil]``[spirit]``[dragon]`
+//				 아머 : `[human armor]``[fort armor]``[divine armor]`
+//				 기타 : `[goblin]``[tau]``[lugaru]` `[fixture]` `[stay]`
+[/category]
+
+[intelligence] 70 70 3000
+
+[level] 65 70					// 앞의 것이 최소 레벨, 뒤의 것이 최대 레벨
+//기본 속성 저항
+[fire resistance]	-10	-10
+[water resistance]	-10	-10
+[dark resistance]	30	30
+[light resistance]  	-30	-30
+
+[freeze resistance] 	1000	1000	// 빙결
+[stun resistance] 	1000	1000	// 기절
+[blind resistance] 	30	30	// 암흑
+[stone resistance] 	1000	1000	// 석화
+[sleep resistance] 	50	50	// 수면
+[hold resistance] 	0 	0	// 구속
+[slow resistance] 	0 	0	// 둔화
+[curse resistance] 	30 	30	// 저주
+[confuse resistance] 	0 	0	// 혼란
+
+[lightning resistance]	-10 	-10	// 감전
+[bleeding resistance]	50	50	// 출혈
+[poison resistance]	50	50	// 중독		
+[burn resistance]	-10	-10	// 화상 내성
+
+// 비공개 정보들
+[HP regen speed]	0	0			// 초당 회복률. 100이면 1초당 1씩 찬다.
+[MP regen speed]	0	0
+[move speed]		0	0			// 단위 : px/sec
+[attack speed]		850	850			// 1000이 100%. 해당 애니메이션 전체의 속도를 자체를 % 단위로 조절.
+[cast speed]		900	900			// 1000이 100%. 해당 애니메이션 전체의 속도를 자체를 % 단위로 조절. 몬스터의 경우에는 보로딘 외에는 의미 없음.
+[hit recovery]		800	800			// 2초에서 해당 수치만큼 빼줌. 애니메이션 프레임 딜레이의 합이 2초를 넘을 경우 애니메이션이 짤림.
+[weight]		5000	5000			// (단위 : 10g)
+
+[lie frame] 1 2 3 3 4					// 누워서 올라가는 프레임, 누워서 떨어지는 프레임, 누워서 튕겨올라가는 프레임, 누워서 튕겨올라가서 떨어질때 프레임, 누운 프레임.
+
+[common champion drop item] 			// 일반 챔피언이 떨어뜨릴 아이템리스트
+3171 7000
+[/common champion drop item]
+
+[independent drop]
+3282 200000 200000 200000 200000 200000 1 2 3 4 2 0 0 0	// 요동치는 악마의 초대장
+3283 100000 100000 100000 100000 100000 1 2 3 4 2 0 0 0	// 요동치는 악마의 도전장
+3724 1000 1000 1000 1000 1000 1 1 1 1 1 0	0 0		// 몬스터 카드
+2600430 1000 1000 1000 1000 1000 1 1 1 1 1 0	0 0		// 몬스터 카드 주문서
+3304 500000 500000 500000 500000 500000 1 2 4 6 4 0 0 0		// 악령의 속삭임
+20169 166 198 232 264 264 1 1 1 1 1 0	0 0			// 몽환기장의 심장
+24191 46 56 68 78 78 1 1 1 1 1 0		0 0			// 재욕의 반지
+440299 46 56 68 78 78 1 1 1 1 1 0	0 0			// 저승사자의 망토
+22161 110 122 154 176 176 1 1 1 1 1 0	0 0			// 영속의 써클링
+24177 110 122 154 176 176 1 1 1 1 1 0	0 0			// 달빛 요정의 반지
+1250 5000 5000 5000 5000 5000 1 1 1 1 1 0 0 0		// 악령의 숨결
+[/independent drop]
+
+//--------------------------------------------------------------------------------------
+[waiting action]	`Action/stay.act`		// 0 대기
+[move action]		`Action/move.act`		// 1 이동
+//[moveback action]	`Action/Move_Back.act`		// 2 뒤로 이동
+[proc action]		`Action/Proc.act`		// 3 프록액션
+
+//[come in action] `Action/ComeIn.act` 250 150
+
+[attack action]
+`Action/Attack_0.act`					// 0 소환 준비 동작
+`Action/Attack_1.act`					// 1 소환 동작 유지
+`Action/Teleport.act`					// 2 텔레포트
+[/attack action]
+
+[cooltime]
+500							// 0 소환 준비 동작
+500							// 1 소환 동작 유지
+500							// 2 텔레포트
+[/cooltime]
+
+[attack info]
+``
+``
+``
+[/attack info]
+
+[etc action]
+`Action/NoDamage.act`					// 0 렉트 없음
+`Action/Damage.act`					// 1 렉트 되돌리기
+`Action/NoDamage1.act`					// 2 렉트 없음
+`Action/NoDamage2.act`					// 3 렉트 없음
+`Action/NoDamage3.act`					// 4 렉트 없음
+[/etc action]
+//--------------------------------------------------------------------------------------
+
+//공격 액션-------------------------------------------------------
+[stuckbonus on damage]  0 0 0 0
+[vision] 800
+//[warlike]  80
+[think term] 500		// ms단위로 타겟설정, 공격방식, 이동방식 을 결정하는 생각을 한다.
+[destination change term] 500	// ms단위로 이동할 위치를 결정한다. 이게 짧으면 오도방정을 떤다.
+[keep distance with target] 80
+
+[keep range distance with target] 80 0 5 5		// 타겟과 얼마나 거리를 유지할 것인가?
+							// x축으로 유지할 거리, y축으로 유지할 거리, x축 랜덤 반지름, y축 랜덤 반지름
+							//  `DestinationSelect.ai` 에서 11번값을 리턴하면 발동
+
+[is grabable] 0						//잡히지 않는 몬스터 
+
+
+
+//[atk super on scr]
+//6 `[unbreakable]` -1 -1 -1 -1 
+//[/atk super on scr]
+
+
+[ai pattern]			// 던전의 난이도 별로 다른 ai를 지정해 줄 수 있음. 만약 난이도에 상관없이 모두 같은 ai를 쓰고 싶다면 그냥 똑같이 복사해서 적어두면 됨.
+[normal]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/normal]
+
+[expert]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/expert]
+
+[master]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/master]
+
+[king]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/king]
+
+[hero]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/hero]
+
+[/ai pattern]
+
+
+
+//기타 옵션 기능
+
+// 아이템 정보
+[item] 
+
+[/item]
+
+//대사처리
+[speech on situation] 
+
+[/speech on situation]

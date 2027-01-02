@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "profileId": "ch5",
+  "displayName": "第五章·进化之光（国服 A5）",
+  "status": "draft",
+  "notes": "A5 兼容草稿。截至 2027-01-01，game-files/ch5 与 game-files/client 均不存在，A5 的 Script.pvf 与音频/NPK 资源未落盘；本 profile 只填写已核实项（补丁集 DNF_test.exe 指纹、scripts/ 目录、client_versions 路径规则、继承白名单），engine 与 detect.pvf 置 null。禁止在 engine 为 null 时套用 A12 的行走/重力/受击常量冒充 A5 事实——运行时只能进入 pvf-only 模式并显式告警；t23/t25（ch5-engineer）采集到真实 A5 资源后，把本文件提升为 status=candidate 并填入实测值。",
+  "detect": {
+    "manifestVersion": null,
+    "pvf": null,
+    "exe": {
+      "file": "DNF_test.exe",
+      "size": 25829376,
+      "sha256": "1d04ba539b8865a7e2080e64c4cc4967e7b7ea8819d14e861d928f810cea23a1"
+    },
+    "scriptVersion": null
+  },
+  "engine": null,
+  "combat": null,
+  "monster": null,
+  "pvf": {
+    "file": "Script.pvf",
+    "encoding": {
+      "default": "cp949",
+      "localized": "gbk",
+      "localizedMarker": ".chn.",
+      "path": "cp949",
+      "aniTextFallback": "euc-kr"
+    },
+    "lists": {
+      "character/character.lst": null,
+      "npc/npc.lst": null,
+      "town/town.lst": null,
+      "region/region.lst": null,
+      "quest/quest.lst": null,
+      "monster/monster.lst": null,
+      "itemshop/itemshop.lst": null,
+      "passiveobject/passiveobject.lst": null
+    },
+    "ruleFiles": [
+      { "path": "etc/etcparameter.etc", "required": true, "tags": ["script version", "hit recovery max", "hit delay time max", "hit delay time min", "stand up invincible time", "damage fomula constant", "equipment weight constant"] }
+    ],
+    "scriptTypes": {
+      ".chr": { "required": true, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.chr" },
+      ".atk": { "required": true, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.atk" },
+      ".ani": { "required": true, "binary": true, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.ani" },
+      ".mob": { "required": true, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.mob" },
+      ".skl": { "required": true, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.skl" },
+      ".equ": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.equ" },
+      ".stk": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.stk" },
+      ".qst": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.qst" },
+      ".dgn": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.dgn" },
+      ".twn": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.twn" },
+      ".npc": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.npc" },
+      ".shp": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.shp" },
+      ".map": { "required": false, "binary": false, "fieldTable": "examples/pvf-fields-a12.json#/scriptTypes/.map" }
+    }
+  },
+  "assets": {
+    "manifestApi": "/api/update/manifest",
+    "fileApi": "/api/update/file?path={path}",
+    "imageRoots": ["ImagePacks2", "ImagePacks4"],
+    "imagePrecedence": "ImagePacks2-first",
+    "soundRoots": ["SoundPacks"],
+    "musicRoots": ["Music"],
+    "audioIndex": null,
+    "img": {
+      "npkMagic": "NeoplePack_Bill",
+      "npkNameKey": "puchikon@neople dungeon and fighter DNF…(补 DNF 至 255 字节, 末尾 0)",
+      "versions": [1, 2, 4],
+      "formats": ["0x0e", "0x0f", "0x10"],
+      "compressions": ["0x05", "0x06"],
+      "refTag": "0x11"
+    },
+    "optionalRoots": ["Video", "fonts", "start", "Tenio"]
+  },
+  "authority": {
+    "versionTable": "client_versions",
+    "builtinCodes": ["ch5", "ch12"],
+    "requestHeader": "X-Client-Version",
+    "queryParam": "cv",
+    "scriptsDir": "src/main/resources/scripts",
+    "protocol": { "cmdKey": null },
+    "rules": {
+      "characterLevelLimit": 60,
+      "cofThreshold": 100,
+      "cofPenaltyStep": 10,
+      "maxFatigue": 156,
+      "staminaRecoverIntervalSec": 60,
+      "staminaRecoverGain": 10,
+      "tutorialDungeonId": 10000,
+      "tutorialMapId": 61000
+    },
+    "dataFiles": [
+      "channel_info.etc",
+      "daily_items.etc",
+      "disjoint.ini",
+      "dungeon_tickets.ini",
+      "open_schedules.etc",
+      "pvp_channels.etc",
+      "seria_decoration.ini",
+      "server.ini",
+      "sp_table.etc",
+      "village_siege.ini"
+    ]
+  },
+  "compat": {
+    "baselineFor": "ch12",
+    "inherits": ["ch12"],
+    "inheritable": [
+      "pvf.encoding",
+      "pvf.file",
+      "assets.img",
+      "assets.manifestApi",
+      "assets.fileApi",
+      "assets.imagePrecedence",
+      "assets.soundRoots",
+      "assets.musicRoots",
+      "assets.imageRoots"
+    ],
+    "mustRevalidate": [
+      "detect.*",
+      "engine.*",
+      "pvf.lists",
+      "pvf.ruleFiles",
+      "assets.audioIndex",
+      "authority.scriptsDir",
+      "authority.protocol.cmdKey",
+      "authority.rules",
+      "combat",
+      "monster"
+    ],
+    "fallbackPolicy": "pvf-only",
+    "driftPolicy": "reject"
+  },
+  "provenance": {
+    "engine": "null：A5 的 DNF_test.exe 尚未逆向/实测，引擎常量未知；运行时禁止套用 A12 常量，进入 pvf-only 模式并告警",
+    "detect.manifestVersion": "null：A5 游戏目录未就绪，尚无清单摘要",
+    "detect.pvf": "null：A5 Script.pvf 未落盘（game-files/ch5、game-files/client 均不存在）",
+    "detect.scriptVersion": "null：A5 etc/etcparameter.etc [script version] 尚未读取",
+    "detect.exe.sha256": "client-patch/DNF_test.exe：25829376 字节，sha256 1d04ba53…（Get-FileHash，2027-01-01）",
+    "detect.exe.size": "client-patch/DNF_test.exe 字节数 25829376（Get-Item，2027-01-01）",
+    "detect.exe.file": "client-patch/manifest.json 的 DNF_test.exe 条目；AGENTS.md §2：A5 主程序 DNF_test.exe",
+    "status": "game-files/ch5 与 game-files/client 当前不存在；A5 Script.pvf 资源由 t23 准备",
+    "assets.audioIndex": "null：A5 尚无 audio.xml 实测；提升为 candidate 前必须填入真实 path/size/sha256",
+    "authority.scriptsDir": "src/main/resources/scripts：212 文件（与 scripts-ch12 同一计数，实测目录存在）",
+    "authority.protocol.cmdKey": "null：A5 协议脚本 scripts/lib/proto.js 不内置 A12 密钥；客户端 A5 线格式待 t8/t21 补齐，禁止套用 A12 密钥",
+    "pvf.file": "ClientVersionService.rootFor：DEFAULT（ch5）→ dnf.paths.game-root（./game-files/client）；pvf 缺省 = root/Script.pvf",
+    "pvf.lists": "全部 null：A5 各 .lst 条目数待实测；提升为 candidate 前须逐项填写",
+    "pvf.ruleFiles": "待 A5 PVF 实测：标签列表沿用 A5 etcparameter.etc 的预期标签，是否存在由 t23 验证",
+    "authority.rules": "RulesCatalog.java（服务端全局单例常量，与激活版本无关：60/100/10/156/60/10）；EtcCatalog.java:17,19（10000/61000）。data/*.ini 覆盖值由服务端决定，客户端只读",
+    "compat.inheritable": "继承白名单只含 PVF/资源容器格式与编码规则（与客户端主程序无关）；engine/detect 一律不继承"
+    ,
+    "compat.fallbackPolicy": "pvf-only：engine 为 null 时的运行模式，直到 t23/t25 实测完 A5 引擎常量",
+    "compat.driftPolicy": "reject：A5 资源未就绪，任何指纹不匹配都应拒绝并按 crashtoast 提示，禁止静默套用",
+    "combat": "null：A5 的暴击/倍率/浮动/冷却钳制等系数未实测，禁止继承 A12 combat 段（combat/monster 不在 inheritable 白名单；即使 inheritance 允许也只取白名单项）；保持 null 直到 DNF_test.exe 与 A5 PVF 实证",
+    "monster": "null：A5 的怪物速度/节奏/伤害/硬直/攻击距离换算系数未实测，禁止继承 A12 monster 段；保持 null 直到 A5 资源与主程序实证"
+  }
+}

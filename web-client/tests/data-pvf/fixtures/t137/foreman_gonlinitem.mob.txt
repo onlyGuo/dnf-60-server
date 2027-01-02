@@ -1,0 +1,124 @@
+[floating height] 0		// 0이면 지상형, 1이상이면 부유형 (값 = 부유 높이)
+
+[name] <7::name_9622>		// monster.kor.str 파일 내의 인덱스를 적어준다.\
+
+[face image] `Monster/MonsterFace.img` 335	// 몬스터 얼굴 이미지의 파일과 프레임 인덱스
+
+[die effect] 0 2 4	// 죽을 때 보여줄 이펙트 지정
+
+// param1 : 0 - 사망이펙트 있음 ([die effect] 태그가 있을때는 무조건 0으로 할 것) -> 2007.8.22추가 사항 : 0보다 크면 심의 등급에 관계없이 무조검 보여줌(얼음파편등)
+// param2 : 육편의 색상번호
+// param3 : 사망이펙트 중 보여주지않을 것들의 비트값
+// 0 : 모두 보여준다. (육편 + 피 + 스모크 + 번쩍플래쉬) 1 : 육편만 빼고 2 : 피만 빼고 4 : 스모크만 빼고 8 : 번쩍플래쉬만 빼고
+
+//[attack sound] `GOLEM_ATK`
+//[appear sound] `R_BASHI_MEET` //100
+[damage sound] `R_GOBLIN_DMG` //20
+[die sound] `R_GOBLIN_DIE`
+//[ambient sound] `R_GOLEM_AMB`
+
+
+[ability table] 0	// 따라갈 능력치 테이블 인덱스. 0이 기본, 1이 소환수, 경쟁던전 2. 기본값 0
+
+[ability category]
+`[HP MAX]` `*` 800
+`[EQUIPMENT_PHYSICAL_ATTACK]` `*` 1350
+`[EQUIPMENT_PHYSICAL_DEFENSE]` `*` 150
+`[EQUIPMENT_MAGICAL_ATTACK]` `*` 150
+`[EQUIPMENT_MAGICAL_DEFENSE]` `*` 150
+[/ability category]
+
+
+[category]
+`[human]`
+`[goblin]`
+// 카테고리 목록
+// 종족 : `[human]``[beast]``[plant]``[insect]``[machine]``[hybrid]``[undead]``[devil]``[spirit]``[dragon]`
+// 아머 : `[human armor]``[fort armor]``[divine armor]`
+// 기타 : `[goblin]``[tau]``[lugaru]` `[fixture]` `[stay]`
+[/category]
+
+[HP regen speed] 0 0 // 초당 회복률. 100이면 1초당 1씩 찬다.
+[MP regen speed] 0 0
+[level] 1 60		// 앞의 것이 최소 레벨, 뒤의 것이 최대 레벨
+[fire resistance] -30 -30		// 화속성 내성
+[water resistance] 30 30		// 수속성 내성
+
+[move speed] 800 800	// 단위 : px/sec
+[attack speed] 800 800	// 1000이 100%. 해당 애니메이션 전체의 속도를 자체를 % 단위로 조절.
+[cast speed] 1000 1000		// 1000이 100%. 해당 애니메이션 전체의 속도를 자체를 % 단위로 조절. 몬스터의 경우에는 보로딘 외에는 의미 없음.
+[hit recovery] 1000 1000	// 2초에서 해당 수치만큼 빼줌. 애니메이션 프레임 딜레이의 합이 2초를 넘을 경우 애니메이션이 짤림.
+[weight] 60000 60000		// (단위 : 10g)
+
+[lie frame] 1 2 3 3 4 // 누워서 올라가는 프레임, 누워서 떨어지는 프레임, 누워서 튕겨올라가는 프레임, 누워서 튕겨올라가서 떨어질때 프레임, 누운 프레임.
+
+[waiting action]  `action/Stay.act`
+[move action]  `action/Move.act`
+[sit action]  `action/Sit.act`
+[down action]  `Action/Down.act`
+[overturn action]  `action/Overturn.act`
+[damage action 1]  `action/Damage1.act`
+[damage action 2]  `action/Damage2.act`
+//[last action]	`action/Lastaction.act`
+
+[attack action]
+`Action/Attack1.act`
+`Action/Combo_Attack.act`
+[/attack action]
+
+[attack info]
+`AttackInfo/Attack.atk`
+`AttackInfo/Attack.atk`
+[/attack info]
+
+[cooltime]
+3500
+1000
+[/cooltime]
+
+[stuckbonus on damage]  0 0 0 0
+[vision] 3000
+[warlike]  50
+[think term] 500		// ms단위로 타겟설정, 공격방식, 이동방식 을 결정하는 생각을 한다.
+[destination change term] 500	// ms단위로 이동할 위치를 결정한다. 이게 짧으면 오도방정을 떤다.
+[keep distance with target] 230
+
+[intelligence] 80 80 500    //공격에관련된 확률, //이동에 관련된 확률, //이동에 관한 확률 계산할 시간
+
+[ai pattern]			// 던전의 난이도 별로 다른 ai를 지정해 줄 수 있음. 만약 난이도에 상관없이 모두 같은 ai를 쓰고 싶다면 그냥 똑같이 복사해서 적어두면 됨.
+[normal]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/normal]
+
+[expert]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/expert]
+
+[master]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/master]
+
+[king]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/king]
+
+[hero]
+`ai/Event.ai`
+`ai/DestinationSelect.ai`
+`ai/Action.ai`
+`ai/MoveMethod.ai`
+[/hero]
+
+[/ai pattern]

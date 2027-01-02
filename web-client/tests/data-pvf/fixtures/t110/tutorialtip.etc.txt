@@ -1,0 +1,264 @@
+[no] 1
+[priority] `A`
+[level] 1
+[title] 
+<4::tutorialtip_title_1>
+[content]
+<4::tutorialtip_contents_1>
+[image]
+`Sprite/Interface/TutorialTip/b01.img`
+
+[no] 2
+[priority] `A`
+[level] 1
+[title] 
+<4::tutorialtip_title_2>
+[content]
+<4::tutorialtip_contents_2>
+[image]
+`Sprite/Interface/TutorialTip/b02.img`
+
+[no] 3
+[priority] `A`
+[level] 1
+[title] 
+<4::tutorialtip_title_3>
+[content]
+<4::tutorialtip_contents_3>
+[image]
+`Sprite/Interface/TutorialTip/b03.img`
+
+[no] 4
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_4>
+[content]
+<4::tutorialtip_contents_4>
+[image]
+`Sprite/Interface/TutorialTip/b04.img`
+
+[no] 5
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_5>
+[content]
+<4::tutorialtip_contents_5>
+[image]
+`Sprite/Interface/TutorialTip/b05.img`
+
+[no] 6
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_6>
+[content]
+<4::tutorialtip_contents_6>
+[image]
+`Sprite/Interface/TutorialTip/b06.img`
+
+[no] 7
+[priority] `C`
+[level] 1
+[title]
+<4::tutorialtip_title_7>
+[content]
+<4::tutorialtip_contents_7>
+[image]
+`Sprite/Interface/TutorialTip/b07.img`
+
+[no] 8
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_8>
+[content]
+<4::tutorialtip_contents_8>
+[image]
+`Sprite/Interface/TutorialTip/b08.img`
+
+[no] 9
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_9>
+[content]
+<4::tutorialtip_contents_9>
+[image]
+`Sprite/Interface/TutorialTip/b09.img`
+
+[no] 10
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_10>
+[content]
+<4::tutorialtip_contents_10>
+[image]
+`Sprite/Interface/TutorialTip/b10.img`
+
+[no] 11
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_11>
+[content]
+<4::tutorialtip_contents_11>
+[image]
+`Sprite/Interface/TutorialTip/b11.img`
+
+[no] 12
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_12>
+[content]
+<4::tutorialtip_contents_12>
+[image]
+`Sprite/Interface/TutorialTip/b12.img`
+
+[no] 13
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_13>
+[content]
+<4::tutorialtip_contents_13>
+[image]
+`Sprite/Interface/TutorialTip/b13.img`
+
+[no] 14
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_14>
+[content]
+<4::tutorialtip_contents_14>
+[image]
+`Sprite/Interface/TutorialTip/b14.img`
+
+[no] 15
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_15>
+[content]
+<4::tutorialtip_contents_15>
+[image]
+`Sprite/Interface/TutorialTip/b15.img`
+
+[no] 16
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_16>
+[content]
+<4::tutorialtip_contents_16>
+[image]
+`Sprite/Interface/TutorialTip/b16.img`
+
+[no] 17
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_17>
+[content]
+<4::tutorialtip_contents_17>
+[image]
+`Sprite/Interface/TutorialTip/b17.img`
+
+[no] 18
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_18>
+[content]
+<4::tutorialtip_contents_18>
+[image]
+`Sprite/Interface/TutorialTip/b18.img`
+
+[no] 19
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_19>
+[content]
+<4::tutorialtip_contents_19>
+[image]
+`Sprite/Interface/TutorialTip/b19.img`
+
+[no] 20
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_20>
+[content]
+<4::tutorialtip_contents_20>
+[image]
+`Sprite/Interface/TutorialTip/b20.img`
+
+[no] 21
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_21>
+[content]
+<4::tutorialtip_contents_21>
+[image]
+`Sprite/Interface/TutorialTip/b21.img`
+
+[no] 22
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_22>
+[content]
+<4::tutorialtip_contents_22>
+[image]
+`Sprite/Interface/TutorialTip/b22.img`
+
+[no] 23
+[priority] `A`
+[level] 1
+[title]
+<4::tutorialtip_title_23>
+[content]
+<4::tutorialtip_contents_23>
+[image]
+`Sprite/Interface/TutorialTip/b23.img`
+
+[no] 24
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_24>
+[content]
+<4::tutorialtip_contents_24>
+[image]
+`Sprite/Interface/TutorialTip/b24.img`
+
+[no] 25
+[priority] `B`
+[level] 1
+[title]
+<4::tutorialtip_title_25>
+[content]
+<4::tutorialtip_contents_25>
+[image]
+`Sprite/Interface/TutorialTip/b25.img`
+
+//[no] 26
+//[priority] `A`
+//[level] 1
+//[title]
+//<4::tutorialtip_title_26>
+//[content]
+//<4::tutorialtip_contents_26>
+//[image]
+//`Sprite/Interface/TutorialTip/b26.img`
+
+[end]
+
+
+// 060413 葛氰啊 菩虐瘤 魄概 吝瘤肺 捧配府倔屏26 昏力

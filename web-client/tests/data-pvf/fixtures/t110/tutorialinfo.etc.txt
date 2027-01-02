@@ -1,0 +1,292 @@
+// 譬配府倔 俺急 捞饶 捞 颇老狼 狼固绰 肯傈洒 崔扼脸嚼聪促 - 坷困霖
+
+// [流诀怕弊]
+// [say] index <4::tutorial_say_>(措荤)
+// 怕弊 茄临寸 措荤 窍唱俊 秦寸窍绊 index啊 0捞搁 秦寸 流诀 胶胶肺啊 郴柜绰 富捞促
+
+[swordman]
+[say] 0 <4::tutorial_say_6>
+[say] 0 <4::tutorial_say_7>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_8>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_9>
+[say] 0 <4::tutorial_say_10>
+
+[fighter]
+[say] 0 <4::tutorial_say_11>
+[say] 0 <4::tutorial_say_12>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_13>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_14>
+[say] 0 <4::tutorial_say_15>
+
+
+[gunner]
+[say] 0 <4::tutorial_say_16>
+[say] 0 <4::tutorial_say_17>
+[say] 0 <4::tutorial_say_18>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_19>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_20>
+
+
+[mage]
+[say] 0 <4::tutorial_say_21>
+[say] 0 <4::tutorial_say_22>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_23>
+[say] 0 <4::tutorial_say_24>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_25>
+
+[priest]
+[say] 0 <4::tutorial_say_26>
+[say] 0 <4::tutorial_say_27>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_28>
+[say] 0 <4::tutorial_say_29>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_30>
+[say] 0 <4::tutorial_say_31>
+
+[atgunner]
+[say] 0 <4::tutorial_say_32>
+[say] 0 <4::tutorial_say_33>
+[say] 0 <4::tutorial_say_34>
+[say] 0 <4::tutorial_say_35>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_36>
+[say] 0 <4::tutorial_say_37>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_38>
+[say] 0 <4::tutorial_say_39>
+
+[thief]
+[say] 0 <4::tutorial_say_40>
+[say] 0 <4::tutorial_say_41>
+[say] 0 <4::tutorial_say_42>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_43>
+[say] 0 <4::tutorial_say_44>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_45>
+[say] 0 <4::tutorial_say_46>
+
+[atfighter]
+[say] 0 <4::tutorial_say_47>
+[say] 0 <4::tutorial_say_48>
+[say] 2 <4::tutorial_say_0>
+[say] 0 <4::tutorial_say_49>
+[say] 2 <4::tutorial_say_1>
+[say] 0 <4::tutorial_say_50>
+[say] 0 <4::tutorial_say_51>
+
+[common]
+[say] 2 <4::tutorial_say_2>
+[say] 2 <4::tutorial_say_3>
+[say] 2 <4::tutorial_say_4>
+[say] 2 <4::tutorial_say_5>
+
+
+
+// Note : 酒贰俊辑 窍靛内爹等 1锅苞 2锅篮 俺惯磊客狼 惑狼 绝捞 官操搁 救邓聪促
+
+[text]  0 <4::tutorial_text_0>
+[text]  1 <4::tutorial_text_1>	// 窍靛内爹
+[text]  2 <4::tutorial_text_2>	// 窍靛内爹
+[text]  3 <4::tutorial_text_3>
+[text]  4 <4::tutorial_text_4>
+[text]  5 <4::tutorial_text_5>
+[text]  6 <4::tutorial_text_6>
+[text]  7 <4::tutorial_text_7>
+[text]  8 <4::tutorial_text_8>
+[text]  9 <4::tutorial_text_9>
+[text] 10 <4::tutorial_text_10>
+[text] 11 <4::tutorial_text_11>
+[text] 12 <4::tutorial_text_12>
+[text] 13 <4::tutorial_linktext>
+[text] 14 <4::tutorial_text_13>
+[text] 15 <4::tutorial_text_14>
+[text] 51 <4::stamina_recover_dialog_1>
+
+
+// Note : 搬捧厘俊辑 荤侩窍绰 譬配府倔 汲疙 郴侩
+
+[text] 16 <4::tutorial_pvptext_0>
+[text] 17 <4::tutorial_pvptext_1>
+[text] 36 <4::tutorial_pvptext_2>
+[text] 37 <4::tutorial_pvptext_3>
+
+[text] 18 <4::tutorial_pvptext_4>
+[text] 19 <4::tutorial_pvptext_5>
+[text] 38 <4::tutorial_pvptext_6>
+
+[text] 20 <4::tutorial_pvptext_7>
+[text] 21 <4::tutorial_pvptext_8>
+[text] 39 <4::tutorial_pvptext_9>
+[text] 40 <4::tutorial_pvptext_10>
+[text] 41 <4::tutorial_pvptext_11>
+
+[text] 22 <4::tutorial_pvptext_12>
+[text] 23 <4::tutorial_pvptext_13>
+
+[text] 24 <4::tutorial_pvptext_14>
+[text] 25 <4::tutorial_pvptext_15>
+
+[text] 26 <4::tutorial_pvptext_16>
+[text] 27 <4::tutorial_pvptext_17>
+
+[text] 28 <4::tutorial_pvptext_18>
+[text] 29 <4::tutorial_pvptext_19>
+[text] 42 <4::tutorial_pvptext_20>
+[text] 43 <4::tutorial_pvptext_21>
+[text] 44 <4::tutorial_pvptext_22>
+
+[text] 30 <4::tutorial_pvptext_23>
+[text] 31 <4::tutorial_pvptext_24>
+[text] 45 <4::tutorial_pvptext_25>
+[text] 46 <4::tutorial_pvptext_26>
+
+[text] 32 <4::tutorial_pvptext_27>
+[text] 33 <4::tutorial_pvptext_28>
+[text] 47 <4::tutorial_pvptext_29>
+[text] 48 <4::tutorial_pvptext_30>
+
+[text] 34 <4::tutorial_pvptext_31>
+[text] 35 <4::tutorial_pvptext_32>
+[text] 49 <4::tutorial_pvptext_33>
+[text] 50 <4::tutorial_pvptext_34>
+
+// [notice] mapindex 舅覆郴侩index(text牢郸胶)
+// 甘俊 蝶扼 窍窜何俊 剁匡 皋矫瘤甫 沥狼窃
+[notice] 61000 0
+[notice] 61002 3
+[notice] 61004 4
+[notice] 61005 4
+[notice] 61006 5
+
+// [image] mapindex image_index
+[image] 61000 0 1 2 3 4 7 9 -1
+[image] 61001 0 1 2 3 4 7 9 -1
+[image] 61002 0 1 2 3 4 7 9 -1
+[image] 61003 0 5 6 11 12 13 -1
+[image] 61004 7 9 -1
+[image] 61005 7 9 -1
+[image] 61006 7 9 -1
+
+// [ani] mapindex ani_index
+[ani] 61003 0
+[ani] 61004 1
+[ani] 61005 1
+
+// [guide] 磊眉index(guide index 酒丛) 舅覆郴侩index(text牢郸胶)
+[guide] 0 6
+[guide] 1 7
+[guide] 2 8
+[guide] 3 9
+[guide] 4 10
+[guide] 5 11
+[guide] 6 12
+[guide] 7 14
+[guide] 8 15
+
+// [link] 啊捞靛index(困俊 乐绰) 舅府固index R G B 傅农咆胶飘ID
+[link] 0  3 230 200 155 13
+[link] 2  8 230 200 155 13
+[link] 3  3 230 200 155 13
+[link] 4 12 230 200 155 13
+[link] 5  6 230 200 155 13
+[link] 6  8 230 200 155 13
+[link] 7  2 230 200 155 13
+
+// [cond] 啊捞靛index(困俊 乐乐绰) 炼扒辆幅(0~2) 炼扒鸥涝(0~8) 何啊沥焊1 何啊沥焊2
+// 炼扒辆幅0 - 啊捞靛甫 焊咯临 炼扒
+// 炼扒辆幅1 - 啊捞靛 肯丰肺 蠢肠钎甫 剁匡 炼扒
+// 炼扒辆幅2 - 啊捞靛甫 摧阑 炼扒
+
+// 炼扒鸥涝0 - 涅胶飘 荐遏(何啊沥焊1 = 涅胶飘牢郸胶, -1 = 酒公芭唱)
+// 炼扒鸥涝1 - 涅胶飘 肯丰(何啊沥焊1 = 涅胶飘牢郸胶)
+// 炼扒鸥涝2 - NPC 努腐(何啊沥焊1 = NPC ID)
+// 炼扒鸥涝3 - 胶懦 裙垫(何啊沥焊1 = 胶懦ID, -1 = 酒公芭唱)
+// 炼扒鸥涝4 - 芒 凯扁(0:涅胶飘芒, 1:岿靛甘, 2:带傈伎泛飘, 3:胶懦备涝芒, 4:牢亥配府芒, 5:惑痢芒, 6:胶懦芒)
+// 炼扒鸥涝5 - 芒 摧扁(困客 悼老)
+// 炼扒鸥涝6 - 带傈 涝厘
+// 炼扒鸥涝7 - 带傈 努府绢(何啊沥焊1 = 带傈index, -1 = 酒公 带傈)
+
+[cond] 0 0	0 1016	0	// 技府酒备免累傈 涅荐遏
+[cond] 0 1	4 0	0	// 涅胶飘 芒 凯扁
+[cond] 0 2	1 1016	0	// 技府酒备免累傈 涅肯丰
+
+[cond] 1 0	0 101	0	// 扼捞呈胶酒历揪 涅荐遏
+[cond] 1 1	2 1	0	// 扼捞呈胶 努腐
+[cond] 1 2	1 101	0	// 扼捞呈胶酒历揪 涅肯丰
+
+[cond] 2 0	0 102	0	// 葛氰狼 矫累 涅荐遏
+[cond] 2 1	4 2	0	// 带傈急琶 芒 凯扁
+[cond] 2 2	6 0	0	// 带傈 涝厘
+
+[cond] 3 0	0 103	0	// 家澜傍秦 涅荐遏
+[cond] 3 1	4 0	0	// 涅胶飘 芒 凯扁
+[cond] 3 2	0 -1	0	// 酒公涅唱 罐栏搁 辆丰
+
+[cond] 4 0	1 103	0	// 家澜傍秦 涅肯丰
+[cond] 4 1	4 3	0	// 胶懦备涝 芒 凯扁
+[cond] 4 2	3 -1	0	// 胶懦 硅框
+
+[cond] 5 0	3 -1	0	// 胶懦 硅框
+[cond] 5 1	4 6	0	// 胶懦 芒 凯扁
+[cond] 5 2	5 6	0	// 胶懦 芒 摧扁
+
+[cond] 6 0	0 -1	0	// 酒公芭唱 涅荐遏
+[cond] 6 1	4 1	0	// 岿靛甘 凯扁
+[cond] 6 2	5 1	0	// 岿靛甘 摧扁
+
+[cond] 7 0	0 105	0	// 鸥快厚胶飘狼 染器 涅荐遏
+[cond] 7 1	4 4	0	// 牢亥配府 芒 凯扁
+[cond] 7 2	5 4	0	// 牢亥配府 芒 摧扁
+
+[cond] 8 0	7 -1	0	// 带傈 努府绢
+[cond] 8 1	2 1000	0	// 单副扼 努腐
+[cond] 8 1	2 1002	0	// 啊宏府郡 努腐
+[cond] 8 1	2 1003	0	// 啊宏府郡 努腐(啊宏府郡 牢郸胶啊 滴 俺)
+[cond] 8 2	5 5	0	// 惑痢芒 摧扁
+
+// align篮 促捞倔肺弊 措拳芒俊辑 NPC狼 倔奔 困摹, NumPad狼 箭磊 困摹客 老摹茄促. 谅惑, 谅窍, 快惑, 快窍 4啊瘤甫 瘤盔茄促
+// [pvp say]	index	grade	npc	力格idx	郴侩idx	align	btn_ok
+//[pvp say]	 0	0	5	16	17	1	1
+//[pvp say]	 1	0	5	16	36	1	1
+//[pvp say]	 2	0	5	16	37	1	1
+
+//[pvp say]	10	1	5	18	19	1	1
+//[pvp say]	11	1	5	18	38	1	0
+
+//[pvp say]	20	2	5	20	21	1	1
+//[pvp say]	21	2	5	20	39	1	1
+//[pvp say]	22	2	5	20	40	1	1
+//[pvp say]	23	2	5	20	41	1	1
+
+//[pvp say]	30	3	5	22	23	1	0
+
+//[pvp say]	40	4	5	24	25	1	1
+
+//[pvp say]	50	5	5	26	27	1	1
+
+//[pvp say]	60	6	5	28	29	7	1
+//[pvp say]	61	6	5	28	42	7	1
+//[pvp say]	62	6	5	28	43	7	1
+//[pvp say]	63	6	5	28	44	7	1
+
+//[pvp say]	70	7	5	30	31	1	1
+//[pvp say]	71	7	5	30	45	1	1
+//[pvp say]	72	7	5	30	46	1	1
+
+//[pvp say]	80	8	5	32	33	7	1
+//[pvp say]	81	8	5	32	47	7	1
+//[pvp say]	82	8	5	32	48	7	1
+
+//[pvp say]	90	9	5	34	35	1	1
+//[pvp say]	91	9	5	34	49	1	1
+//[pvp say]	92	9	5	34	50	1	1

@@ -5,6 +5,10 @@
 
 import { GL2SpriteRenderer, type GpuTexture } from './glRenderer'
 import { normalizeImgPath, normalizePvfPath, type AniDef, type DecodedImg } from './pvfFormat'
+import type { VersionResolution } from './data-pvf/types.ts'
+// t137：audio.xml 标签表（RANDOM/PROB、GROUP、EFFECT/MUSIC/AMBIENT）由 worker 解析后随 init 结果返回，主线程保存一份，
+// 供 GameAudio 在「选 RANDOM 变体后再缓存/加载」与 BGM 选标签（map.sounds 仅取 MUSIC）使用（纯函数查询，不额外跨线请求）。
+import { pickBgmTagFromMapSounds, resolveAudioTagVariant, resolveGroupPlayback, type AudioTagMap } from './data-pvf/audioXml.ts'
 
 export interface GpuSpriteFrame {
   gpu: GpuTexture
@@ -79,10 +83,18 @@ export class ResourceManager {
   private aniCache = new Map<string, AniDef>()
   private textCache = new Map<string, string>()
   private lstCache = new Map<string, Map<number, string>>()
+  /** t110：`<tableId>::<key>` → `.str` 原文（undefined = 已查但不存在 → 返回 null；未查的 key 不在 map 中）。 */
+  private strCache = new Map<string, string | null>()
 
   public stats: WorkerStats = { cacheHits: 0, networkRequests: 0, networkBytes: 0 }
   public manifestVersion = ''
   public pvfEntryCount = 0
+  /** 线 B（t20 接线）：pvfWorker 返回的缓存命名空间（ch12/ch5）与版本解析结果（VersionResolution）。 */
+  public profileId = 'ch12'
+  public version: VersionResolution | null = null
+  public manifestFromCache: string | null = null
+  /** t137：audio.xml 标签表（worker init 随结果返回；未初始化/旧 worker 时为空的兼容结构）。 */
+  public audioTags: AudioTagMap = { music: {}, effects: {}, random: {} }
 
   constructor(private renderer: GL2SpriteRenderer) {
     this.worker = new Worker(new URL('./pvfWorker.ts', import.meta.url), { type: 'module' })
@@ -109,10 +121,38 @@ export class ResourceManager {
     })
   }
 
-  async init(onProgress?: (pct: number, text: string) => void): Promise<void> {
-    const res = await this.call('init', {}, onProgress)
+  async init(onProgress?: (pct: number, text: string) => void, opts?: { profileId?: string }): Promise<void> {
+    const res = await this.call('init', opts?.profileId ? { profileId: opts.profileId } : {}, onProgress)
     this.manifestVersion = res.result.manifestVersion
     this.pvfEntryCount = res.result.pvfEntries
+    // 线 B（t20）：消费 worker 的版本解析结果（pvf-only/rejected 由 main.ts 拒绝进入玩法，不套 A12 常量）。
+    this.profileId = typeof res.result.profileId === 'string' ? res.result.profileId : 'ch12'
+    this.version = (res.result.version as VersionResolution | null) ?? null
+    this.manifestFromCache = typeof res.result.manifestFromCache === 'string' ? res.result.manifestFromCache : null
+    // t137：保存 audio.xml 标签表（RANDOM 带 PROB；旧 init 响应无此字段时保留空结构）
+    if (res.result.audioTags && typeof res.result.audioTags === 'object') {
+      this.audioTags = res.result.audioTags as AudioTagMap
+    }
+  }
+
+  /** t137：audio.xml 标签表只读访问（BGM 选标签用）。 */
+  getAudioTags(): AudioTagMap {
+    return this.audioTags
+  }
+
+  /** t137：把 RANDOM 标签按 PROB 加权选为具体变体标签（非 RANDOM/未知标签/路径原样返回）。 */
+  resolveAudioTagVariant(tagOrPath: string): string {
+    return resolveAudioTagVariant(this.audioTags, tagOrPath)
+  }
+
+  /** t147：GROUP 顺序播放计划（DELAY/DELAY_RANGE 秒→ms；成员 RANDOM 已解析；非 GROUP 返回 []）。 */
+  resolveGroupPlayback(tagOrPath: string): Array<{ tag: string; delayMs: number }> {
+    return resolveGroupPlayback(this.audioTags, tagOrPath)
+  }
+
+  /** t137：从地图 `[sound]` 列表里选首个属于 MUSIC 的标签（无则 null，调用方跳过并告警一次）。 */
+  pickBgmTagFromMapSounds(sounds: string[]): string | null {
+    return pickBgmTagFromMapSounds(sounds, this.audioTags)
   }
 
   async pvfListDir(prefix: string): Promise<string[]> {
@@ -146,6 +186,30 @@ export class ResourceManager {
     const norm = normalizePvfPath(path)
     const m = await this.readPvfTexts([norm], resolveLinks)
     return m.get(norm) ?? null
+  }
+
+  /**
+   * t110（t96 §5.1 / t109）：按 string.lst 表号 + key 读取 `.str` 原文（表 4 = etc/etc.chn.str）。
+   * 返回 Map<key, string|null>（缺失 key 为 null）；结果按 `table::key` 缓存。
+   */
+  async readPvfStrings(table: number, keys: string[]): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>()
+    const missing: string[] = []
+    for (const k of keys) {
+      const ck = `${table}::${k}`
+      if (this.strCache.has(ck)) out.set(k, this.strCache.get(ck) ?? null)
+      else missing.push(k)
+    }
+    if (missing.length > 0) {
+      const res = await this.call('getPvfStrings', { table, keys: missing })
+      const values = (res.values as Record<string, string | null>) || {}
+      for (const k of missing) {
+        const v = values[k] ?? null
+        this.strCache.set(`${table}::${k}`, v)
+        out.set(k, v)
+      }
+    }
+    return out
   }
 
   async readLst(lstPath: string): Promise<Map<number, string>> {
@@ -289,7 +353,7 @@ export class ResourceManager {
     return { path: decoded.path, frames }
   }
 
-  async loadAudio(tagOrPath: string): Promise<{ kind: 'bgm' | 'sfx'; buf: ArrayBuffer } | null> {
+  async loadAudio(tagOrPath: string): Promise<{ kind: 'bgm' | 'sfx'; buf: ArrayBuffer; tag?: string } | null> {
     const res = await this.call('loadAudio', { tagOrPath })
     return res.audio ?? null
   }

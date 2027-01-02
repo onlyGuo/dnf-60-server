@@ -19,6 +19,24 @@ import {
   type DecodedImg,
   type PvfEntryMeta,
 } from './pvfFormat'
+import {
+  A12_PROFILE_ID,
+  MANIFEST_LATEST_KEY,
+  idbNameForProfile,
+  manifestMatchesProfile,
+  manifestPointerKey,
+  manifestPvfFingerprint,
+  manifestSlotKey,
+  opfsRootForProfile,
+  type CachedManifestPointer,
+  type ManifestLike,
+} from './data-pvf/cacheKeys.ts'
+import { A12_BASELINE_PROFILE, BUILTIN_PROFILES } from './data-pvf/profiles.ts'
+import { evaluatePvfStructure, fingerprintFromManifest, resolveVersionProfile } from './data-pvf/profileResolver.ts'
+import type { VersionResolution, VersionStructureCheck } from './data-pvf/types.ts'
+// t137：audio.xml 解析（RANDOM 按 PROB 加权、GROUP、属性）改为纯函数模块，便于单测（旧实现把 RANDOM 子项按 ID= 抽 → 0/1298）。
+import { parseAudioXml, resolveAudioTagVariant, resolveGroupPlayback, type AudioTagMap } from './data-pvf/audioXml.ts'
+export type { AudioTagMap } from './data-pvf/audioXml.ts'
 
 interface LauncherManifestEntry {
   path: string
@@ -34,12 +52,6 @@ interface NpkSubEntry {
   size: number
 }
 
-export interface AudioTagMap {
-  music: Record<string, string>         // ID -> Music/*.ogg manifest path
-  effects: Record<string, string>       // ID -> sounds/.../*.wav virtual path
-  random: Record<string, string[]>      // ID -> list of EFFECT / MUSIC IDs
-}
-
 const CP949 = new TextDecoder('euc-kr')
 const GBK = new TextDecoder('gbk')
 const ASCII = new TextDecoder('ascii')
@@ -48,6 +60,22 @@ let manifestVersion = ''
 let pvfSha16 = ''
 let pvfBodyBase = 0
 let pvfLegacyXor = false
+/** PVF 头观测（t6 §6.3 结构校验用；parsePvfDirectory 填充）。 */
+let pvfHeaderInfo: {
+  guidLen: number
+  guid: string
+  formatVersion: number
+  treeLength: number
+  treeKey: number
+  fileCount: number
+  bodyBase: number
+  headByteLength: number
+} | null = null
+/** 目录 CRC32（标准 rotr6-xor 或 legacy 变体）是否匹配 treeKey。 */
+let pvfCrcOk = false
+let lastVersionResolution: VersionResolution | null = null
+/** .ani 解析诊断（未知标签/损坏文件的安全降级记录；最多保留 200 条）。 */
+const aniDiagnostics: string[] = []
 const manifestByLower = new Map<string, LauncherManifestEntry>()
 const npkByStem = new Map<string, LauncherManifestEntry[]>()
 const allImageNpks: Array<{ stem: string; entry: LauncherManifestEntry }> = []
@@ -67,16 +95,20 @@ let networkRequests = 0
 let networkBytes = 0
 
 // ---- Persistent Cache Helpers (OPFS on HTTPS/localhost, IndexedDB fallback on plain HTTP) ----
+// 版本隔离（t11 §5.4 裁决）：ch12（A12）沿用旧根 dnf-a12-pvf-opfs-v1 / dnf-a12-pvf-idb-v1（兼容既有缓存零重拉）；
+// 非 ch12 使用 dnf-pvf-opfs-v2-<safeProfileId> / dnf-pvf-idb-v2-<safeProfileId>；命名由 data-pvf/cacheKeys 纯函数决定。
+let currentProfileId: string = A12_PROFILE_ID
 let opfsRootPromise: Promise<FileSystemDirectoryHandle | null> | null = null
 let idbPromise: Promise<IDBDatabase | null> | null = null
 
 function getOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
   if (!opfsRootPromise) {
+    const rootName = opfsRootForProfile(currentProfileId)
     opfsRootPromise = (async () => {
       try {
         if (!self.navigator?.storage?.getDirectory) return null
         const root = await self.navigator.storage.getDirectory()
-        return await root.getDirectoryHandle('dnf-a12-pvf-opfs-v1', { create: true })
+        return await root.getDirectoryHandle(rootName, { create: true })
       } catch {
         return null
       }
@@ -87,13 +119,14 @@ function getOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
 
 function getIdb(): Promise<IDBDatabase | null> {
   if (!idbPromise) {
+    const dbName = idbNameForProfile(currentProfileId)
     idbPromise = new Promise((resolve) => {
       try {
         if (typeof indexedDB === 'undefined') {
           resolve(null)
           return
         }
-        const req = indexedDB.open('dnf-a12-pvf-idb-v1', 1)
+        const req = indexedDB.open(dbName, 1)
         req.onupgradeneeded = () => {
           const db = req.result
           if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs')
@@ -106,6 +139,130 @@ function getIdb(): Promise<IDBDatabase | null> {
     })
   }
   return idbPromise
+}
+
+/** 切换 profile 时重置缓存句柄与 PVF 内存状态（同 Worker 内运行中切版本时调用）。 */
+function resetCacheNamespace(profileId: string): void {
+  currentProfileId = profileId
+  opfsRootPromise = null
+  idbPromise = null
+  subDirCache.clear()
+  pvfTree.clear()
+  pvfMemCache.clear()
+  stringFiles.clear()
+  stringTables.clear()
+  npkIndexCache.clear()
+  manifestByLower.clear()
+  npkByStem.clear()
+  allImageNpks.length = 0
+  soundNpkByStem.clear()
+  allSoundNpks.length = 0
+  audioTags = { music: {}, effects: {}, random: {} }
+  manifestVersion = ''
+  pvfSha16 = ''
+  pvfBodyBase = 0
+  pvfLegacyXor = false
+  pvfHeaderInfo = null
+  pvfCrcOk = false
+}
+
+/** 把 manifest 填充到内存索引（manifestByLower / NPK stem / 声音包）。切换命名空间后需重新调用。 */
+function applyManifestIndex(mfJson: { version: string; files: LauncherManifestEntry[] }): void {
+  manifestVersion = mfJson.version
+  manifestByLower.clear()
+  npkByStem.clear()
+  allImageNpks.length = 0
+  soundNpkByStem.clear()
+  allSoundNpks.length = 0
+  for (const f of mfJson.files) {
+    const low = f.path.replace(/\\/g, '/').toLowerCase()
+    manifestByLower.set(low, f)
+    if ((low.startsWith('imagepacks2/') || low.startsWith('imagepacks4/')) && low.endsWith('.npk')) {
+      const base = low.slice(low.lastIndexOf('/') + 1, -4)
+      let arr = npkByStem.get(base)
+      if (!arr) { arr = []; npkByStem.set(base, arr) }
+      // Always prefer ImagePacks2 full base sheets before ImagePacks4 EX-skill supplemental sheets
+      if (low.startsWith('imagepacks2/')) arr.unshift(f)
+      else arr.push(f)
+      allImageNpks.push({ stem: base, entry: f })
+    } else if (low.startsWith('soundpacks/') && low.endsWith('.npk')) {
+      const base = low.slice(low.lastIndexOf('/') + 1, -4)
+      let arr = soundNpkByStem.get(base)
+      if (!arr) { arr = []; soundNpkByStem.set(base, arr) }
+      arr.push(f)
+      allSoundNpks.push({ stem: base, entry: f })
+    }
+  }
+}
+
+/** 解析用于校验 manifest 的 profile（内置表；未知 id 返回 null）。 */
+function profileForValidation(profileId: string) {
+  return BUILTIN_PROFILES.find((p) => p.profileId === profileId) ?? null
+}
+
+/**
+ * 尝试从 OPFS 读取可用的缓存 manifest（网络失败时回退）。
+ * 顺序：profile 指针槽 → manifest_<version>.json 槽 → manifest_latest.json（兼容旧缓存）。
+ * 每个候选都必须通过 manifestMatchesProfile 校验（Script.pvf sha256/size + exe 指纹 + profileId），
+ * 绝不跨版本回退到旧 A12 manifest；无任何可用缓存返回 null。
+ */
+async function readValidatedCachedManifest(profileId: string): Promise<{ manifest: ManifestLike; source: string } | null> {
+  const profile = profileForValidation(profileId)
+  const tried = new Set<string>()
+  const candidates: Array<{ key: string; versionHint?: string }> = []
+
+  const ptrRaw = await opfsRead('meta', manifestPointerKey(profileId))
+  if (ptrRaw) {
+    try {
+      const ptr = JSON.parse(new TextDecoder().decode(ptrRaw)) as CachedManifestPointer
+      if (ptr && ptr.manifestVersion) {
+        candidates.push({ key: manifestSlotKey(ptr.manifestVersion), versionHint: ptr.manifestVersion })
+      }
+    } catch {
+      // 指针损坏：跳过，继续其它候选
+    }
+  }
+  const versionCandidates = new Set<string>()
+  for (const c of candidates) if (c.versionHint) versionCandidates.add(c.versionHint)
+  // 若 profile 的 detect 记录了历史 manifestVersion，也可尝试该槽
+  if (profile?.detect.manifestVersion) versionCandidates.add(profile.detect.manifestVersion)
+  for (const v of versionCandidates) candidates.push({ key: manifestSlotKey(v), versionHint: v })
+  candidates.push({ key: MANIFEST_LATEST_KEY })
+
+  for (const cand of candidates) {
+    if (tried.has(cand.key)) continue
+    tried.add(cand.key)
+    const raw = await opfsRead('meta', cand.key)
+    if (!raw) continue
+    let parsed: ManifestLike
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(raw)) as ManifestLike
+    } catch {
+      continue
+    }
+    if (manifestMatchesProfile(parsed, profile)) {
+      return { manifest: parsed, source: cand.key }
+    }
+  }
+  return null
+}
+
+/** 写入 manifest 缓存：manifest_latest.json（兼容保留）+ 版本槽 + profile 指针槽。 */
+function persistManifestCache(mfJson: ManifestLike, profileId: string): void {
+  const enc = new TextEncoder()
+  const version = mfJson.version || 'unknown'
+  void opfsWrite('meta', MANIFEST_LATEST_KEY, enc.encode(JSON.stringify(mfJson)))
+  void opfsWrite('meta', manifestSlotKey(version), enc.encode(JSON.stringify(mfJson)))
+  const pvfFp = manifestPvfFingerprint(mfJson)
+  if (pvfFp) {
+    const ptr: CachedManifestPointer = {
+      profileId,
+      manifestVersion: version,
+      pvfSha256: pvfFp.sha256,
+      pvfSize: pvfFp.size ?? 0,
+    }
+    void opfsWrite('meta', manifestPointerKey(profileId), enc.encode(JSON.stringify(ptr)))
+  }
 }
 
 async function idbRead(fullKey: string): Promise<Uint8Array | null> {
@@ -242,7 +399,108 @@ async function fetchBytes(url: string, range?: [number, number], retries = 3): P
 }
 
 // ---- Initialization: Manifest + PVF Tree + String Tables + audio.xml ----
-async function initEngine(postProgress: (pct: number, msg: string) => void) {
+
+/**
+ * t6 §6.3 结构校验观测收集（RB-01）：核心 .lst 存在/条目数、ruleFiles 文本、各脚本可解析样本、audio.xml 可读性、manifest Script.pvf/exe。
+ * 样本按文件大小降序取（真实 A12 最小 .ani 多为 0/6 字节空帧，不能取最小）；任何读取失败只进 details，不抛异常。
+ */
+async function collectPvfStructure(
+  profileId: string,
+  audioXmlReadable: boolean,
+): Promise<{ check: VersionStructureCheck; scriptVersion: string | null }> {
+  const profile = BUILTIN_PROFILES.find((p) => p.profileId === profileId) ?? A12_BASELINE_PROFILE
+  const lists = profile.pvf?.lists ?? {}
+  const ruleFiles = profile.pvf?.ruleFiles ?? []
+  const listPaths = Object.keys(lists)
+  const rulePaths = ruleFiles.map((r) => r.path)
+  const listExists: Record<string, boolean> = {}
+  const listEntryCounts: Record<string, number> = {}
+  const ruleFileTexts: Record<string, string | null> = {}
+
+  const textPaths = Array.from(new Set([...listPaths, ...rulePaths]))
+  let textBytes = new Map<string, Uint8Array>()
+  try {
+    textBytes = await readPvfEntriesBytes(textPaths)
+  } catch {
+    // 读取失败（离线且无缓存）→ 视为缺失，由结构校验判失败
+  }
+  const readText = (p: string): string | null => {
+    const norm = normalizePvfPath(p)
+    const b = textBytes.get(norm)
+    return b ? decodePvfText(norm, b) : null
+  }
+  for (const p of listPaths) {
+    const key = normalizePvfPath(p)
+    const t = readText(p)
+    listExists[key] = t !== null
+    if (t !== null) {
+      // 与 t5 导出 / profile.pvf.lists 期望同口径：非空且非 `//` 注释行
+      listEntryCounts[key] = t.split(/\r?\n/).filter((l) => l.trim() && !/^\s*\/\//.test(l)).length
+    }
+  }
+  for (const p of rulePaths) ruleFileTexts[p] = readText(p)
+
+  // 样本：各扩展名按文件大小降序取少量最大样本（避开 0/6 字节空 ANI）
+  const picks: Record<string, number> = { '.chr': 3, '.mob': 3, '.skl': 3, '.atk': 6, '.map': 3, '.ani': 3 }
+  const buckets: Record<string, Array<{ p: string; len: number }>> = { '.chr': [], '.mob': [], '.skl': [], '.atk': [], '.map': [], '.ani': [] }
+  for (const [p, meta] of pvfTree) {
+    for (const ext of Object.keys(buckets)) {
+      if (p.endsWith(ext)) {
+        if (ext === '.ani' && meta.len <= 4) break
+        buckets[ext].push({ p, len: meta.len })
+        break
+      }
+    }
+  }
+  const selected: Array<{ p: string; ext: string }> = []
+  for (const [ext, cands] of Object.entries(buckets)) {
+    cands.sort((a, b) => b.len - a.len)
+    for (const c of cands.slice(0, picks[ext])) selected.push({ p: c.p, ext })
+  }
+  let sampleBytes = new Map<string, Uint8Array>()
+  try {
+    sampleBytes = await readPvfEntriesBytes(selected.map((s) => s.p))
+  } catch {
+    // 读取失败 → samplesOk=false（由结构校验记录 details）
+  }
+  const textOfExt = (ext: string): string[] =>
+    selected
+      .filter((s) => s.ext === ext)
+      .map((s) => {
+        const norm = normalizePvfPath(s.p)
+        const b = sampleBytes.get(norm)
+        return b ? decodePvfText(norm, b) : ''
+      })
+      .filter((t) => t.length > 0)
+  const aniBytes: Uint8Array[] = selected
+    .filter((s) => s.ext === '.ani')
+    .map((s) => sampleBytes.get(normalizePvfPath(s.p)))
+    .filter((b): b is Uint8Array => !!b)
+
+  return evaluatePvfStructure({
+    header: pvfHeaderInfo ?? { guidLen: 0, guid: '', formatVersion: 0, treeLength: 0, treeKey: 0, fileCount: 0, bodyBase: 0, headByteLength: 0 },
+    crcOk: pvfCrcOk,
+    legacyXor: pvfLegacyXor,
+    listExists,
+    listEntryCounts,
+    ruleFileTexts,
+    samples: {
+      chrTexts: textOfExt('.chr'),
+      mobTexts: textOfExt('.mob'),
+      sklTexts: textOfExt('.skl'),
+      atkTexts: textOfExt('.atk'),
+      mapTexts: textOfExt('.map'),
+      aniBytes,
+    },
+    audioXmlReadable,
+    manifestHasPvf: manifestByLower.has('script.pvf'),
+    manifestHasExe: manifestByLower.has('dnf.exe') || manifestByLower.has('dnf_test.exe'),
+    expectedLists: lists,
+    expectedRuleFiles: ruleFiles,
+  })
+}
+
+async function initEngine(postProgress: (pct: number, msg: string) => void, opts: { profileId?: string } = {}) {
   if (pvfTree.size > 0) {
     return {
       manifestVersion,
@@ -250,48 +508,32 @@ async function initEngine(postProgress: (pct: number, msg: string) => void) {
       pvfEntries: pvfTree.size,
       audioTags,
       stats: { cacheHits, networkRequests, networkBytes },
+      profileId: currentProfileId,
+      manifestFromCache: null as string | null,
+      version: lastVersionResolution,
     }
   }
 
+  const requestedProfileId = opts.profileId || A12_PROFILE_ID
+  if (currentProfileId !== requestedProfileId) resetCacheNamespace(requestedProfileId)
+
   postProgress(5, '正在从登录器更新接口获取客户端清单 (/api/update/manifest)…')
   let mfJson: { version: string; files: LauncherManifestEntry[] }
+  let manifestFromCache: string | null = null
   try {
     const resp = await fetch('/api/update/manifest', { cache: 'no-cache' })
     if (!resp.ok) throw new Error(`manifest HTTP ${resp.status}`)
     mfJson = await resp.json()
-    void opfsWrite('meta', 'manifest_latest.json', new TextEncoder().encode(JSON.stringify(mfJson)))
   } catch (err) {
-    const cachedMf = await opfsRead('meta', 'manifest_latest.json')
-    if (!cachedMf) throw err
-    mfJson = JSON.parse(new TextDecoder().decode(cachedMf))
+    // 离线回退：只接受按 profile 校验通过的缓存 manifest（绝不跨版本回退到旧 A12 manifest）
+    const cached = await readValidatedCachedManifest(requestedProfileId)
+    if (!cached) throw err
+    mfJson = cached.manifest as { version: string; files: LauncherManifestEntry[] }
+    manifestFromCache = cached.source
   }
 
-  manifestVersion = mfJson.version
-  manifestByLower.clear()
-  npkByStem.clear()
-  allImageNpks.length = 0
-  soundNpkByStem.clear()
-  allSoundNpks.length = 0
-
-  for (const f of mfJson.files) {
-    const low = f.path.replace(/\\/g, '/').toLowerCase()
-    manifestByLower.set(low, f)
-    if ((low.startsWith('imagepacks2/') || low.startsWith('imagepacks4/')) && low.endsWith('.npk')) {
-      const base = low.slice(low.lastIndexOf('/') + 1, -4)
-      let arr = npkByStem.get(base)
-      if (!arr) { arr = []; npkByStem.set(base, arr) }
-      // Always prefer ImagePacks2 full base sheets before ImagePacks4 EX-skill supplemental sheets
-      if (low.startsWith('imagepacks2/')) arr.unshift(f)
-      else arr.push(f)
-      allImageNpks.push({ stem: base, entry: f })
-    } else if (low.startsWith('soundpacks/') && low.endsWith('.npk')) {
-      const base = low.slice(low.lastIndexOf('/') + 1, -4)
-      let arr = soundNpkByStem.get(base)
-      if (!arr) { arr = []; soundNpkByStem.set(base, arr) }
-      arr.push(f)
-      allSoundNpks.push({ stem: base, entry: f })
-    }
-  }
+  applyManifestIndex(mfJson)
+  persistManifestCache(mfJson, currentProfileId)
 
   const pvfEntry = manifestByLower.get('script.pvf')
   if (!pvfEntry) throw new Error('更新清单中未找到 Script.pvf')
@@ -318,7 +560,51 @@ async function initEngine(postProgress: (pct: number, msg: string) => void) {
 
   // Load audio.xml (cached by sha256)
   postProgress(68, '正在同步 audio.xml 音效与城镇 BGM 映射表…')
-  await loadAudioXml()
+  const audioXmlReadable = await loadAudioXml()
+
+  // t6 §6.3 结构校验 + 版本解析（RB-01）：结构校验作为 fingerprint.structure 传入；
+  // 非 exact 缺少 structure 一律 rejected（matchProfile 硬条件）；rejected 时清理半初始化状态并抛错，
+  // 由主线程 main.ts 的 catch 把错误写到加载遮罩（遮罩保持可见、不进入登录/玩法）。
+  postProgress(74, '正在校验 PVF 结构并识别客户端版本…')
+  const structureEval = await collectPvfStructure(currentProfileId, audioXmlReadable)
+  const header = pvfHeaderInfo
+    ? {
+        guidLen: pvfHeaderInfo.guidLen,
+        guid: pvfHeaderInfo.guid,
+        formatVersion: pvfHeaderInfo.formatVersion,
+        treeLength: pvfHeaderInfo.treeLength,
+        treeKey: pvfHeaderInfo.treeKey,
+        fileCount: pvfHeaderInfo.fileCount,
+        bodyBase: pvfHeaderInfo.bodyBase,
+      }
+    : undefined
+  const fingerprint = fingerprintFromManifest(mfJson, {
+    structure: structureEval.check,
+    scriptVersion: structureEval.scriptVersion,
+    pvf: {
+      entries: pvfTree.size,
+      legacyXor: pvfLegacyXor,
+      ...(header ? { header } : {}),
+    },
+  })
+  const resolved = resolveVersionProfile(fingerprint)
+  lastVersionResolution = resolved
+
+  if (resolved.mode === 'rejected' || !resolved.profile) {
+    const why = resolved.warnings.slice(-4).join('；')
+    resetCacheNamespace(currentProfileId)
+    throw new Error(
+      `客户端版本未识别（mode=rejected，profile=null，engineConstantsAllowed=false）：已拒绝加载，避免套用不兼容的引擎常量/数值。${why}`,
+    )
+  }
+  if (resolved.profileId !== currentProfileId) {
+    // 检测出的档案与请求命名空间不一致：拒绝隐式跨版本复用缓存；调用方（t20）须以 profileId=<detected> 重新初始化
+    const detected = resolved.profileId
+    resetCacheNamespace(currentProfileId)
+    throw new Error(
+      `检测到的版本档案为 ${detected}，与请求的 profileId=${currentProfileId} 不一致；请以 profileId=${detected} 重新初始化（禁止跨版本复用缓存）`,
+    )
+  }
 
   // Load string.lst + essential Chinese .str tables
   postProgress(80, '正在加载 PVF 中文字符串表 (*.chn.str)…')
@@ -331,6 +617,10 @@ async function initEngine(postProgress: (pct: number, msg: string) => void) {
     pvfEntries: pvfTree.size,
     audioTags,
     stats: { cacheHits, networkRequests, networkBytes },
+    profileId: currentProfileId,
+    manifestFromCache,
+    // 最后完成存储：离线回退时 manifestFromCache 指向实际读取的缓存槽；网络成功为 null
+    version: resolved,
   }
 }
 
@@ -338,20 +628,38 @@ function parsePvfDirectory(headBuf: Uint8Array): void {
   const dv = new DataView(headBuf.buffer, headBuf.byteOffset, headBuf.byteLength)
   const guidLen = dv.getUint32(0, true)
   const hOff = 4 + guidLen
+  const formatVersion = dv.getUint32(hOff, true)
   const treeLen = dv.getUint32(hOff + 4, true)
   const treeKey = dv.getUint32(hOff + 8, true)
   const fileCount = dv.getUint32(hOff + 12, true)
   const treeStart = hOff + 16
   pvfBodyBase = treeStart + treeLen
+  let guid = ''
+  if (guidLen > 0 && 4 + guidLen <= headBuf.byteLength) {
+    guid = ASCII.decode(headBuf.subarray(4, 4 + guidLen)).replace(/\0+$/, '').trim()
+  }
+  pvfHeaderInfo = {
+    guidLen,
+    guid,
+    formatVersion,
+    treeLength: treeLen,
+    treeKey,
+    fileCount,
+    bodyBase: pvfBodyBase,
+    headByteLength: headBuf.byteLength,
+  }
+  pvfCrcOk = false
 
   const treeCopy = headBuf.slice(treeStart, treeStart + treeLen)
   pvfDecryptInPlace(treeCopy, treeKey, false)
   if (pvfCrc32(treeCopy, fileCount) === treeKey) {
     pvfLegacyXor = false
+    pvfCrcOk = true
   } else {
     pvfLegacyXor = true
     treeCopy.set(headBuf.subarray(treeStart, treeStart + treeLen))
     pvfDecryptInPlace(treeCopy, treeKey, true)
+    pvfCrcOk = pvfCrc32(treeCopy, fileCount) === treeKey
   }
 
   pvfTree.clear()
@@ -374,9 +682,9 @@ function parsePvfDirectory(headBuf: Uint8Array): void {
   }
 }
 
-async function loadAudioXml(): Promise<void> {
+async function loadAudioXml(): Promise<boolean> {
   const entry = manifestByLower.get('audio.xml')
-  if (!entry) return
+  if (!entry) return false
   const cacheKey = `audio_${entry.sha256.slice(0, 16)}.xml`
   let raw = await opfsRead('meta', cacheKey)
   if (!raw) {
@@ -384,37 +692,28 @@ async function loadAudioXml(): Promise<void> {
     void opfsWrite('meta', cacheKey, raw)
   }
   const xml = new TextDecoder('utf-8').decode(raw)
+  const xmlOk = xml.length > 0 && /<MUSIC|<EFFECT|<AMBIENT|<RANDOM/i.test(xml)
+  // t137：真实 audio.xml 结构（t132/t133）：
+  //   EFFECT/MUSIC/AMBIENT 单标签 + RANDOM（<ITEM TAG=.. PROB=..>）+ GROUP（<ITEM TAG=.. DELAY=..>）。
+  //   旧实现抽 RANDOM 子项用 ID="..." → 真实字段是 TAG，1298 组全部丢失；改用纯函数 parseAudioXml。
+  const parsed = parseAudioXml(xml)
+  // MUSIC 路径按 manifest 映射（保留旧行为：manifestByLower 命中 → manifest 路径；未命中 → audio.xml 原文的 '/' 形态）
   const music: Record<string, string> = {}
-  const effects: Record<string, string> = {}
-  const random: Record<string, string[]> = {}
-
-  // Fast regex scan over audio.xml (<MUSIC>, <AMBIENT>, <EFFECT>, <RANDOM>)
-  const tagRe = /<(MUSIC|EFFECT|AMBIENT)\s+[^>]*?ID="([^"]+)"[^>]*?FILE="([^"]+)"/gi
-  let m: RegExpExecArray | null
-  while ((m = tagRe.exec(xml)) !== null) {
-    const kind = m[1].toUpperCase()
-    const id = m[2].toUpperCase()
-    const file = m[3].replace(/\\/g, '/').toLowerCase()
-    if (kind === 'MUSIC' || file.endsWith('.ogg')) {
-      const mf = manifestByLower.get(file)
-      music[id] = mf ? mf.path : m[3].replace(/\\/g, '/')
-    } else {
-      effects[id] = file
-    }
+  for (const [id, rel] of Object.entries(parsed.music)) {
+    const mf = manifestByLower.get(rel.toLowerCase())
+    music[id] = mf ? mf.path : rel
   }
-
-  const randBlockRe = /<RANDOM\s+[^>]*?ID="([^"]+)"[^>]*>([\s\S]*?)<\/RANDOM>/gi
-  while ((m = randBlockRe.exec(xml)) !== null) {
-    const rid = m[1].toUpperCase()
-    const body = m[2]
-    const items: string[] = []
-    const itemRe = /ID="([^"]+)"/gi
-    let im: RegExpExecArray | null
-    while ((im = itemRe.exec(body)) !== null) items.push(im[1].toUpperCase())
-    if (items.length > 0) random[rid] = items
+  audioTags = {
+    music,
+    effects: parsed.effects,
+    random: parsed.random,
+    randomItems: parsed.randomItems,
+    groups: parsed.groups,
+    ambient: parsed.ambient,
+    attrs: parsed.attrs,
   }
-
-  audioTags = { music, effects, random }
+  for (const w of parsed.warnings) console.warn(`[audio.xml] ${w}`)
+  return xmlOk
 }
 
 /** Coalesced batch reader for Script.pvf entries with OPFS + in-worker LRU caching. */
@@ -707,12 +1006,23 @@ async function loadDecodedImg(imgPath: string): Promise<DecodedImg> {
   return decodeNImgF(norm, blob)
 }
 
-async function loadAudioByTagOrPath(idOrPath: string): Promise<{ kind: 'bgm' | 'sfx'; bytes: Uint8Array } | null> {
+async function loadAudioByTagOrPath(idOrPath: string): Promise<{ kind: 'bgm' | 'sfx'; bytes: Uint8Array; tag: string } | null> {
   let key = idOrPath.trim().toUpperCase()
-  // Resolve RANDOM sound group if needed (pick random variant)
-  if (audioTags.random[key]?.length) {
-    const list = audioTags.random[key]
-    key = list[Math.floor(Math.random() * list.length)]
+  // t147：GROUP 兜底——主线程 GameAudio 对 GROUP 走顺序播放计划（resolveGroupPlayback），正常不会把组名传到这里；
+  // 若仍传了 GROUP，取计划首成员标签继续解析（同 DELAY 语义 [待证]）。
+  if (audioTags.groups?.[key]?.length) {
+    const plan = resolveGroupPlayback(audioTags, key)
+    if (plan.length > 0) key = plan[0].tag.trim().toUpperCase()
+  }
+  // t137：RANDOM 按 PROB 加权选变体（支持嵌套，最多 8 层）；主线程 GameAudio 通常已解析出具体变体再传到这里（兜底）。
+  // t142（R20-F1）：若 key 同时是「同名具体标签」（effects/music；全库仅 DREAMMAN_DMG_01 这一自引用组），
+  //   主线程可能已把它解析成该同名具体变体（选中 01）再传回 → worker 不得再掷一次（否则 01 再 50% 变 02，最终 ~25/75）。
+  //   真正的 RANDOM-only 组名（无同名具体标签，如 R_SM_ATK / R_GOBLIN_DMG）仍按 PROB 选。
+  if (
+    (audioTags.randomItems?.[key]?.length || audioTags.random[key]?.length) &&
+    !(audioTags.effects?.[key] || audioTags.music?.[key])
+  ) {
+    key = resolveAudioTagVariant(audioTags, key).trim().toUpperCase()
   }
   // 1. Check MUSIC map (Music/*.ogg)
   if (audioTags.music[key]) {
@@ -725,13 +1035,13 @@ async function loadAudioByTagOrPath(idOrPath: string): Promise<{ kind: 'bgm' | '
       raw = await fetchBytes(fileApiUrl(path))
       void opfsWrite('bgm', cacheKey, raw)
     }
-    return { kind: 'bgm', bytes: raw }
+    return { kind: 'bgm', bytes: raw, tag: key }
   }
   // 2. Check EFFECT map (sounds/.../*.wav inside SoundPacks/*.npk)
   const wavPath = audioTags.effects[key] ?? (idOrPath.toLowerCase().endsWith('.wav') ? normalizePvfPath(idOrPath) : '')
   if (wavPath) {
     const raw = await fetchNpkSubBlob(wavPath, true)
-    if (raw) return { kind: 'sfx', bytes: raw }
+    if (raw) return { kind: 'sfx', bytes: raw, tag: key }
   }
   // 3. Direct manifest Music/*.ogg path fallback
   const low = idOrPath.replace(/\\/g, '/').toLowerCase()
@@ -743,7 +1053,7 @@ async function loadAudioByTagOrPath(idOrPath: string): Promise<{ kind: 'bgm' | '
       raw = await fetchBytes(fileApiUrl(mf.path))
       void opfsWrite('bgm', cacheKey, raw)
     }
-    return { kind: 'bgm', bytes: raw }
+    return { kind: 'bgm', bytes: raw, tag: key }
   }
   return null
 }
@@ -767,9 +1077,12 @@ self.onmessage = async (ev: MessageEvent) => {
   try {
     switch (msg.op) {
       case 'init': {
+        const requestedProfile = typeof msg.profileId === 'string' && msg.profileId ? msg.profileId : A12_PROFILE_ID
+        // 同 Worker 内运行中切版本：请求的 profile 与当前命名空间不同 → 重置后重新加载
+        if (pvfTree.size > 0 && requestedProfile !== currentProfileId) resetCacheNamespace(requestedProfile)
         const res = await initEngine((pct, text) => {
           ;(self as unknown as Worker).postMessage({ id, progress: true, pct, text })
-        })
+        }, { profileId: requestedProfile })
         reply({ result: res })
         break
       }
@@ -810,13 +1123,16 @@ self.onmessage = async (ev: MessageEvent) => {
         const paths: string[] = msg.paths || []
         const bytesMap = await readPvfEntriesBytes(paths)
         const anis: Record<string, AniDef> = {}
+        const diag: string[] = []
         for (const p of paths) {
           const norm = normalizePvfPath(p)
           const b = bytesMap.get(norm)
           if (!b) continue
-          anis[norm] = parseBinaryAni(norm, b)
+          anis[norm] = parseBinaryAni(norm, b, diag)
         }
-        reply({ anis })
+        if (diag.length) aniDiagnostics.push(...diag.slice(0, 20))
+        if (aniDiagnostics.length > 200) aniDiagnostics.splice(0, aniDiagnostics.length - 200)
+        reply({ anis, aniDiagnostics: diag.slice(0, 20) })
         break
       }
       case 'loadImg': {
@@ -839,13 +1155,25 @@ self.onmessage = async (ev: MessageEvent) => {
         } else {
           const copy = new Uint8Array(res.bytes.byteLength)
           copy.set(res.bytes)
-          reply({ audio: { kind: res.kind, buf: copy.buffer } }, [copy.buffer])
+          // t137：回传实际命中的标签（RANDOM 变体解析后）——主线程用它对缓存键去重（同一变体不再重复解码）。
+          reply({ audio: { kind: res.kind, buf: copy.buffer, tag: res.tag } }, [copy.buffer])
         }
         break
       }
       case 'resolveString': {
         const resolved = await resolveStringLinks(String(msg.text || ''))
         reply({ text: resolved })
+        break
+      }
+      // t110（t96 §5.1 / t109）：按 string.lst 表号 + key 查 `.str` 原文（如 4/'game_server_msg_133'、4/'tutorial_text_6'）。
+      // 表按需懒加载（ensureStringTable：读取并缓存 stringFiles 中的 .chn.str，GBK 解码）；未命中返回 null。
+      case 'getPvfStrings': {
+        const tableId = Number(msg.table)
+        const keys: string[] = Array.isArray(msg.keys) ? msg.keys.map((k: unknown) => String(k)) : []
+        const tbl = Number.isFinite(tableId) && tableId >= 0 ? await ensureStringTable(tableId) : new Map<string, string>()
+        const values: Record<string, string | null> = {}
+        for (const k of keys) values[k] = tbl.get(k) ?? null
+        reply({ values, table: tableId, tablePath: stringFiles.get(tableId) ?? null, size: tbl.size })
         break
       }
       default:

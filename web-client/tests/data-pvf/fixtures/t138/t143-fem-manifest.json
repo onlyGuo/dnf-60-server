@@ -1,0 +1,22 @@
+{
+  "fem2.bin": {
+    "bytes": 165,
+    "path": "character/gunner/atanimation/subweaponfrontrapid2.ani"
+  },
+  "fem0.bin": {
+    "bytes": 548,
+    "path": "character/gunner/atanimation/aerialknee.ani"
+  },
+  "fem1.bin": {
+    "bytes": 354,
+    "path": "character/gunner/atanimation/subweaponfrontrapid1.ani"
+  },
+  "fem4.bin": {
+    "bytes": 406,
+    "path": "character/gunner/atanimation/attack2.ani"
+  },
+  "fem3.bin": {
+    "bytes": 262,
+    "path": "character/gunner/atanimation/attack1.ani"
+  }
+}

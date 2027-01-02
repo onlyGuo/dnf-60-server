@@ -1,0 +1,568 @@
+// fixture: character/fighter/atfighter.chr (A12 Script.pvf, from t5 scripts/chr.json)
+[job] `[at fighter]`
+[growtype name] <0::growtype_name_0> <0::growtype_name_5> <0::growtype_name_10> <0::growtype_name_15> <0::growtype_name_20> <0::growtype_name_0>
+[width] 40 10
+[initial value]
+[hp max] 210.0
+[mp max] 110.0
+[physical attack] 7.0
+[physical defense] 7.0
+[magical attack] 4.0
+[magical defense] 4.0
+[dark resistance] -20.0
+[light resistance] 20.0
+[inventory limit] 36000.0
+[mp regen speed] 50.0
+[move speed] 880.0
+[attack speed] 950.0
+[cast speed] 700.0
+[hit recovery] 600.0
+[jump power] 470.0
+[weight] 50000.0
+[jump speed] 110
+[skill]
+181 3 // 세공
+182 3 // 방직
+184 1 // 화학
+172 1 // 경갑
+179 7 // 해체 (60레벨 아이템까지 해체 가능하도록 7레벨로 수정)
+5 1 // 무즈어퍼
+23 1 // 캔슬 무즈어퍼
+46 1 // 해머킥
+169 1 // 백스텝
+170 1 // 캔슬 백스텝
+174 1 // 기본기 숙련
+[/skill]
+[module damage rate] 0.85 1.0 1.0 0.85 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[growtype 1]
+[hp max] 50.0
+[mp max] 18.0
+[physical attack] 3.5
+[physical defense] 3.5
+[magical attack] 2.5
+[magical defense] 2.5
+[inventory limit] 270.0
+[mp regen speed] 2.5
+[hit recovery] 1.5
+[module damage rate] 0.85 1.0 1.0 0.85 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[growtype 2] // 넨마스터
+[hp max] 42.5
+[mp max] 28.0
+[physical attack] 2.0
+[physical defense] 2.0
+[magical attack] 4.0
+[magical defense] 4.0
+[inventory limit] 270.0
+[mp regen speed] 5.0
+[hit recovery] 1.0
+[skill]
+35 1 // 넨으로 느낀다
+29 1 // 빛의 친화
+187 1 // 천마스터리
+97 1 // 넨마스터의 천 방어구 마스터리
+184 2 // 화학
+12 1 // 넨탄
+13 1 // 헬터스켈터
+17 1 // 공중밟기
+9 1 // 수플렉스
+[/skill]
+[module damage rate] 0.9 1.0 1.0 0.9 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening name] <0::growtype_name_122> <0::growtype_name_123>
+[awakening 1]
+[hp max] 42.5
+[mp max] 28.0
+[physical attack] 2.0
+[physical defense] 2.0
+[magical attack] 4.0
+[magical defense] 4.0
+[inventory limit] 270.0
+[mp regen speed] 5.0
+[hit recovery] 1.0
+[awakening skill]
+114 1 // 넨의 극의
+[/awakening skill]
+[module damage rate] 0.9 1.0 1.0 0.9 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening 2]
+[hp max] 42.5
+[mp max] 28.0
+[physical attack] 2.0
+[physical defense] 2.0
+[magical attack] 4.0
+[magical defense] 4.0
+[inventory limit] 270.0
+[mp regen speed] 5.0
+[hit recovery] 1.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.9 1.0 1.0 0.9 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[growtype 3] // 스트라이커
+[hp max] 55
+[mp max] 17.5
+[physical attack] 4.0
+[physical defense] 4.0
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[skill]
+34 1 // 권투글러브사용가능
+56 1 // 넘치는 힘의 경갑 마스터리
+12 1 // 넨탄
+13 1 // 헬터스켈터
+17 1 // 공중밟기
+9 1 // 수플렉스
+[/skill]
+[module damage rate] 0.7 1.0 0.8 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening name] <0::growtype_name_126> <0::growtype_name_127>
+[awakening 1]
+[hp max] 55
+[mp max] 15.5
+[physical attack] 4.0
+[physical defense] 4.0
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[awakening skill]
+65 1 // 효율적인 연소
+[/awakening skill]
+[module damage rate] 0.7 1.0 0.8 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening 2]
+[hp max] 55
+[mp max] 15.5
+[physical attack] 4.0
+[physical defense] 4.0
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.7 1.0 0.8 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[growtype 4] // 스파
+[hp max] 50
+[mp max] 20.5
+[physical attack] 3.5
+[physical defense] 2.5
+[magical attack] 3.5
+[magical defense] 2.5
+[inventory limit] 270.0
+[mp regen speed] 3.5
+[hit recovery] 2.0
+[skill]
+73 1 // 비열한 중갑의 마스터리
+32 1 // 독에 익숙함
+33 1 // 주화입마
+182 5 // 방직 5
+12 1 // 넨탄
+13 1 // 헬터스켈터
+17 1 // 공중밟기
+9 1 // 수플렉스
+[/skill]
+[module damage rate] 0.7 1.0 1.0 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening name] <0::growtype_name_124> <0::growtype_name_125>
+[awakening 1]
+[hp max] 50
+[mp max] 20.5
+[physical attack] 3.5
+[physical defense] 2.5
+[magical attack] 3.5
+[magical defense] 2.5
+[inventory limit] 270.0
+[mp regen speed] 3.5
+[hit recovery] 2.0
+[awakening skill]
+116 1 // 천수천안
+[/awakening skill]
+[module damage rate] 0.67 1.0 1.0 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening 2]
+[hp max] 50
+[mp max] 20.5
+[physical attack] 3.5
+[physical defense] 2.5
+[magical attack] 3.5
+[magical defense] 2.5
+[inventory limit] 270.0
+[mp regen speed] 3.5
+[hit recovery] 2.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.67 1.0 1.0 0.7 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[growtype 5] // 그래플러
+[hp max] 57.5
+[mp max] 13.0
+[physical attack] 3.5
+[physical defense] 4.5
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[skill]
+22 1 // 테이크 다운
+55 1 // 그랩 캐넌
+57 1 // 강인한 근성의 경갑 마스터리
+12 1 // 넨탄
+13 1 // 헬터스켈터
+17 1 // 공중밟기
+9 1 // 수플렉스
+[/skill]
+[module damage rate] 0.73 1.0 1.0 0.75 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening name] <0::growtype_name_128> <0::growtype_name_129>
+[awakening 1]
+[hp max] 57.5
+[mp max] 13.0
+[physical attack] 3.5
+[physical defense] 4.5
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[awakening skill]
+115 1 // 반격
+[/awakening skill]
+[module damage rate] 0.73 1.0 1.0 0.75 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[awakening 2]
+[hp max] 57.5
+[mp max] 13.0
+[physical attack] 3.5
+[physical defense] 4.5
+[magical attack] 2.0
+[magical defense] 2.0
+[inventory limit] 270.0
+[mp regen speed] 3.0
+[hit recovery] 3.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.75 1.0 1.0 0.75 // 결투장, 전쟁지역, 사망의 탑, 싸우자
+[waiting motion] `ATAnimation/Stay.ani`
+[move motion] `ATAnimation/Move.ani`
+[sit motion] `ATAnimation/Sit.ani`
+[damage motion 1] `ATAnimation/Damage1.ani`
+[damage motion 2] `ATAnimation/Damage2.ani`
+[down motion] `ATAnimation/Down.ani`
+[overturn motion] `ATAnimation/Overturn.ani`
+[jump motion] `ATAnimation/Jump.ani`
+[jumpattack motion] `ATAnimation/JumpAttack.ani`
+[rest motion] `ATAnimation/Rest.ani`
+[throw motion 1-1] `ATAnimation/ThrowPrepare.ani` // 1-1 : 투척준비 - 아이템 던지기, 투척 모션을 사용하는 스킬에 사용됨(헬터스켈터 - SKILL_THROW_SAND)
+[throw motion 1-2] `ATAnimation/Throw.ani` // 1-2 : 투척
+[throw motion 2-1] `ATAnimation/ShootPrepare.ani` // 2-1 : 넨탄같은 스킬 준비 - 넨탄, 기공장 등등의 스킬에 두루두루 사용됨
+[throw motion 2-2] `ATAnimation/Shoot.ani` // 2-2 : 스킬 시전
+[throw motion 3-1] `ATAnimation/ChargePrepare.ani` // 3-1 : 버프모션의 스킬 준비 (사자후 등등의 스킬)
+[throw motion 3-2] `ATAnimation/Charge.ani` // 3-2 : 버프모션의 스킬 시전
+[dash motion] `ATAnimation/Dash.ani`
+[dashattack motion] `ATAnimation/DashAttack.ani`
+[getitem motion] `ATAnimation/GetItem.ani`
+[buff motion] `ATAnimation/Buff.ani`
+[simple rest motion] `ATAnimation/SIMPLE_Rest.ani`
+[simple move motion] `ATAnimation/SIMPLE_Move.ani`
+[back motion] `ATAnimation/LiftUpper.ani`
+[attack motion]
+`ATAnimation/Attack1.ani`
+`ATAnimation/Attack2.ani`
+`ATAnimation/Attack3.ani`
+`ATAnimation/Attack4.ani`
+[/attack motion]
+[ghost motion]
+`ATAnimation/Ghost.ani`
+`ATAnimation/Ghost_Dodge.ani`
+[/ghost motion]
+[etc motion]
+`ATAnimation/Crouch.ani` // 크라우치 0
+`ATAnimation/CrashLowKick.ani` // 본크러셔 1
+`ATAnimation/LiftUpper.ani` // 무즈어퍼 2
+`ATAnimation/DamageLowKick.ani` // 로우킥   3
+`ATAnimation/TrySuplex.ani` // 수플렉스 시도 4
+`ATAnimation/Suplex.ani` // 수플렉스 5
+`ATAnimation/BackSuplex.ani` // 백수플렉스 6
+`ATAnimation/MountTry.ani` // 마운트 시도 7
+`ATAnimation/Mount.ani` // 마운트 8
+`ATAnimation/MountPunch.ani` // 마운트중 때리기 - 여격가는 마운트 왼손/오른손 구분이 있지만, 남격가는 한가지 모션으로 때린다 9
+`` // 남격가는 마운트중 오른손으로 때리는 모션이 따로 없음 - MountPunch.ani만 사용한다. 10
+`ATAnimation/Stomp.ani` // 공중밟기 11
+`ATAnimation/TryJumpSuplex.ani` // 스파이어 시도 킥 12
+`ATAnimation/JumpSuplex.ani` // 스파이어 점프 액션 13
+`ATAnimation/JumpSuplexImpressKick.ani` // 스피아어 파이널킥 14
+`ATAnimation/ClosePunch.ani` // 클로즈킥(STATE_CLOSE_PUNCH, 원인치펀치) 15
+`ATAnimation/GrabExplosion.ani` // 16
+`ATAnimation/ShoulderTackle.ani` // 숄더 태클 17
+`ATAnimation/WhirlWindKick.ani` // 질풍각 18
+`ATAnimation/BlockBusterReady.ani` // 블록 버스터 - 준비 (이중투척 시전중 일때만 발동됨) 19
+`ATAnimation/BlockBusterJump.ani` // 블록 버스터 - 점프 (이중투척 시전중 일때만 발동됨) 20
+`ATAnimation/BlockBusterShoot.ani` // 블록 버스터 - 점프 (이중투척 시전중 일때만 발동됨) 21
+`ATAnimation/BlockBusterNormal.ani` // 블록 버스터 - 일반 벽돌 던지기 22
+`ATAnimation/TryLegSuplex.ani` // 에어슈타이너 - 낚시 동작 23
+`ATAnimation/LegSuplexThrow.ani` // 에어슈타이너 - 거꾸로 돌아 찍기 24
+`ATAnimation/ImpressKick.ani` // 에어슈타이너 리소스 작업 - 정진수 남격 에어슈타이너, 스파이어 공통 내려찍기 기술 모션 25
+`ATAnimation/TyphoonGrab.ani` // 그래플러 각성기 - 잡기	26
+`ATAnimation/TyphoonAttack1.ani` // 그래플러 각성기 - 1타	27
+`ATAnimation/TyphoonAttack2.ani` // 그래플러 각성기 - 2타	28
+`ATAnimation/TyphoonAttack3.ani` // 그래플러 각성기 - 3타        29
+`ATAnimation/TyphoonAttackKickUp.ani` // 그래플러 각성기 - 차올리기   30
+`ATAnimation/TyphoonJump.ani` // 그래플러 각성기 - 점프	31
+`ATAnimation/TyphoonAttackLast.ani` // 그래플러 각성기 - 막타	32
+`ATAnimation/TyphoonAttackAfterStay.ani` // 그래플러 각성기 - 공격후대기 33
+`ATAnimation/CrazyMountStart.ani` // 크레이지 발칸 - 시작  34
+`ATAnimation/CrazyMountPunch.ani` // 크레이지 발칸 때리기  35
+`` // 36.사용하지 않음.
+`ATAnimation/CrazyMountEnd.ani` // 크레이지 발칸 마지막 타격 - 크레이지 발칸 평타보다는 좀더센 느낌으로 모션을 마무리한다.  37
+`ATAnimation/ThrowWeb.ani` // 38
+`ATAnimation/HiddenSting.ani` // 39
+`ATAnimation/VenomMine.ani` // 40. 베놈마인
+`ATAnimation/FlameLegsCast.ani` // 41. 스트라이커 각성기 - 화염의각(시전)
+`ATAnimation/JunkSpinLoop.ani` // 정크스핀 - 루프  42
+`ATAnimation/JunkSpinFinish.ani` // 정크스핀 - 피니쉬 43
+`ATAnimation/MountEnd.ani` // 마운트 마지막 타격 - 마운트 평타보다는 좀더센 느낌으로 모션을 마무리한다 44
+`ATAnimation/ShoulderCharge.ani` // 45
+`ATAnimation/SingleKick.ani` // 해머 킥 46
+`ATAnimation/NenFlower.ani` // 넨마스터-각성 (초기 cast 동작) 47
+`ATAnimation/TryThrowEnemy.ani` // 48
+`ATAnimation/ThrowEnemyHold.ani` // 49
+`ATAnimation/ThrowEnemyThrow.ani` // 50
+`ATAnimation/WhiteTigerAttack1.ani` // 뇌명 1타 51
+`ATAnimation/WhiteTigerAttack2.ani` // 뇌명 2타 52
+`ATAnimation/WhiteTigerAttack3.ani` // 뇌명 3타 53
+`ATAnimation/WhiteTigerAttack4.ani` // 뇌명 4타 54
+`ATAnimation/WhiteTigerAttack5.ani` // 뇌명 5타 55
+`ATAnimation/WhiteTigerDashAttack.ani` // 뇌명 - 대쉬공격 56
+`ATAnimation/WhiteTigerJumpAttack.ani` // 뇌명 - 점프공격 57
+`ATAnimation/DashPunch.ani` // 붕권 58
+`ATAnimation/PunchAfterReturn.ani` // 넥스넵 59
+`ATAnimation/RandomKick1.ani` // 비트 드라이브 1타 60
+`ATAnimation/RandomKick2.ani` // 비트 드라이브 2타 61
+`ATAnimation/RandomKick3.ani` // 비트 드라이브 3타 62
+`ATAnimation/RandomKickFinish.ani` // 비트 드라이브 막타 63
+`ATAnimation/RisingUpperDash.ani` // 정진수 추가 (라이징너클 리소스 분리작업) 64
+`ATAnimation/RisingUpper.ani` // 정진수 추가 65
+`ATAnimation/DashAfterDashCombo1.ani` // 호신연격 1타 66
+`ATAnimation/DashAfterDashCombo2.ani` // 호신연격 2타 (호포) 67
+`` // 남격가는 호신연격 3타 없음 68
+`` // 남격가는 호신연격 4타 없음 69
+`ATAnimation/EarthBreak.ani` // 금강쇄 70
+`ATAnimation/HoldUpTry.ani` // 71
+`ATAnimation/HoldUpHold.ani` // 72
+`ATAnimation/HoldUpHit.ani` // 73
+`ATAnimation/WildCannonSpikeCharge.ani` // 와일드 캐논 스파이크 충전 74
+`ATAnimation/WildCannonSpikeFall.ani` // 와일드 캐논 스파이크 내려찍기 75
+`ATAnimation/ThrowSand.ani` // 76. 헬터스켈터
+`ATAnimation/ThrowSandDouble.ani` // 77. 헬터스켈터 (이중투척)
+`ATAnimation/SuplexCycloneTry.ani` // 수플렉스 사이클론 시작 78
+`ATAnimation/SuplexCycloneFinish.ani` // 수플렉스 사이클론 끝 79
+`ATAnimation/WildCannonSpikeExp.ani` // 80.와일드 캐논 스파이크 - 막타
+`` // 81
+`ATAnimation/LightningDragon.ani` // 광충노도 82
+`ATAnimation/DestroyEarthSkyDropStart.ani` // 스트리트 파이터 각성기(천붕지괴) - 시작 83
+`ATAnimation/DestroyEarthSkyDropOnSky.ani` // 스트리트 파이터 각성기(천붕지괴) - 공중모션 84
+`ATAnimation/DestroyEarthSkyDropFinish.ani` // 스트리트 파이터 각성기(천분지괴) - 막타 85
+`` // 86
+`` // 87
+`` // 88
+`` // 89
+`` // 90
+`` // 91
+`` // 92
+`` // 93
+`` // 94
+`` // 95
+`` // 96
+`ATAnimation/StompFinish.ani` // 공중밟기 막타 97
+`ATAnimation/GroundKickJump.ani` // 그라운드 킥 - 점프 98
+`ATAnimation/GroundKickAttack.ani` // 그라운드 킥 - 공격 99
+`ATAnimation/GroundKickFinish.ani` // 그라운드 킥 - 피니쉬 100
+`ATAnimation/FastDash.ani` // 순보 101
+`ATAnimation/CrashLowKickSecond.ani` // 102
+`ATAnimation/ThrowEnemyThrowSideKick.ani` // 로플링 옆차기// 로플링 스크립트(리소스) 추가작업 - 정진수 103
+`ATAnimation/ThrowEnemyThrowDownKick.ani` // 로플링 내려차기 104
+`ATAnimation/ThrowEnemyThrowGrabCannonSideKick.ani` // 로플링 그랩캐넌 사이드킥 105
+`ATAnimation/SuplexFinalattack.ani` // 남격 수플렉스 그랩캐넌 무릎찍기 106
+`ATAnimation/SuplexThrowFinalattack.ani` // 남격 수플렉스 플라이 무릎찍기 107
+`ATAnimation/ThrowWebDoubleThrow.ani` // 남격 그물투척 (이중투척) // 그물투척 스크립트(리소스) 추가작업 - 정진수 108
+`ATAnimation/LegSuplexHoldKick.ani` // 남격 에어슈타이너 초기 찍기 공격동작  //109
+`ATAnimation/JumpSuplexImpressHoldKick.ani` // 남격 스파이어 - 잡기불가적 - 내려찍기 킥 모션  //110
+`ATAnimation/LightningDanceKick.ani` // 남격 라이트닝 댄스 킥 111
+`ATAnimation/LightningDanceLastLowKick.ani` // 남격 라이트닝 댄스 막타 로우킥 112
+`ATAnimation/GrabExplosionKick.ani` // 남격 일발화약성 마무리 킥 113
+`ATAnimation/NenFlowerReady.ani` // 넨마스터-각성 호랑이 타는 동작 114
+`ATAnimation/NenFlowerAttack.ani` // 넨마스터-각성 호랑이 공격 115
+`ATAnimation/NenFlowerFinal.ani` // 넨마스터-각성 호랑이 공격 116
+`ATAnimation/EnchantPoison.ani` // 독장전 투척 모션 117
+`ATAnimation/SpiralNenShootPrepare.ani` // 나선의 넨:출 슛 대기동작 118
+`ATAnimation/SpiralNenShoot.ani` // 나선의 넨:출 슛 동작 119
+`ATAnimation/BlockBusterDouble.ani` // 블록버스터 - 이중투척
+`ATAnimation/EnchantPoisonDouble.ani` // 독장전 - 이중투척
+`ATAnimation/HiddenStingDouble.ani` // 바늘장전 - 이중투척
+`ATAnimation/DefiniteGrab.ani` // 반드시 잡는다 - 특수그랩 동작
+`ATAnimation/NenSpear.ani` // 넨스피어(특성)
+`ATAnimation/NenSpearSuccess.ani` // 넨스피어 공격 성공(특성)
+`ATAnimation/HurricaneSpear.ani` // 허리케인 스피어 (특성)
+`ATAnimation/ChargeSpearRecharge.ani` // 차지스피어(특성) 충전
+`ATAnimation/ChargeSpearRush.ani` // 차지스피어(특성) 돌격
+`ATAnimation/ChargeSpearEnd.ani` // 차지스피어(특성) 돌격 끝
+`ATAnimation/SpiralColumnEx.ani` // 나선환(특성) 130
+`ATAnimation/CrashRope.ani` // 광폭혈사 (특성)
+`ATAnimation/GlueyFruitThrow.ani` // 끈적끈적열매(특성)
+`ATAnimation/ChainKick.ani` // 연환퇴(특성)
+`ATAnimation/108StairsExTry.ani` // 108계단(특성)
+`ATAnimation/108StairsExKick.ani` // 108계단(특성)
+`ATAnimation/108StairsExPunch.ani` // 108계단(특성)
+`ATAnimation/108StairsExBlow.ani` // 108계단(특성)
+`ATAnimation/108StairsExThrow.ani` // 108계단(특성)
+`ATAnimation/108StairsExFinal.ani` // 108계단(특성)
+[/etc motion]
+[jumpattack info] `ATAttackInfo/JumpAttack.atk`
+[dashattack info] `ATAttackInfo/DashAttack.atk`
+[attack info]
+`ATAttackInfo/Attack1.atk`
+`ATAttackInfo/Attack2.atk`
+`ATAttackInfo/Attack3.atk`
+`ATAttackInfo/Attack4.atk`
+[/attack info]
+[etc attack info]
+`ATAttackInfo/CrashLowKick.atk` // 0.본크리셔
+`ATAttackInfo/LiftUpper.atk` // 1.무즈어퍼
+`ATAttackInfo/DamageLowKick.atk` // 2.로우킥
+`ATAttackInfo/TryGrab.atk` // 3.잡기스킬에서 잡기시도를 할 때 사용됨
+`ATAttackInfo/Suplex.atk` // 4.수플렉스
+`ATAttackInfo/Mount.atk` // 5.마운트
+`ATAttackInfo/Stomp.atk` // 6.공중밟기
+`ATAttackInfo/JumpSuplex.atk` // 7.스파이어 초기 발차기 했을때 공격력
+`ATAttackInfo/JumpSuplexHeading.atk` // 8.스파이어 마지막 회전킥
+`ATAttackInfo/JumpSuplexLariat.atk` // 9.그랩캐넌 스파이어 마지막 회전킥
+`ATAttackInfo/ClosePunch.atk` // 10.클로즈킥(STATE_CLOSE_PUNCH, 원인치펀치)
+`ATAttackInfo/ShoulderCharge.atk` // 11.
+`ATAttackInfo/SingleKick.atk` // 12.
+`ATAttackInfo/GrabExplosion.atk` // 13.
+`ATAttackInfo/ShoulderTackle.atk` // 14.숄더 태클
+`ATAttackInfo/GrabCannon.atk` // 15.그랩캐넌
+`ATAttackInfo/WhirlWindKick.atk` // 16.질풍각
+`ATAttackInfo/JunkSpin.atk` // 17.바늘스핀 (정크스핀)
+`` // 18.사용하지 않음.
+`ATAttackInfo/LightningDance.atk` // 19.라이트닝 댄스
+`` // 20.사용하지 않음.
+`ATAttackInfo/CrazyMount.atk` // 21.크레이지 발칸
+`ATAttackInfo/ThrowWeb.atk` // 22.그물장전
+`` // 23.사용하지 않음.
+`ATAttackInfo/DashPunch.atk` // 24.붕권
+`ATAttackInfo/PunchAfterReturn.atk` // 25.넥스넵
+`ATAttackInfo/RandomKick1.atk` // 26.비트 드라이브 1타
+`ATAttackInfo/RandomKick2.atk` // 27.비트 드라이브 2타
+`ATAttackInfo/RandomKick3.atk` // 28.비트 드라이브 3타
+`ATAttackInfo/RandomKickFinish.atk` // 29.비트 드라이브 막타
+`` // 30.사용되지 않고있음
+`ATAttackInfo/RisingUpper.atk` // 31.승룡권
+`ATAttackInfo/DashAfterDashCombo1.atk` // 32.호신연격
+`ATAttackInfo/DashAfterDashCombo2.atk` // 33.호신연격 : 호포
+`ATAttackInfo/VenomMine.atk` // 34.베놈마인
+`` // 35.사용하지 않고 있음
+`AttackInfo/HoldUpTry.atk` // 36.
+`AttackInfo/HoldUpHit.atk` // 37.
+`ATAttackInfo/WildCannonSpikeFall.atk` // 38.와일드 캐논 스파이크 : 떨어질때
+`ATAttackInfo/WildCannonSpikeHit.atk` // 39.와일드 캐논 스파이크 : 바닥에서 적에게  데미지줄때
+`ATAttackInfo/WhiteTigerCombo1.atk` // 40.뇌명1타
+`ATAttackInfo/WhiteTigerCombo2.atk` // 41.뇌명2타
+`ATAttackInfo/WhiteTigerCombo3.atk` // 42.뇌명3타
+`ATAttackInfo/WhiteTigerCombo4.atk` // 43.뇌명4타
+`ATAttackInfo/WhiteTigerCombo5.atk` // 44.뇌명5타
+`ATAttackInfo/WhiteTigerDashAttack.atk` // 45.뇌명 대쉬공격
+`ATAttackInfo/WhiteTigerJumpAttack.atk` // 46.뇌명 점프공격
+`ATAttackInfo/SuplexCycloneCrash.atk` // 47.수플렉스 사이클론 내려찍기
+`ATAttackInfo/SuplexCycloneFinish.atk` // 48.수플렉스 사이클론 끝
+`` // 49.사용하지 않음.
+`` // 50.사용하지 않음.
+`` // 51.사용하지 않음.
+`` // 52.사용하지 않음.
+`` // 53.사용하지 않음.
+`` // 54.사용하지 않음.
+`` // 55.사용하지 않음.
+`` // 56.사용하지 않음.
+`ATAttackInfo/StompFinish.atk` // 57.공중밟기 막타
+`ATAttackInfo/GroundKick.atk` // 58.그라운드 킥
+`ATAttackInfo/LightningDragon.atk` // 59.광충노도
+`ATAttackInfo/CrashLowKickSecond.atk` // 60.본 크러셔 두번째 킥
+`ATAttackInfo/ThrowEnemyUpKick.atk` // 61.로플링 업킥 로플링 스크립트(리소스) 추가작업 - 정진수
+`ATAttackInfo/ThrowEnemySideKick.atk` // 62.로플링 옆차기
+`ATAttackInfo/ThrowEnemyDownKick.atk` // 63.로플링 다운킥
+`ATAttackInfo/TryGrabThrowEnemy.atk` // 64.잡을때 로플링 atk
+`ATAttackInfo/ThrowWebDoubleThrow.atk` // 65.그물투척 (간지투척일때)
+`ATAttackInfo/LightningLowKick.atk` // 66.
+`ATAttackInfo/SuplexGrabCannon.atk` // 67.수플렉스 (잡기불가 적,그랩캐넌 스킬 보유시 적용) atk
+`ATAttackInfo/NenFlower.atk` // 68 넨마스터-각성 atk
+`ATAttackInfo/Typhoon.atk` // 69 그래플러 각성기
+`ATAttackInfo/TyphoonLast.atk` // 70 그래플러 각성기 막타
+`ATAttackInfo/SpiralNenShoot.atk` // 71 나선의 넨:출
+`ATAttackInfo/NenSpear.atk` // 넨 스피어(특성)
+`ATAttackInfo/ChargeSpear.atk` // 차지 스피어(특성)
+`ATAttackInfo/HurricaneSpear.atk` // 73.허리케인 스피어 (특성)
+`ATAttackInfo/CrashRope.atk` // 74.광폭혈사 (특성)
+`ATAttackInfo/ChainKick1.atk` // 연환퇴(특성)
+`ATAttackInfo/ChainKick2.atk` // 연환퇴(특성)
+`ATAttackInfo/ChainKick3.atk` // 연환퇴(특성)
+`ATAttackInfo/108StairsExKick.atk` // 연환퇴(특성)
+`ATAttackInfo/108StairsExPunch.atk` // 연환퇴(특성)
+`ATAttackInfo/108StairsExBlow1.atk` // 연환퇴(특성)
+`ATAttackInfo/108StairsExBlow2.atk` // 연환퇴(특성)
+`ATAttackInfo/108StairsExBlow3.atk` // 연환퇴(특성)
+[/etc attack info]
+[weapon wav] // 너클
+`R_KNUCKLEA`
+`R_KNUCKLEB`
+`R_KNUCKLEA_HIT`
+`R_KNUCKLEB_HIT`
+[/weapon wav]
+[weapon wav] // 건틀릿
+`GUNTLETA_01`
+`R_GUNTLETB`
+`GUNTLETA_HIT_01`
+`R_GUNTLETB_HIT`
+[/weapon wav]
+[weapon wav] // 클로
+`R_CLAWA`
+`R_CLAWB`
+`R_CLAWA_HIT`
+`R_CLAWB_HIT`
+[/weapon wav]
+[weapon wav] // 권투 글러브
+`R_KNUCKLEA`
+`R_KNUCKLEB`
+`R_KNUCKLEA_HIT`
+`R_KNUCKLEB_HIT`
+[/weapon wav]
+[weapon wav] // UNKNOWN
+[/weapon wav]
+[weapon wav] // 통파
+`TONFAA_01`
+`R_TONFAB`
+`TONFAA_HIT_01`
+`R_TONFAB_HIT`
+[/weapon wav]
+[weapon hit info]
+`[blow]` `[no blood]` 85 1.0 -0.05 0.15 // 너클
+`[blow]` `[no blood]` 120 1.4 0.2 -0.1 // 건틀릿
+`[blow]` `[no blood]` 70 1.0 0.0 0.0 // 클로
+`[blow]` `[no blood]` 80 1.0 0.05 -0.05 // 권투글러브
+`[blow]` `[no blood]` 90 1.00 0.0 0.0 // UNKNOWN
+`[blow]` `[no blood]` 90 1.07 -0.5 0.0 // 통파
+[/weapon hit info]
+[weapon skill info] // 물리 MP, 물리 쿨타임, 마법 MP, 마법 쿨타임 비율
+0.95 0.9 1.15 1.05 // 너클
+1.2 1.1 0.9 1.0 // 건틀릿
+1.0 1.0 1.0 1.0 // 클로
+1.05 0.9 0.95 1.0 // 권투글러브
+1.0 1.0 1.0 1.0 // UNKNOWN
+0.95 1.0 1.0 1.0 // 통파
+[/weapon skill info]
+[upgrade weapon attack power rate] // 물리 공격력, 마법 공격력. 강화로 인한 공격력 증가
+0.95 1.15 // 너클
+1.2 0.9 // 건틀릿
+1.0 1.0 // 클로
+1.05 0.95 // 권투글러브
+1.0 1.0 // UNKNOWN
+0.95 1.0 // 통파
+[/upgrade weapon attack power rate]
+[body image path] `Character/fighter/ATEquipment/Avatar/skin/fm_body%04d.img`
+[weapon durability decrease rate] 1.0 1.05 0.95 1.0 1.05 1.0 // 격투가, 넨마스터, 스트라이커, 스트리트파이터, 그래플러, 5전직
