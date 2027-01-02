@@ -1,0 +1,26 @@
+[ai pattern]
+
+//[think] [hp] `%<=` 99
+//	[true]
+		[think] [void] `is attack action enable()` 0 0			//11번 스킬의 0번 트리거가 off일때
+		        [true]
+				 [think] [void] `is target in attack area()` 320.0 320.0 280.0 280.0
+				         [true]	
+		        			[think] [void] `is the skill in cooltime()` 2
+					                [true]
+								[return] -1
+							[false]	
+								[return] 2
+					  	[/think]
+				         [false]
+						[return] -1
+				 [/think]
+		        [false]	
+				[return] -1
+		
+		[/think]
+//	[false]
+//		[return] -1
+//[/think]
+		
+[/ai pattern]

@@ -1,0 +1,221 @@
+{
+  "schema": "line-a-physics/1",
+  "profileId": "ch12",
+  "status": "provisional",
+  "notes": "线 A（物理/受击/判定）补充校准项。t6 engine 段之外的运行时可调项（schema engine 段 additionalProperties=false，不能并入 engine）。每项标注来源与不确定度。",
+  "hitRecoveryPolicy": "pc-evidence",
+  "pushAsidePolicy": "reaction",
+  "playerCombo": {
+    "reattackThresholdMs": 165,
+    "resetGraceMs": 250,
+    "provisional": true,
+    "source": "t102（t95 §5 B3，[待证]）：旧 Web 自造连段阈值——可再攻击 phaseMs 阈值（基时长 165ms）与连段窗口容差（250ms，原 COMBO_RESET_GRACE_MS）；PC 连段窗口/可再攻击时机未定位（t95 §2.5/§6#2），默认保持现值，profile 可覆盖。"
+  },
+  "monsterCooldown": {
+    "initialCooldownMs": 0,
+    "initialCooldownStaggerMs": 0,
+    "hitCooldownMode": "none",
+    "provisional": true,
+    "source": "t102（t95 §3.5/§5 A5，[待证]）：旧 Web 自造怪物初始冷却 650+(i%4)*260 与受击后 max(aiCooldownMs, hit.delayMs) 去除 → 默认 0 / none（不施加初始冷却、受击不额外抬 AI 冷却）；PC 字段/时机未定位，profile 可覆盖恢复。"
+  },
+  "townPortalTrigger": {
+    "yTolerancePx": 6,
+    "provisional": true,
+    "source": "t111（t96 §4.5#2，[待证]）：旧 main.ts 自定 `[town movable area]` 门触发 Y 容差 ±6（无 PVF/C# 出处；PVF 只给 x y w h）→ 默认保留 6（非 PC 实证），可设 0 opt-in 严格按门矩形触发；PC 触发规则未实测（t97 城镇场景内未见地面传送门），不改触发方式/isMoving 门控/冷却/特殊值。"
+  },
+  "hitStopRaw": {
+    "value": 60,
+    "uncertain": true,
+    "source": "provisional/工具默认：extract_pack.py:84 的默认字典；A12 全量 .atk（atk.json 3570 文件）中 hit stop/hitstop/hit delay/hit time/hit recovery 频次均为 0；v2[4] 的真实来源待 t4 动态校准。格式 = v2[4] 千分比样值，s = v2[4] * 0.01。"
+  },
+  "hitstop": {
+    "ticks": 0,
+    "uncertain": true,
+    "source": "provisional/未定位：t1 §8.1 未能定位独立顿帧函数；旧 Go 4/4/7 tick 与 TS 2 tick 均无 EXE 出处，不保留。0=不启用独立顿帧；取得 t4 实测后只改 profile 此值（单测覆盖非零配置）。"
+  },
+  "decaySwitch": {
+    "value": true,
+    "source": "CSafeInt(this+0x2494)!=0 时才启用击退位移与线性减速（t1 §5.2）；字段语义未确认（t1 §11#7），PvE 正常受击默认 true。"
+  },
+  "floatRandom": {
+    "vertical": [
+      0.8,
+      1.2
+    ],
+    "horizontal": [
+      0.9,
+      1.1
+    ],
+    "enabled": true,
+    "source": "仅配置记录、运行时未消费（待 t20/t4）：t1 §6.2 静态实证区间 dbl_10D6548/550 (0.8~1.2，竖直初速 vz) 与 dbl_10D6538/540 (0.9~1.1，高度参数 v262)；消费点未定位，Go/TS 运行时均未应用（保持 golden 04 可复现）。"
+  },
+  "liftUpVz": {
+    "scale": 1,
+    "provisional": true,
+    "source": "provisional/待 t4：浮空初速 vz = .atk [lift up] × scale；真实 vz 来自 .tvmp sub_1FB4D77（静态不可读）。旧 Go 的 1.58 经验系数无 EXE 证据，已移除；1.0 = 直接以 PVF [lift up] 为 vz0。"
+  },
+  "groundBounce": {
+    "enabled": false,
+    "factor": 0.32,
+    "threshold": -180,
+    "source": "Z 轴落地弹跳无 PC 静态证据（t1 §7：0x5075B8 是 X 轴水平 -0.2）；旧 Go 0.32 与 TS 0.28 均作废，默认禁用。"
+  },
+  "horizontalBounce": {
+    "enabledOnLand": true,
+    "provisional": true,
+    "source": "公式实证：X 轴 vx = trunc(vx × -0.2)（0x5075B8，t1 §7），系数取 engine.hit.bounceFactor。触发条件（phys+0xDC==4、this+0x22F0 标记）静态未完全定位，本轮以「浮空落地」与「撞世界 X 边界」为触发近似，标 provisional。"
+  },
+  "downTicks": {
+    "value": 42,
+    "provisional": true,
+    "source": "provisional/旧值：倒地持续 tick（旧 Go 42/弹跳后 48，无出处）；Go/TS 统一为一个可配置值，待 t4 校准。"
+  },
+  "specialReaction3": {
+    "enabled": false,
+    "source": "reaction=3 ([damage except human]) → sub_56CE30 未反编译（t1 §11#8）；缺省不启用，按 else 分支计算并告警（Go/TS 均不崩）。"
+  },
+  "jumpVzFallbackPxPerSec": {
+    "value": 430,
+    "provisional": true,
+    "source": "provisional：[jump power] 取不到时的缺省（.chr 剑士 430；sim.go 旧 fallback 值）；.tvmp sub_1FB4D77 静态不可读，待 t4 动态校准。"
+  },
+  "input": {
+    "dashTapWindowFrames": 16,
+    "keys": {
+      "left": "ArrowLeft",
+      "right": "ArrowRight",
+      "up": "ArrowUp",
+      "down": "ArrowDown",
+      "jump": "KeyC",
+      "attack": "KeyX",
+      "skill1": "KeyZ",
+      "dashKeys": [
+        "ShiftLeft",
+        "ShiftRight"
+      ]
+    },
+    "source": "旧 TS input.ts 键位与双击窗口（MOVE-07 P1：PC 键位由 1:235 配置、t4 未实测；外置以便各版本覆盖，不是 A12 实证）"
+  },
+  "downFriction": 0.82,
+  "hitGroundedFriction": 0.92,
+  "actionWalkSpeedFactor": 0.78,
+  "droppedItemGravityPxPerSecSq": {
+    "value": 1980,
+    "provisional": true,
+    "source": "provisional：旧 TS 掉落物重力 0.55 px/tick²（×60²=1980 px/s²）换算为统一单位；无 PC 证据（线 B/t20 数据化掉落物物理）。"
+  },
+  "projectileGravityPxPerSecSq": {
+    "stinger": 900,
+    "grenade": 1512,
+    "provisional": true,
+    "source": "provisional：旧 TS 投掷物重力 stinger 0.25 px/tick²(×60²=900)、grenade 0.42 px/tick²(×60²=1512)；投掷物其余水平/垂直单位仍为 px/tick（整条投掷物数据化归 t20）。"
+  },
+  "invuln": {
+    "onCharacterLiveMs": 2000,
+    "grabMs": 1500,
+    "grabLoopMs": 1300,
+    "monsterHitMs": 650,
+    "provisional": true,
+    "source": "provisional：旧 TS 硬编码无敌毫秒值（线上复活 2000 / 抓取 1500 / 抓取循环 1300 / 怪物命中玩家 650）；无 PC 证据，外置以便按版本覆盖。"
+  },
+  "fallbacks": {
+    "hitRecoveryMs": 500,
+    "hitstunAfterHitMs": 320,
+    "source": "旧 TS 兜底值：.mob [hit recovery] 缺失时 500；受击硬直兜底 320ms（无 PC 证据，登记待 t4/t20 校准；Go 内核用 core.json goblin.hitRecovery 数值，无此兜底，仅 TS 使用）。"
+  },
+  "attackFallbacks": {
+    "attack1": {
+      "reaction": "damage",
+      "damageBonus": -15,
+      "pushAside": 30,
+      "liftUp": 30
+    },
+    "attack2": {
+      "reaction": "damage",
+      "damageBonus": 0,
+      "pushAside": 30,
+      "liftUp": 0
+    },
+    "attack3": {
+      "reaction": "down",
+      "damageBonus": 20,
+      "pushAside": 40,
+      "liftUp": 300
+    },
+    "gunner": {
+      "attack1": {
+        "reaction": "down",
+        "damageBonus": -30,
+        "pushAside": 150,
+        "liftUp": 100
+      },
+      "attack2": {
+        "reaction": "down",
+        "damageBonus": -20,
+        "pushAside": 150,
+        "liftUp": 100
+      },
+      "attack3": {
+        "reaction": "down",
+        "damageBonus": 0,
+        "pushAside": 200,
+        "liftUp": 200
+      }
+    },
+    "source": "线 A 显式回退表：顶层 attack1..3 为剑士，与 core.json swordman.attacks 同值（A12 PVF character/swordman/attackinfo/attack1..3.atk 的 [damage reaction]/[damage bonus]/[push aside]/[lift up] 导出，dmg 为整数、liftUp px/s、pushAside 本内核不参与 sub_5062F0 初速）；gunner.attack1/2 为 A12 PVF character/gunner/(at)attackinfo/attack1..2.atk 实测值（down/100/-30/150 与 down/100/-20/150），gunner.attack3 无对应 attack3.atk（PVF 实测），取手炮子弹 passiveobject/character/gunner/attackinfo/jumpbullethandcannon.atk 实测（down/200/无 damage bonus→0/200），属 provisional（非手炮武器第 3 段仍用该回退）；仅在运行时 .atk 尚未就绪时使用并去重告警，就绪后以 PVF .atk 为准（见 docs/impl/line-a-physics.md §9#19）。"
+  },
+  "backstep": {
+    "recoilVxPerTick": 4.4,
+    "vzPerTick": 4.2,
+    "note": "provisional：后跳（技能 #169）旧 TS 自造值；统一换算为 px/s ×60 = 264 / 252"
+  },
+  "hitboxes": {
+    "playerAttackDepth": 92,
+    "playerAttackZMin": 0,
+    "mobHurtHeightDefault": 76,
+    "mobHurtHeightDown": 28,
+    "playerHurtHalfW": 22,
+    "playerHurtHalfH": 16,
+    "playerHurtHeight": 92,
+    "mobHurtHalfW": 22,
+    "mobHurtHalfH": 16,
+    "playerAttack1Fallback": {
+      "x": 16,
+      "y": -16,
+      "z": 0,
+      "w": 112,
+      "h": 32,
+      "d": 92
+    },
+    "playerAttack2Fallback": {
+      "x": 16,
+      "y": -16,
+      "z": 0,
+      "w": 112,
+      "h": 32,
+      "d": 92
+    },
+    "source": "playerAttack1/2Fallback 来自旧 Go sim.go:327-330（attack1/2 .ani 无 0x0F 攻击框，t2 §4 指出可能为武器判定/引擎默认盒，未定位 → provisional 可配置表）；attack3 帧 2/3 攻击框来自 PVF .ani 实测（t2 §4.3）；mob hurtbox 优先由 .mob width/depth/floatingHeight 数据驱动，缺省用此表。"
+  },
+  "hintErrors": {
+    "get-item:4": "物品栏空间不足！",
+    "move-map:19": "无法换房：目标房间不存在或不相邻",
+    "move-map:22": "无法换房：当前状态不可换房",
+    "drop-item:0": "丢弃失败",
+    "dungeon-enter:22": "今日疲劳值已耗尽，无法进入地下城",
+    "dungeon-enter:8": "进入地下城条件不符",
+    "dungeon-enter:27": "深渊派对入场材料不足，无法进入地下城",
+    "use-coin:2": "复活币不足，无法复活",
+    "use-coin:19": "当前状态无法使用复活币",
+    "use-stackable:19": "该消耗品当前无法使用（仅限特定场景或冷却中）",
+    "buy-item:10": "金币不足，无法购买",
+    "buy-item:17": "无法购买该物品",
+    "buy-item:18": "物品栏空间不足！",
+    "sell-item:1": "无法出售该物品",
+    "sell-item:23": "任务物品无法出售",
+    "compound:4": "物品栏空间不足！",
+    "compound:10": "金币、材料或技能不足，无法生产",
+    "compound:17": "无法生产该物品"
+  },
+  "hintErrorsSource": "t116（t109 HINT-ERR-07）：错误码→提示文案表（键 kind:code；由 main.ts loadHintTexts 注入 HintRuntime.overrides；缺键回退 errorText 内置默认）。PVF 无统一 ErrorCode→文案表（t96 §5.2）；get-item:4/buy-item:18/compound:4 复用 etc/etc.chn.str game_server_msg_133 清洗句「物品栏空间不足！」；dungeon-enter:22 与 dungeonEngine 本地疲劳提示统一；其余为说明性中文（PC 未实测文案）。"
+}

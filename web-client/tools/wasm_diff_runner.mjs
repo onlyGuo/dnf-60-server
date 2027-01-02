@@ -30,11 +30,26 @@ if (!initRes.ok) {
 }
 
 const goldenDir = path.join(root, 'tests', 'golden')
-const files = fs.readdirSync(goldenDir).filter((f) => f.endsWith('.jsonl')).sort()
+// 线 A（R2-A8）：递归 tests/golden/**/*.jsonl，子目录（如 line-a/05_wakeup_invuln.jsonl）同样纳入自动对拍；
+// 打印名用相对 goldenDir 的 POSIX 路径（顶层文件保持裸文件名，兼容既有 stdout 约定）。
+// legacy/ 是 pre-t12 历史快照（旧公式，只作对照留存，不是当前基准）→ 不纳入对拍。
+function listGoldenFiles(dir, rel = '') {
+  const out = []
+  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  for (const e of entries) {
+    const childRel = rel ? `${rel}/${e.name}` : e.name
+    if (e.isDirectory()) {
+      if (e.name.toLowerCase() === 'legacy') continue
+      out.push(...listGoldenFiles(path.join(dir, e.name), childRel))
+    } else if (e.isFile() && e.name.endsWith('.jsonl')) out.push(childRel)
+  }
+  return out
+}
+const files = listGoldenFiles(goldenDir).sort()
 let total = 0
 let allOk = true
 for (const f of files) {
-  const txt = fs.readFileSync(path.join(goldenDir, f), 'utf-8')
+  const txt = fs.readFileSync(path.join(goldenDir, ...f.split('/')), 'utf-8')
   const res = globalThis.DnfCore.replayGolden(txt)
   if (!res.ok) {
     console.error(`FAIL WASM ${f} frame=${res.frame}\n  want: ${res.want}\n  got : ${res.got}`)

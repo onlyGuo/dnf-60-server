@@ -32,6 +32,24 @@ import {
 } from './pvfTooltip'
 import type { GpuSpriteFrame, ResourceManager } from './resourceManager'
 import type { WebGLTextAtlas } from './textAtlas'
+// t112（t109 HINT-TIP-01）：Town Map 区域悬停多行 tooltip 的行构造（推荐等级 + 地区名 + 副本名列表）
+import { buildWorldTooltipLines } from './hints/worldTooltip'
+// t121（t109 HINT-QUEST-02/04）：任务面板文案/徽章（PC t97 state-05 实测）与任务态显示
+import {
+  questAcceptedSectionText,
+  questBadgeFor,
+  questGradeBadge,
+  questPanelEmptyText,
+  questPanelHeaderText,
+  questPanelWindowTitle,
+} from './hints/questHud'
+// t121（t109 HINT-TIP-02）：区域名 PVF 化（worldmap.chn.str 表 15 的 wdm [name] + 首副本名），旧硬编码表仅作 fallback
+import {
+  WORLD_AREA_NAME_KEYS,
+  WORLD_AREA_NAME_TABLE,
+  WORLD_AREA_NAMES_FALLBACK,
+  resolveWorldTooltipAreaLine,
+} from './hints/worldAreaNames'
 
 export interface PanelBagCell {
   slot: number
@@ -55,6 +73,8 @@ export interface PanelButtonRect {
 export type PanelTooltipReq =
   | { kind: 'pill'; x: number; y: number; text: string }
   | { kind: 'item'; x: number; y: number; inst: TooltipItemInstance }
+  // t112（t109 HINT-TIP-01/05）：Town Map 区域悬停多行 tooltip（PC t97 state-29 黑底白字多行；行由 buildWorldTooltipLines 构造）
+  | { kind: 'world'; x: number; y: number; lines: string[] }
 
 export type ActiveCenterPanel =
   | 'none'
@@ -139,19 +159,8 @@ export const GLOBAL_NAV_IMGS = {
   inventory: 'interface/newstyle/windows/inventory/inventory.img',
 } as const
 
-const WORLD_AREA_NAMES: Record<number, string> = {
-  1: '洛兰',
-  2: '格兰之森',
-  3: '天空之城',
-  4: '天帷巨兽',
-  5: '诺伊佩拉 / 暗黑城',
-  6: '万年雪山',
-  7: '诺斯玛尔',
-  8: '月光酒馆 / 堕落之殿',
-  9: '根特外围 / 安特贝鲁峡谷',
-  10: '根特皇宫 / 海上列车',
-  100: '亡者峡谷',
-}
+// t121：旧 `WORLD_AREA_NAMES` 硬编码表已迁至 `hints/worldAreaNames.ts`（`WORLD_AREA_NAMES_FALLBACK`），
+// 仅作 PVF 未命中时的 fallback；主来源为 PVF（worldmap wdm [name] 表 15 + world 首副本名）。
 
 const NPC_FUNC_FILTERS = [
   { key: 'all', label: 'NPC功能查询' },
@@ -215,16 +224,9 @@ export function evaluateQuestProgress(
 }
 
 export function formatQuestGradeBadge(q: PvfQuestDef): { tag: string; r: number; g: number; b: number } {
-  const rt = q.rewardType.toLowerCase()
-  const g = q.grade.toLowerCase()
-  if (rt.includes('grow') || q.name.includes('转职')) return { tag: '[转职]', r: 1.0, g: 0.56, b: 0.92 }
-  if (rt.includes('awak') || q.name.includes('觉醒')) return { tag: '[觉醒]', r: 1.0, g: 0.42, b: 0.36 }
-  if (g.includes('epic')) return { tag: '[主线]', r: 1.0, g: 0.78, b: 0.25 }
-  if (g.includes('urgent')) return { tag: '[紧急]', r: 1.0, g: 0.45, b: 0.35 }
-  if (g.includes('achievement') || g.includes('title')) return { tag: '[成就]', r: 0.55, g: 0.86, b: 1.0 }
-  if (g.includes('daily') || g.includes('repeat')) return { tag: '[重复]', r: 0.52, g: 0.94, b: 0.65 }
-  if (g.includes('training')) return { tag: '[修炼]', r: 0.75, g: 0.85, b: 1.0 }
-  return { tag: '[普通]', r: 0.90, g: 0.90, b: 0.92 }
+  // t121（t109 HINT-QUEST-02）：PC t97 state-05 实测徽章文案不带方括号（主线 / 已完成 / 重复 / 普通）；
+  // 实现迁至 hints/questHud.ts（含可交付 →「已完成」）。
+  return questGradeBadge(q.grade, q.rewardType, q.name)
 }
 
 /** Map PVF job/awakening quest to authentic `interface/questreward.img` ribbon frame (`211x38`). */
@@ -291,6 +293,13 @@ export class PvfPanelsManager {
   public townMapQuestDropOpen = false
   public townMapSearchQuery = ''
   private townMapSheets = new Map<string, TownMapSheetDef>()
+  // t112（t109 HINT-TIP-01/02）：worldId → PVF 副本名列表（worldmap/*.wdm [dungeon] → dungeon/*.dgn [name]，异步加载后缓存）
+  private worldTooltipDungeonNames = new Map<number, string[]>()
+  private worldTooltipLoading = new Set<number>()
+  // t121（t109 HINT-TIP-02）：worldId → PVF 区域名（WorldMap.chn.str 表 15；由 wdm [name] 引用映射），异步加载后缓存
+  private worldAreaNames = new Map<number, string | null>()
+  private worldAreaNamesLoading = new Set<number>()
+  private worldAreaNameWarned = new Set<number>()
 
   // Center Active System / NPC Panel
   public activePanel: ActiveCenterPanel = 'none'
@@ -411,6 +420,69 @@ export class PvfPanelsManager {
     void this.catalog.loadTownMapSheet(region).then((sh) => {
       this.townMapSheets.set(region, sh)
     })
+  }
+
+  /**
+   * t112（t109 HINT-TIP-01/02）：按 worldId 异步加载「区域副本名列表」：
+   * `worldmap/worldmap.lst` → `worldmap/*.wdm` 的 `[dungeon]` 列表 → 各 `dungeon/*.dgn` 的 `[name]`（PVF 原文，不新造文本）。
+   * 缓存按 worldId；正在加载时不重复请求。缺数据时列表为空（tooltip 只显示等级行 + 地区名）。
+   */
+  ensureWorldTooltipDungeonNames(worldId: number): void {
+    if (this.worldTooltipDungeonNames.has(worldId) || this.worldTooltipLoading.has(worldId)) return
+    this.worldTooltipLoading.add(worldId)
+    void (async () => {
+      try {
+        const wm = await this.catalog.loadWorldMap(worldId)
+        if (!wm) return
+        const names: string[] = []
+        for (const did of wm.dungeonIds) {
+          const def = await this.catalog.loadDungeonDef(did)
+          const n = def?.name?.trim() ?? ''
+          if (n && !names.includes(n)) names.push(n)
+        }
+        this.worldTooltipDungeonNames.set(worldId, names)
+      } catch {
+        this.worldTooltipDungeonNames.set(worldId, [])
+      } finally {
+        this.worldTooltipLoading.delete(worldId)
+      }
+    })()
+  }
+
+  /** 已加载的 worldId → 副本名列表（未加载返回 undefined）。供单测/报告读取。 */
+  peekWorldTooltipDungeonNames(worldId: number): string[] | undefined {
+    return this.worldTooltipDungeonNames.get(worldId)
+  }
+
+  /**
+   * t121（t109 HINT-TIP-02）：按 worldId 异步读取 PVF 区域名：`WorldMap/WorldMap.chn.str`（string.lst 表 15）中
+   * wdm `[name] <15::key>` 指向的键（worldId → key 表见 `hints/worldAreaNames.ts`；t110 `catalog.getPvfStrings` API）。
+   * 未命中 → 缓存 null（调用方回退 fallback 表并 warnOnce）；异常不抛错。
+   */
+  ensureWorldAreaName(worldId: number): void {
+    if (this.worldAreaNames.has(worldId) || this.worldAreaNamesLoading.has(worldId)) return
+    const key = WORLD_AREA_NAME_KEYS[worldId]
+    if (!key) {
+      this.worldAreaNames.set(worldId, null)
+      return
+    }
+    this.worldAreaNamesLoading.add(worldId)
+    void (async () => {
+      try {
+        const tbl = await this.catalog.getPvfStrings(WORLD_AREA_NAME_TABLE, [key])
+        const v = tbl.get(key)
+        this.worldAreaNames.set(worldId, typeof v === 'string' && v.trim() ? v.trim() : null)
+      } catch {
+        this.worldAreaNames.set(worldId, null)
+      } finally {
+        this.worldAreaNamesLoading.delete(worldId)
+      }
+    })()
+  }
+
+  /** 已加载的 worldId → PVF 区域名（未加载或未命中返回 null）。供单测/报告读取。 */
+  peekWorldAreaName(worldId: number): string | null {
+    return this.worldAreaNames.get(worldId) ?? null
   }
 
   openQuestPanel(tab: 0 | 1, filterNpcId = 0): void {
@@ -941,6 +1013,10 @@ export class PvfPanelsManager {
         return [
           { id: 'gmenu:pvp', label: '决斗场', img: GLOBAL_NAV_IMGS.contents, baseFrame: 0, useFullChineseSprite: true },
           { id: 'gmenu:auction', label: '拍卖行', img: GLOBAL_NAV_IMGS.contents, baseFrame: 8, useFullChineseSprite: true },
+          // t22 协议 UI（t20 接线）：补齐交易 / 个人商店（摆摊）/ 物品锁面板的全局入口（其余 6 个面板复用已有菜单项）。
+          { id: 'gmenu:proto:trade', label: '交易', img: GLOBAL_NAV_IMGS.contents, baseFrame: 0, useFullChineseSprite: false },
+          { id: 'gmenu:proto:store', label: '摆摊', img: GLOBAL_NAV_IMGS.contents, baseFrame: 8, useFullChineseSprite: false },
+          { id: 'gmenu:proto:itemlock', label: '物品锁', img: GLOBAL_NAV_IMGS.contents, baseFrame: 12, useFullChineseSprite: false },
           { id: 'gmenu:goldmarket', label: '金币寄售', img: GLOBAL_NAV_IMGS.contents, baseFrame: 12, useFullChineseSprite: false },
         ]
       case 3:
@@ -1101,15 +1177,32 @@ export class PvfPanelsManager {
           !this.townMapQuestDropOpen &&
           Math.abs(ctx.mouseX - sx) <= 13 &&
           Math.abs(ctx.mouseY - sy) <= 13
-        if (hov) {
-          const wName = WORLD_AREA_NAMES[wm.worldId] ?? `地下城区域 #${wm.worldId}`
-          ctx.onHoverTooltip({
-            kind: 'pill',
-            x: sx,
-            y: sy - 14,
-            text: `${wName} (推荐 Lv.${wm.minLv}~${wm.maxLv})`,
-          })
-        }
+    if (hov) {
+      // t121（t109 HINT-TIP-02）：区域名 PVF 化——首副本名（PC state-29 tooltip 实测 world 1 →「洛兰」）
+      //   → wdm [name]（WorldMap.chn.str 表 15 解析值，如 world 1 →「格兰之森」）→ fallback 表（warnOnce）→ 占位。
+      this.ensureWorldAreaName(wm.worldId)
+      this.ensureWorldTooltipDungeonNames(wm.worldId)
+      const dungeonNames = this.peekWorldTooltipDungeonNames(wm.worldId) ?? []
+      const area = resolveWorldTooltipAreaLine(wm.worldId, dungeonNames, this.peekWorldAreaName(wm.worldId))
+      const wName = area.name
+      if (
+        (area.source === 'fallback' || area.source === 'placeholder') &&
+        this.worldAreaNames.has(wm.worldId) &&
+        this.worldTooltipDungeonNames.has(wm.worldId) &&
+        !this.worldAreaNameWarned.has(wm.worldId)
+      ) {
+        this.worldAreaNameWarned.add(wm.worldId)
+        console.warn(`[t121] Town Map 区域名未命中 PVF（world ${wm.worldId}）：回退 ${area.source} → ${area.name}`)
+      }
+      // t112（t109 HINT-TIP-01/02）：旧单行 pill → PC t97 state-29 样式的多行（黑底白字）：
+      //   等级行 `Lv{min}~Lv{max}` + 地区名 + 副本名列表（PVF worldmap [dungeon] → dungeon [name]；缺数据时仅前两行）。
+      ctx.onHoverTooltip({
+        kind: 'world',
+        x: sx,
+        y: sy - 14,
+        lines: buildWorldTooltipLines(wm.minLv, wm.maxLv, wName, dungeonNames),
+      })
+    }
       }
 
       const placedCoords: Array<{ x: number; y: number }> = []
@@ -1393,7 +1486,8 @@ export class PvfPanelsManager {
     const { x, y, w, h } = this.getActivePanelRect() // 488 x 362
     const r = this.renderer
     const npcFilterDef = this.questFilterNpcId > 0 ? this.catalog['npcDefs'].get(this.questFilterNpcId) : null
-    const title = npcFilterDef ? `任务 · ${npcFilterDef.fieldName}` : '任务 (Q)'
+    // t121（t109 HINT-QUEST-02）：PC t97 state-05 实测窗口标题「进行中的任务 (Q)」（Q 为快捷键提示）；按 NPC 过滤时保留旧标题。
+    const title = questPanelWindowTitle(npcFilterDef ? npcFilterDef.fieldName : null)
     this.drawA12FrameWithEmblem(x, y, w, h, title)
     // Native protruding 39x39 quest scroll emblem (`reformquestwindow.img #0`)
     this.drawFrame(GLOBAL_NAV_IMGS.reformQuest, 0, x - 6, y - 6)
@@ -1460,7 +1554,8 @@ export class PvfPanelsManager {
     const lx = x + 10
     const ly = y + 54
     this.drawFrame(GLOBAL_NAV_IMGS.reformQuest, 3, lx + 7, ly, false, 216, 16)
-    this.text.drawText(this.questTab === 0 ? '执行中的任务目录' : '可接受的任务目录', lx + 14, ly + 3, {
+    // t121：分区标题带计数——「进行中的任务 (N)」/「可接受的任务 (N)」（PC 实测窗口标题为 进行中的任务 (Q)；空态/可接受分区文案为最小自定，待证）
+    this.text.drawText(questPanelHeaderText(this.questTab, quests.length), lx + 14, ly + 3, {
       size: 10,
       bold: true,
       r: 0.88,
@@ -1474,7 +1569,7 @@ export class PvfPanelsManager {
     if (this.questScroll > maxScroll) this.questScroll = maxScroll
 
     if (quests.length === 0) {
-      this.text.drawText(this.questTab === 0 ? '暂无执行中的任务' : '暂无可接受的新任务', lx + 115, ly + 132, {
+      this.text.drawText(questPanelEmptyText(this.questTab), lx + 115, ly + 132, {
         align: 'center',
         r: 0.65,
         g: 0.72,
@@ -1490,20 +1585,53 @@ export class PvfPanelsManager {
         if (sel || hov) {
           r.drawRect(lx + 4, ry, 206, 22, sel ? 0.18 : 0.10, sel ? 0.34 : 0.20, sel ? 0.56 : 0.36, 0.88)
         }
-        // Native orange `>>` bullet (`reformquestwindow.img #9` / `#10`)
-        this.drawFrame(GLOBAL_NAV_IMGS.reformQuest, sel ? 9 : 10, lx + 7, ry + 7)
-        const badge = formatQuestGradeBadge(q)
         const prog = this.questTab === 0 ? evaluateQuestProgress(q, ctx.activeQuestSlots.get(q.id), ctx.bagItems) : null
-        const titleTxt = `${badge.tag}${q.name.length > 9 ? q.name.slice(0, 9) + '…' : q.name}`
-        this.text.drawText(titleTxt, lx + 22, ry + 5, { size: 11, r: badge.r, g: badge.g, b: badge.b })
-        if (prog?.ready) {
-          this.text.drawText('[完成]', lx + 207, ry + 5, { align: 'right', size: 10, r: 0.35, g: 1.0, b: 0.55, bold: true })
+        // t121（t109 HINT-QUEST-02）：PC t97 state-05 条目 = 徽章（主线/已完成/重复，无方括号）+ NPC 头像 + 任务名 + 右端复选框。
+        //   可交付 → 徽章「已完成」（替代旧 [完成] 文本）；徽章/头像/复选框为最小近似样式（PC 徽章有金框底图，未逐像素复刻）。
+        const badge = questBadgeFor(q, !!prog?.ready)
+        const tagW = Math.ceil(this.text.measureWidth(badge.tag, 10, true)) + 10
+        r.drawRect(lx + 6, ry + 3, tagW, 16, 0.18, 0.14, 0.06, 0.92)
+        r.drawOutline(lx + 6, ry + 3, tagW, 16, 0.62, 0.50, 0.24, 0.95, 1)
+        this.text.drawText(badge.tag, lx + 6 + tagW / 2, ry + 6, {
+          align: 'center',
+          size: 10,
+          bold: true,
+          r: badge.r,
+          g: badge.g,
+          b: badge.b,
+        })
+        let nameX = lx + 6 + tagW + 4
+        const npcId = q.completeNpc > 0 ? q.completeNpc : q.startNpc
+        const npcDef = this.catalog['npcDefs'].get(npcId)
+        if (npcDef?.bigFace) {
+          if (this.drawFrame(npcDef.bigFace.img, npcDef.bigFace.frame, nameX, ry + 2, false, 18, 18)) nameX += 21
         }
+        // 任务名按剩余宽度截断（右端复选框占 14px）
+        const maxNameW = lx + 188 - nameX
+        let nm = q.name
+        if (this.text.measureWidth(nm, 11, false) > maxNameW) {
+          while (nm.length > 1 && this.text.measureWidth(nm + '…', 11, false) > maxNameW) nm = nm.slice(0, -1)
+          nm += '…'
+        }
+        this.text.drawText(nm, nameX, ry + 5, { size: 11, r: badge.r, g: badge.g, b: badge.b })
+        // 右端复选框（PC 实测空方框；勾选行为 PC 未实测 → 仅显示，不新增任务逻辑）
+        r.drawRect(lx + 190, ry + 5, 13, 13, 0.02, 0.04, 0.08, 0.9)
+        r.drawOutline(lx + 190, ry + 5, 13, 13, 0.55, 0.52, 0.36, 0.95, 1)
         ctx.buttons.push({ id: `quest:pick:${q.id}`, x: lx + 4, y: ry, w: 206, h: 22 })
       }
       this.drawSpriteBtn(ctx, 'quest:up', GLOBAL_NAV_IMGS.winCommon, [16, 17, 18], lx + 213, ly + 22, this.questScroll <= 0, '▲')
       this.drawSpriteBtn(ctx, 'quest:dn', GLOBAL_NAV_IMGS.winCommon, [22, 23, 24], lx + 213, ly + 278, this.questScroll >= maxScroll, '▼')
     }
+
+    // t121（t109 HINT-QUEST-02）：PC t97 state-05 底部「已接取任务」区（最小近似：区名 + 已接取计数）；
+    //   该区 PC 截图中被 NPC 对话框部分遮挡，完整内容/交互未实测（待证），此处只显示区名不新造列表逻辑。
+    this.text.drawText(questAcceptedSectionText(ctx.activeQuestSlots.size), lx + 14, ly + 297, {
+      size: 10,
+      bold: true,
+      r: 0.88,
+      g: 0.96,
+      b: 1.0,
+    })
 
     // Right Quest Detail Pane: `reformquestwindow.img #4` (226x16 cyan header) + `#8` (230x216 3-section detail body)
     const rx = lx + 238

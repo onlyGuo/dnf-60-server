@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 1,
+  "appliesTo": "ch12",
+  "description": "PVF 脚本字段消费视图（web-client 引擎读取哪些字段 + 缺失回退）。完整原始标签清单以阶段 A 产出 docs/reverse/pvf-data-fields.md 与 analysis/pvf/*.json 为准（pvf-analyst t5）。本文件只描述引擎消费面，不重复底层全量导出。",
+  "source": {
+    "measured": "2027-01-01 pvf_reader.py 实测 game-files/ch12/Script.pvf（205111 条目）",
+    "reference": "docs/reverse/pvf-data-fields.md / analysis/pvf/*.json（t5）",
+    "consumer": "web-client/src/pvfCatalog.ts、pvfFormat.ts、pvfWorker.ts（当前实现，见行号）"
+  },
+  "globalConventions": {
+    "comment": "// 起行注释（pvfFormat.ts stripComments / PvfScript 词法）",
+    "stringQuote": "反引号 `...` 或双引号 \"...\"（unquote）",
+    "stringLink": "<n::key> 引用 string.lst 中第 n 号字符串表（*.chn.str，GBK）",
+    "path": "脚本内相对路径相对所在脚本目录（resolveRelativePvfPath）；大小写不敏感、反斜杠转正斜杠",
+    "lists": "*.lst 为「编号 路径」索引，编号可稀疏不连续（character.lst 实测 0..7）"
+  },
+  "scriptTypes": {
+    ".chr": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "consumer": "pvfCatalog.ts init():618-667（jobs 元数据）、族谱/觉醒名；.chr 数值属性当前未进入战斗计算",
+      "required": ["job", "growtype name", "body image path", "initial value"],
+      "optional": ["awakening name", "growtype 1", "growtype 2", "growtype 3", "growtype 4", "growtype 5", "growtype 6", "awakening 1", "awakening 2", "awakening skill"],
+      "fields": {
+        "job": { "type": "enum", "note": "反引号包裹职业标签，如 `[gunner]`；与 character.lst 编号一致（0=swordman … 7=fighter(男)）" },
+        "growtype name": { "type": "string[]", "note": "转职名列表，<n::key> 已解析为中文" },
+        "growtype N": { "type": "block", "note": "转职 N 的配置块，内含 [awakening name]" },
+        "awakening name": { "type": "string", "note": "觉醒名，按当前 growtype 块归属" },
+        "body image path": { "type": "path-template", "note": "如 `Character/gunner/Equipment/Avatar/skin/gn_body%04d.img`，%04d 用 V*100+S（formatAniImageTemplate）" },
+        "initial value": {
+          "type": "block",
+          "note": "初始属性块；A12 gunner.chr 实测：HP MAX 160 / MP MAX 160 / physical attack 6 / physical defense 6 / magical attack 5 / magical defense 5 / inventory limit 33000 / MP regen speed 50 / move speed 820 / attack speed 950 / cast speed 800 / hit recovery 600 / jump power 490 / weight 60000 / jump speed 80",
+          "engineUse": "move speed 为千分比属性（820 → 0.82），引擎移动 = EXE 基础速度 × move speed × 0.001（上限 1.0）；jump power 作起跳初速；hit recovery 参与受击时长"
+        },
+        "hp max": { "type": "number" }, "mp max": { "type": "number" },
+        "physical attack": { "type": "number" }, "physical defense": { "type": "number" },
+        "magical attack": { "type": "number" }, "magical defense": { "type": "number" },
+        "inventory limit": { "type": "number" }, "mp regen speed": { "type": "number" },
+        "move speed": { "type": "number" }, "attack speed": { "type": "number" }, "cast speed": { "type": "number" },
+        "hit recovery": { "type": "number" }, "jump power": { "type": "number" }, "weight": { "type": "number" }, "jump speed": { "type": "number" },
+        "skill": { "type": "number[][]", "note": "初始技能 [技能号 等级] 对" },
+        "waiting motion": { "type": "path" }, "move motion": { "type": "path" }, "dash motion": { "type": "path" }, "dashattack motion": { "type": "path" },
+        "attack motion": { "type": "path" }, "jump motion": { "type": "path" }, "jumpattack motion": { "type": "path" },
+        "damage motion 1": { "type": "path" }, "damage motion 2": { "type": "path" }, "down motion": { "type": "path" }, "overturn motion": { "type": "path" },
+        "attack info": { "type": "path", "note": "普攻 .atk 路径（.chr 中为相对或绝对 PVF 路径）" },
+        "jumpattack info": { "type": "path" }, "dashattack info": { "type": "path" }, "etc attack info": { "type": "path" },
+        "weapon wav": { "type": "audio-id" }, "weapon hit info": { "type": "path[]" }, "weapon skill info": { "type": "path[]" },
+        "module damage rate": { "type": "number" },
+        "upgrade weapon attack power rate": { "type": "number" }, "weapon durability decrease rate": { "type": "number" },
+        "dark resistance": { "type": "number" }, "light resistance": { "type": "number" }
+      },
+      "missingPolicy": {
+        "job": "无 .chr 或 [job] 缺失 → 跳过该职业（pvfCatalog.ts:621-622 依赖 JOB_CONFIG 表存在才登记）",
+        "body image path": "空串 → 不加载身体贴图",
+        "initial value 子键": "缺失时由调用方按 0/默认处理；D2 须显式记录告警，不得静默取 A12 硬编码默认"
+      }
+    },
+    ".atk": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "consumer": "pvfCatalog.ts:2938-2993 loadPvfAtk → PvfAtkDef",
+      "required": ["attack type", "damage reaction", "hit wav"],
+      "optional": ["weapon damage apply", "attack enemy", "elemental property", "push aside", "lift up", "attack direction", "hit info", "damage bonus", "attack friend", "bounce", "stuck", "active status", "damage"],
+      "fields": {
+        "attack type": { "type": "enum", "values": ["physic", "magic"], "missingDefault": "physic" },
+        "elemental property": { "type": "enum", "values": ["none", "fire", "water", "light", "dark"], "missingDefault": "none" },
+        "damage reaction": { "type": "enum", "values": ["none", "damage", "down"], "missingDefault": "damage" },
+        "push aside": { "type": "number", "missingDefault": 100, "note": "pvfCatalog.ts:2956 初值 100；标签存在但解析失败时 || 0 → 0（第 2977 行）" },
+        "lift up": { "type": "number", "missingDefault": 0 },
+        "hit wav": { "type": "audio-id", "missingDefault": "" },
+        "weapon damage apply": { "type": "enum", "note": "是否应用武器伤害；当前 web 端未消费" },
+        "attack direction": { "type": "enum" },
+        "hit info": { "type": "inline-kv", "note": "行内 kv，不是块（t5 实测：如 `[blow]` `[no blood]` -1 -1，3,315 次 / 3,293 文件；pvf-data-fields.md §6.2/§8.3）；占用 CAttackInfo+384/+388/+392/+400 等字段；当前 web 端未消费" },
+        "damage bonus": { "type": "number[]" }
+      },
+      "missingPolicy": {
+        "whole file": ".atk 文件缺失或路径解析失败 → loadPvfAtk 返回 null，该攻击回退为无属性（physic/none/damage）",
+        "attack type": "非法/缺失 → physic",
+        "elemental property": "非法/缺失 → none",
+        "damage reaction": "缺失 → damage",
+        "pvp 段": "第 2964 行：遇到 [pvp] 立即停止解析，其后的字段（含 PVP 覆盖）一律忽略"
+      }
+    },
+    ".mob": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "consumer": "pvfCatalog.ts:2746-2843 loadMonsterDef → PvfMonsterDef",
+      "required": ["name", "ability category", "category", "level"],
+      "optional": ["waiting motion", "width", "floating height", "hit recovery", "move speed", "attack delay", "sight", "weight", "face image", "attack motion", "attack info", "etc attack info", "jump power", "jump speed", "int data", "attack kind", "die effect"],
+      "fields": {
+        "name": { "type": "string", "missingDefault": "怪物 #<monsterId>" },
+        "width": { "type": "number", "missingDefault": 36, "clampMin": 20 },
+        "floating height": { "type": "number", "missingDefault": 0 },
+        "weight": { "type": "number", "missingDefault": 45000, "clampMin": 15000 },
+        "hit recovery": { "type": "number", "missingDefault": 500, "clampMin": 100 },
+        "move speed": { "type": "number", "missingDefault": 300, "clampMin": 80 },
+        "attack delay": { "type": "number", "missingDefault": 1500, "clampMin": 400, "unit": "ms" },
+        "sight": { "type": "number", "missingDefault": 300, "clampMin": 120 },
+        "ability category": { "type": "block", "note": "HP 等属性成长乘数" },
+        "category": { "type": "enum" },
+        "level": { "type": "number" },
+        "attack kind": { "type": "enum", "note": "含 range combat 时 isRanged=true" },
+        "face image": { "type": "imageref", "note": "`img` 帧号" },
+        "waiting motion": { "type": "path", "note": "非必填：t5 实测仅 533/1,135 个 .mob 提供（pvf-data-fields.md §6.3 行 405）；缺失时 stay 为空走回退链" }, "move motion": { "type": "path" },
+        "attack motion": { "type": "block", "note": "块内行含 .ani" },
+        "damage motion 1": { "type": "path" }, "damage motion 2": { "type": "path" }, "down motion": { "type": "path" }, "overturn motion": { "type": "path" }
+      },
+      "missingPolicy": {
+        "motion": "waiting motion 缺失（实测 533/1,135 提供，非必填）→ stay 为空 → anis 回退链：move←stay, attack←stay, damage←stay, damage2←damage, down←damage, overturn←down（pvfCatalog.ts:2806-2814）",
+        "数值字段": "使用上表 missingDefault 并告警；这些默认值是 web 端现有回退，不是 PC 事实，profile 可覆盖"
+      }
+    },
+    ".skl": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "consumer": "pvfCatalog.ts:2856-2929 loadSkillCombatSpec → PvfSkillCombatSpec",
+      "required": ["name", "type", "maximum level", "required level", "level info"],
+      "optional": ["name2", "basic explain", "explain", "explain ex", "basic explain ex", "purchase cost", "special purchase cost", "required level range", "pre required skill", "skill class", "growtype maximum level", "skill fitness growtype", "consume mp", "cool time", "start cool time", "casting time", "durability decrease rate", "consume item", "icon", "command", "command key explain", "command customizing", "skill command advantage", "static data", "level property", "pvp", "dungeon", "death tower", "warroom", "weapon effect type", "feature skill index", "feature skill type", "special level up", "skill preloading image", "shake screen"],
+      "fields": {
+        "type": { "type": "enum", "note": "主动/被动等类型标签" },
+        "skill class": { "type": "enum" },
+        "maximum level": { "type": "number" },
+        "growtype maximum level": { "type": "block" },
+        "required level": { "type": "number" },
+        "pre required skill": { "type": "number[][]" },
+        "consume mp": { "type": "number[]" },
+        "cool time": { "type": "number" },
+        "casting time": { "type": "number" },
+        "icon": { "type": "imageref" },
+        "command": { "type": "string", "note": "方向和键位（如 C/X 组合）" },
+        "static data": { "type": "number[]", "note": "块内空白分隔数值；置于 [dungeon] 块时优先取 dungeon 范围（pvfCatalog.ts:2868-2883）" },
+        "level info": { "type": "number[][]", "note": "块首整数为列数（1..32），其余按列数切行，第 i 行 = 技能等级 i+1" },
+        "dungeon": { "type": "block", "note": "副本内生效的覆盖段" },
+        "pvp": { "type": "block" },
+        "shake screen": { "type": "number[2]", "note": "震屏强度, 毫秒" }
+      },
+      "missingPolicy": {
+        "level info": "缺失或首值不在 1..32 → levelInfoRows 为空，getSkillLevelRow 返回 null，技能回退到 static data/默认公式",
+        "static data": "缺失 → 空数组",
+        "shake screen": "缺失 → 0,0"
+      }
+    },
+    ".equ": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["name", "equipment type", "minimum level", "rarity"],
+      "optional": ["name2", "grade", "attach type", "item group name", "weight", "usable job", "icon", "field image", "sub type", "durability", "price", "value", "cool time", "equipment physical attack", "equipment magical attack", "attack speed", "stuck", "variation", "layer variation", "move wav"],
+      "fields": {
+        "equipment type": { "type": "enum", "note": "反引号包裹，如 `[coat]` `[weapon]`；后随数字为子类型码" },
+        "usable job": { "type": "enum" },
+        "minimum level": { "type": "number", "missingDefault": 1 },
+        "rarity": { "type": "number", "note": "0..10" },
+        "price": { "type": "number" }, "value": { "type": "number" },
+        "icon": { "type": "imageref" }, "field image": { "type": "imageref" },
+        "layer variation": { "type": "block", "note": "纸娃娃图层的 V/S 变化" },
+        "durability": { "type": "number" }, "weight": { "type": "number" }
+      },
+      "missingPolicy": { "whole file": "装备索引缺失 → 物品不可用；图标缺失 → 空图标占位" }
+    },
+    ".stk": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["name", "stackable type", "icon"],
+      "optional": ["name2", "explain", "grade", "attach type", "rarity", "usable job", "minimum level", "package data", "package data selection", "suitable job", "avatar package preview info", "move wav"],
+      "fields": {
+        "stackable type": { "type": "enum", "note": "反引号包裹，含 [quest] 时 isQuestItem" },
+        "icon": { "type": "imageref" }, "explain": { "type": "string" },
+        "package data": { "type": "block" }, "package data selection": { "type": "block" }
+      },
+      "missingPolicy": { "icon": "缺失 → 不显示图标" }
+    },
+    ".qst": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["grade", "type", "name", "npc index"],
+      "optional": ["ignore quest level 4 exp", "difficulty", "gold multiple", "complete npc index", "job", "grow type", "level", "pre required quest", "sub type", "reward type", "reward int data", "reward selection int data", "relation quest", "depend message", "condition message", "solve message"],
+      "fields": {
+        "grade": { "type": "enum", "note": "[epic]/[normal]/[repeat]/[achievement]/[urgent]/[daily]/[training]" },
+        "type": { "type": "enum", "note": "[hunt monster]/[seeking]/[meet npc]/[clear dungeon] 等" },
+        "npc index": { "type": "number" }, "complete npc index": { "type": "number" },
+        "job": { "type": "enum" }, "grow type": { "type": "number" }, "level": { "type": "number[]" },
+        "reward type": { "type": "enum" }, "reward int data": { "type": "number[]" }, "reward selection int data": { "type": "number[][]" }
+      },
+      "missingPolicy": { "npc index": "缺失 → 任务无发布者，不展示" }
+    },
+    ".dgn": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["name", "worldmap info", "maze info", "start map", "boss map"],
+      "optional": ["entering title", "cutscene image", "minimap image", "minimum required level", "experience increasing point", "basis level", "champion", "pathgate object", "size", "greed", "explain"],
+      "fields": {
+        "worldmap info": { "type": "block", "note": "pattern type/index 决定大地图槽位" },
+        "maze info": { "type": "block", "note": "mazeW/mazeH/门位图" },
+        "start map": { "type": "number[][]" }, "boss map": { "type": "number[][]" },
+        "pathgate object": { "type": "number[]" },
+        "minimap image": { "type": "imageref" }, "entering title": { "type": "path" }, "cutscene image": { "type": "imageref" },
+        "minimum required level": { "type": "number" }, "basis level": { "type": "number" }
+      },
+      "missingPolicy": { "maze info": "缺失 → 该副本不可进入（无法生成房间网格）" }
+    },
+    ".twn": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["name", "area"],
+      "optional": ["entering title", "cutscene image", "dungeon what must be cleared"],
+      "fields": {
+        "area": { "type": "block", "note": "每个区域：地图路径、区域类型、传送点/出生点" },
+        "name": { "type": "string" }, "entering title": { "type": "path" }, "cutscene image": { "type": "imageref" }
+      },
+      "missingPolicy": { "area": "空 → 城镇无可走区域，仅显示名字" }
+    },
+    ".npc": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["name", "field animation", "role"],
+      "optional": ["small face", "big face", "popup face", "field wav", "popup wav", "look around", "field name", "quest speech", "dialog", "favor_dialog", "favor_dialog_exception", "favorable relationship", "mood", "key item", "gift item", "favor level", "prefer item"],
+      "fields": {
+        "small face": { "type": "imageref" }, "big face": { "type": "imageref" }, "popup face": { "type": "imageref" },
+        "field animation": { "type": "path" }, "field wav": { "type": "audio-id" }, "popup wav": { "type": "audio-id" },
+        "role": { "type": "enum[]", "note": "功能角色（storage/guild_storage/postbox/vending/board 等）" },
+        "dialog": { "type": "block", "note": "按等级区间分组的对话条目" },
+        "favorable relationship": { "type": "block", "note": "存在即 hasFavor" }
+      },
+      "missingPolicy": { "dialog": "缺失 → 该 NPC 无对话，仅显示名字" }
+    },
+    ".shp": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["npc", "type", "sell item"],
+      "optional": ["message"],
+      "fields": { "npc": { "type": "number" }, "type": { "type": "enum" }, "sell item": { "type": "number[][]" }, "message": { "type": "string" } },
+      "missingPolicy": { "sell item": "缺失 → 商店为空" }
+    },
+    ".map": {
+      "format": "text-kv",
+      "encoding": "cp949",
+      "required": ["type", "tile", "town movable area", "passive object", "npc"],
+      "optional": ["player number", "pvp start area", "virtual movable area", "sound", "animation", "map name", "guild agit entrance info"],
+      "fields": {
+        "type": { "type": "enum" }, "tile": { "type": "block", "note": "底图 tile 索引与图层" },
+        "town movable area": { "type": "block", "note": "走行矩形 walkRects" },
+        "virtual movable area": { "type": "block" },
+        "passive object": { "type": "block", "note": "可破坏物/传送门对象" },
+        "npc": { "type": "block", "note": "NPC 放置点（npcId, x, y）" },
+        "animation": { "type": "block", "note": "图层动画放置（ani 路径、layer、x/y/z）" },
+        "sound": { "type": "audio-id[]" }
+      },
+      "missingPolicy": { "town movable area": "缺失 → 不可行走（整图无 walkRect）" }
+    },
+    ".ani": {
+      "format": "binary",
+      "encoding": "latin1/ascii 字符串；文本回退 cp949(euc-kr)",
+      "consumer": "pvfFormat.ts:129-357 parseBinaryAni / 359-432 parseTextAniFallback；tools/ani_parser.py 为离线对照",
+      "required": ["frameCount", "imageCount", "images[]", "frames[]"],
+      "optional": ["global loop", "global shadow", "frame delay", "frame scale/rotation/RGBA/flip", "attackBoxes/damageBoxes", "sound"],
+      "fields": {
+        "frameCount": { "type": "u16", "note": "帧数；0 → 空动画" },
+        "imageCount": { "type": "u16" },
+        "images": { "type": "u32len+ascii[]", "note": "每项 u32 长度 + 字节（latin1 解码）" },
+        "globalTags": { "type": "u16count + (u16 tag + payload)", "note": "0=LOOP(u8), 1=SHADOW(u8), 3=OPERATION(u16), 0x0b/0x14(u16), 0x15(u32), 0x12=15 字节（200 次，语义未知）、0x1c=u16（32 次，实测恒为 1，语义未知）（t5 实测，pvf-data-fields.md §7.3；运行时 pvfFormat.ts 目前遇 0x12/0x1c 即 break，影响 232 个文件，D2/t13 需补负载）" },
+        "frames": { "type": "array", "note": "每帧：u16 boxCnt → 各 box(tag u16 0x0e DAMAGE/0x0f ATTACK + 6×i32 x,y,z,w,h,d) → i16 imageIndex(-1 空帧) → u16 spriteIndex → i32 posX,posY → u16 propCnt → props → 累计 delayMs" },
+        "props": { "type": "tagged", "note": "0x07 IMAGE RATE 2×f32；0x08 IMAGE ROTATE f32；0x09 RGBA 4×u8；0x0a INTERPOLATION u8；0x0b GRAPHIC EFFECT u16（值=5→+3B；值=6→+4B，**不是 +6B**，影响 6 个 veiledcut，t5 实测）；0x0c DELAY u32（最小 16ms）；0x0d DAMAGE TYPE u16；0x0e/0x0f Box3D；0x10 PLAY SOUND u32len+str；0x11/0x19/0x00ff 0B；0x12/0x17 u32；0x13 FLIP u16(1=H,2=V,3=HV)；0x14 LOOP u16；0x1b CLIP 4×i16；**0x01 未知 u8（736 次）、0x18 未知 u16（2,076 次）、0x1a 未知 u32（363 次）**（t5 §7.2；运行时 pvfFormat.ts 目前遇未知即停止扫描该帧，影响 1,056 个文件，D2/t13 需补负载；语义未知，按原始值存入 extras）" },
+        "totalMs": { "type": "number", "note": "所有帧 delay 之和，最小 16" }
+      },
+      "missingPolicy": {
+        "whole file": "缺失/不可解析 → AniDef frames 为空，sampleAniFrame 返回 null，该动作用占位",
+        "delay": "缺失 → 100ms；下限 16ms（pvfFormat.ts:222/266）",
+        "unknown prop tag": "当前运行时 pvfFormat.ts 停止该帧属性扫描（不是错误）；t5 §8.1 要求补齐 0x01(u8)/0x18(u16)/0x1a(u32) 与全局 0x12(15B)/0x1c(u16)，否则 1,056+232 个文件解析不完整（D2/t13 实施缺陷修复，参考 web-client/tools/ani_parser_v2.py）"
+      },
+      "risk": "web-client/tools/ani_parser.py 的标签解释（0x07=RGBA、0x08=GRAPHIC_EFFECT、0x09=FLIP、0x0B=IMAGE_RATE、0x10=IMAGE_ROTATE、0x11=INTERPOLATION、0x13=DAMAGE_TYPE）与运行时 pvfFormat.ts 的标签表不一致，且仅覆盖约 59% 条目——**旧离线工具不可作为事实源**。t5 实测结论：运行时 pvfFormat.ts 的标签表整体正确（0x07/0x08/0x09/0x0B/0x10 与字节级证据一致），但有 4 处差异（0x0B 值=6 应 +4B；文本 .ani 判定需前 64 字节全可打印 ASCII；补 0x01/0x18/0x1A 帧属性；补全局 0x12/0x1C），受影响 1,187 个二进制 .ani（pvf-data-fields.md §8.1）。参考实现 web-client/tools/ani_parser_v2.py；D2/t13 以 pvfFormat.ts 为运行时基础并修正这 4 处。"
+    }
+  }
+  ,"alignmentWithT5": {
+    "source": "docs/reverse/pvf-data-fields.md §8.3 / analysis/pvf/fields-a12.json alignment",
+    "checkedExtensions": [".chr", ".atk", ".mob", ".skl"],
+    "matched": 91,
+    "missingInPvf": [],
+    "notes": [
+      "本文件 fields 键均在 A12 实测 scriptTypes.<ext>.keys 中找到（91 项）",
+      "hit info：本文件已由 block 更正为 inline-kv（行内 kv）",
+      ".skl [level info] 首行整数为列数（本文件语义一致）",
+      ".ani 0x0B GRAPHIC EFFECT 值=6 为 +4B（本文件已更正；旧 +6B 错误）",
+      ".ani 已补帧属性 0x01/0x18/0x1A 与全局 0x12/0x1C",
+      ".mob waiting motion 已改为 optional（实测 533/1,135 提供）",
+      ".chr [skill] 块共 48 个，分布于 initial value 与各 growtype N 段",
+      "运行时 pvfFormat.ts 的 4 处 ANI 差异属 D2/t13 实现范围（见 web-client/docs 或 t5 §8.1），本设计只记录契约"
+    ]
+  }
+}

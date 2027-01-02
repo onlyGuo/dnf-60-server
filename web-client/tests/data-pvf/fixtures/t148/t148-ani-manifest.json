@@ -1,0 +1,198 @@
+{
+ "a00.bin": {
+  "path": "character/swordman/animation/vaneslashtry.ani",
+  "bytes": 358
+ },
+ "a01.bin": {
+  "path": "character/swordman/animation/vaneslash.ani",
+  "bytes": 220
+ },
+ "a02.bin": {
+  "path": "character/swordman/animation/ghoststepslashready.ani",
+  "bytes": 110
+ },
+ "a03.bin": {
+  "path": "character/swordman/animation/ghoststepslashmove.ani",
+  "bytes": 132
+ },
+ "a04.bin": {
+  "path": "character/swordman/animation/hopsmashready.ani",
+  "bytes": 140
+ },
+ "a05.bin": {
+  "path": "character/swordman/animation/hopsmash.ani",
+  "bytes": 578
+ },
+ "a06.bin": {
+  "path": "character/swordman/animation/momentaryslash.ani",
+  "bytes": 1474
+ },
+ "a07.bin": {
+  "path": "character/fighter/animation/crashlowkick.ani",
+  "bytes": 565
+ },
+ "a08.bin": {
+  "path": "character/fighter/animation/liftupper.ani",
+  "bytes": 435
+ },
+ "a09.bin": {
+  "path": "character/fighter/animation/closepunch.ani",
+  "bytes": 439
+ },
+ "a10.bin": {
+  "path": "character/fighter/animation/singlekick.ani",
+  "bytes": 557
+ },
+ "a11.bin": {
+  "path": "character/fighter/animation/whirlwindkick.ani",
+  "bytes": 381
+ },
+ "a12.bin": {
+  "path": "character/mage/animation/thrust.ani",
+  "bytes": 528
+ },
+ "a13.bin": {
+  "path": "character/mage/animation/upperswing.ani",
+  "bytes": 450
+ },
+ "a14.bin": {
+  "path": "character/mage/animation/swing.ani",
+  "bytes": 502
+ },
+ "a15.bin": {
+  "path": "character/mage/animation/handstrike.ani",
+  "bytes": 786
+ },
+ "a16.bin": {
+  "path": "character/priest/animation/antiairupper.ani",
+  "bytes": 896
+ },
+ "a17.bin": {
+  "path": "character/priest/animation/giantswing.ani",
+  "bytes": 400
+ },
+ "a18.bin": {
+  "path": "character/priest/animation/choppinghammer.ani",
+  "bytes": 412
+ },
+ "a19.bin": {
+  "path": "character/priest/animation/duckingstraight.ani",
+  "bytes": 530
+ },
+ "a20.bin": {
+  "path": "character/thief/animation/flamecut.ani",
+  "bytes": 710
+ },
+ "a21.bin": {
+  "path": "character/thief/animation/shuriken.ani",
+  "bytes": 322
+ },
+ "a22.bin": {
+  "path": "character/thief/animation/anklecut.ani",
+  "bytes": 349
+ },
+ "a23.bin": {
+  "path": "character/swordman/effect/animation/vaneslash/dust.ani",
+  "bytes": 232
+ },
+ "a24.bin": {
+  "path": "character/swordman/effect/animation/vaneslash/smash.ani",
+  "bytes": 309
+ },
+ "a25.bin": {
+  "path": "character/swordman/effect/animation/ghoststepslash/move.ani",
+  "bytes": 138
+ },
+ "a26.bin": {
+  "path": "character/swordman/effect/animation/ghoststepslash/slash1.ani",
+  "bytes": 121
+ },
+ "a27.bin": {
+  "path": "character/swordman/effect/animation/hopsmash/smash.ani",
+  "bytes": 237
+ },
+ "a28.bin": {
+  "path": "character/swordman/effect/animation/hopsmash/sword.ani",
+  "bytes": 212
+ },
+ "a29.bin": {
+  "path": "character/swordman/effect/animation/momentaryslash.ani",
+  "bytes": 281
+ },
+ "a30.bin": {
+  "path": "character/fighter/effect/animation/crashlowkick/kick.ani",
+  "bytes": 453
+ },
+ "a31.bin": {
+  "path": "character/fighter/effect/animation/closepunchexecute.ani",
+  "bytes": 268
+ },
+ "a32.bin": {
+  "path": "character/fighter/effect/animation/singlekick.ani",
+  "bytes": 186
+ },
+ "a33.bin": {
+  "path": "character/fighter/effect/animation/whirlwindkick.ani",
+  "bytes": 159
+ },
+ "a34.bin": {
+  "path": "character/mage/effect/animation/thrustover.ani",
+  "bytes": 333
+ },
+ "a35.bin": {
+  "path": "character/mage/effect/animation/upperswing.ani",
+  "bytes": 227
+ },
+ "a36.bin": {
+  "path": "character/mage/effect/animation/swing.ani",
+  "bytes": 200
+ },
+ "a37.bin": {
+  "path": "character/mage/effect/animation/handstrike.ani",
+  "bytes": 390
+ },
+ "a38.bin": {
+  "path": "character/priest/effect/animation/antiairupper/front.ani",
+  "bytes": 175
+ },
+ "a39.bin": {
+  "path": "character/priest/effect/animation/giantswing/finish.ani",
+  "bytes": 210
+ },
+ "a40.bin": {
+  "path": "character/priest/effect/animation/choppinghammer.ani",
+  "bytes": 191
+ },
+ "a41.bin": {
+  "path": "character/priest/effect/animation/duckingstraight.ani",
+  "bytes": 234
+ },
+ "a42.bin": {
+  "path": "character/thief/effect/animation/flamecut.ani",
+  "bytes": 464
+ },
+ "a43.bin": {
+  "path": "character/thief/effect/animation/shuriken/kunai_air_none.ani",
+  "bytes": 107
+ },
+ "a44.bin": {
+  "path": "character/thief/effect/animation/anklecut/spin1.ani",
+  "bytes": 201
+ },
+ "a45.bin": {
+  "path": "common/hiteffect/animation/slashsmall1.ani",
+  "bytes": 111
+ },
+ "a46.bin": {
+  "path": "common/hiteffect/animation/slashsmall2.ani",
+  "bytes": 111
+ },
+ "a47.bin": {
+  "path": "common/hiteffect/animation/slashlarge1.ani",
+  "bytes": 111
+ },
+ "a48.bin": {
+  "path": "common/hiteffect/animation/magichit1.ani",
+  "bytes": 262
+ }
+}

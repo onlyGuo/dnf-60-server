@@ -1,0 +1,645 @@
+[small face]  `Map/Npc/NpcFace02.img` 4		// 芒俊 哆绰 累篮 倔奔狼 捞固瘤 颇老 捞抚苞 橇饭烙 牢郸胶
+[big face]  `Map/Npc/NpcFace02.img` 3		// 芒俊 哆绰 奴 倔奔狼 捞固瘤 颇老 捞抚苞 橇饭烙 牢郸胶
+[popup face]  `Map/Npc/NpcFace02.img` 5		// 扑诀 皋春俊 哆绰 芥匙老 捞固瘤
+[field animation]  `Animation/Npc_se.ani`	// 鞘靛俊辑 焊咯临 局聪皋捞记狼 惑措 版肺
+
+[field wav]  `R_NPC_SERIA_AMB_LOOP`
+[popup wav]  `R_NPC_SERIA_TALK` `R_NPC_SERIA_FAREWELL`
+
+[role]
+`[item shop]` 15
+`[sera shop]` 0
+//`[mouse register]` 0
+//`[security card make]` 0
+`[passpad]` 0
+[/role]
+[skill] 
+`[fighter]`
+[/skill]
+[skill] 
+`[common]`
+174
+169
+170
+171
+175
+176
+177
+180
+186
+178
+188
+189
+183
+190
+[/skill]
+
+
+[name]  <8::name_1915>					// 捞抚
+[field name]  <8::field_name_3540>				// 鞘靛俊辑 哆绰 捞抚
+[quest speech] 
+<8::quest_speech_3545>
+
+[dialog]
+1                     //措拳 牢郸胶
+1 99                  //饭骇 力茄
+-1		//唱凯且 流诀 肮荐, 流诀 牢郸胶(1(蓖八荤) 1(on)/0(off) 2(拜捧啊) 1(on)/0(off).... 5(橇府胶飘) 1(on)/0(off)), 葛电 流诀俊霸 on矫虐妨搁 -1
+0		//胶怕固呈 : OTL 惑怕甫 绊妨茄促搁 1, 酒聪搁 0
+0		//困 4啊瘤狼 炼扒阑 OR 楷魂窍妨搁 1, AND 楷魂 窍妨搁 0
+<8::dialog_Ser_All_1>	//措拳
+//包访 涅胶飘 牢郸胶, 鞘夸茄父怒 眠啊 啊瓷
+[/dialog]
+
+[dialog]
+2                     //措拳 牢郸胶
+1 99                  //饭骇 力茄
+-1		//唱凯且 流诀 肮荐, 流诀 牢郸胶(1(蓖八荤) 1(on)/0(off) 2(拜捧啊) 1(on)/0(off).... 5(橇府胶飘) 1(on)/0(off)), 葛电 流诀俊霸 on矫虐妨搁 -1
+0		//胶怕固呈 : OTL 惑怕甫 绊妨茄促搁 1, 酒聪搁 0
+0		//困 4啊瘤狼 炼扒阑 OR 楷魂窍妨搁 1, AND 楷魂 窍妨搁 0
+<8::dialog_Ser_All_2>	//措拳
+//包访 涅胶飘 牢郸胶, 鞘夸茄父怒 眠啊 啊瓷
+[/dialog]
+
+[dialog]
+3                     //措拳 牢郸胶
+1 99                  //饭骇 力茄
+-1		//唱凯且 流诀 肮荐, 流诀 牢郸胶(1(蓖八荤) 1(on)/0(off) 2(拜捧啊) 1(on)/0(off).... 5(橇府胶飘) 1(on)/0(off)), 葛电 流诀俊霸 on矫虐妨搁 -1
+1		//胶怕固呈 : OTL 惑怕甫 绊妨茄促搁 1, 酒聪搁 0
+0		//困 4啊瘤狼 炼扒阑 OR 楷魂窍妨搁 1, AND 楷魂 窍妨搁 0
+<8::dialog_Ser_OTL_1>	//措拳
+//包访 涅胶飘 牢郸胶, 鞘夸茄父怒 眠啊 啊瓷
+[/dialog]
+
+[dialog]
+4                     //措拳 牢郸胶
+1 99                  //饭骇 力茄
+-1		//唱凯且 流诀 肮荐, 流诀 牢郸胶(1(蓖八荤) 1(on)/0(off) 2(拜捧啊) 1(on)/0(off).... 5(橇府胶飘) 1(on)/0(off)), 葛电 流诀俊霸 on矫虐妨搁 -1
+0		//胶怕固呈 : OTL 惑怕甫 绊妨茄促搁 1, 酒聪搁 0
+0		//困 4啊瘤狼 炼扒阑 OR 楷魂窍妨搁 1, AND 楷魂 窍妨搁 0
+<8::dialog_Ser_MDL_1>	//措拳
+1//包访 涅胶飘 牢郸胶, 鞘夸茄父怒 眠啊 啊瓷
+[/dialog]
+
+[dialog]
+5                     //措拳 牢郸胶
+1 99                  //饭骇 力茄
+-1		//唱凯且 流诀 肮荐, 流诀 牢郸胶(1(蓖八荤) 1(on)/0(off) 2(拜捧啊) 1(on)/0(off).... 5(橇府胶飘) 1(on)/0(off)), 葛电 流诀俊霸 on矫虐妨搁 -1
+2		//胶怕固呈 : OTL 惑怕甫 绊妨茄促搁 1, 酒聪搁 0
+0		//困 4啊瘤狼 炼扒阑 OR 楷魂窍妨搁 1, AND 楷魂 窍妨搁 0
+<8::dialog_Seria_fail>      //措拳
+[/dialog]
+
+
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3) 
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_1>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_2>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_3>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_4>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_5>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_6>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_7>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_8>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+3	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_9>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_10>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_11>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_12>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_13>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_14>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_15>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_16>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_17>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+2	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_18>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_19>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_20>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_21>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_22>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_23>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_24>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_25>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_26>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+1	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_27>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_28>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_29>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+0	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_30>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_31>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_32>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+1	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_33>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+0	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_34>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+1	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_35>	//措拳
+[/favor_dialog]
+
+[favor_dialog]
+0	//龋皑 饭骇(0~3)
+2	//扁盒(亮澜:0 焊烹:1 唱惠:2)
+2	//急拱狼 急龋 咯何(亮澜:0 焊烹:1 饺澜:2)
+<8::dialog_Seria_favor_36>	//措拳
+[/favor_dialog]
+
+[1st favor dialog]
+<8::dialog_Seria_1st_favor>	//龋皑档 1殿老 锭 龋皑档 沥焊芒 皋矫瘤
+[/1st favor dialog]
+
+
+[favor_dialog_exception]
+0	//抗寇荤亲 (0:俺荐 何练, 1: 窍风 急拱 冉荐 檬苞)
+<8::dialog_Seria_exception_0>
+[/favor_dialog_exception]
+
+[favor_dialog_exception]
+1	//抗寇荤亲 (0:俺荐 何练, 1: 窍风 急拱 冉荐 檬苞)
+<8::dialog_Seria_exception_1>
+[/favor_dialog_exception]
+
+[favor_duration_reward_buff_dialog]	
+<8::dialog_seria_favor_duration_buff>	//龋皑档 蜡瘤肺 滚橇 惯悼 矫 措荤
+[/favor_duration_reward_buff_dialog]
+
+
+//////////////////////////////////////////////////////////////////  龋皑档 捞亥飘 措荤 //////
+
+[event_favor_dialog] // 龋皑档 捞亥飘 措荤1
+0	//捞亥飘 急拱狼 急龋 咯何 (good:0 soso:1 bad:2)
+<8::dialog_Seria_event_favor_1>	//措拳
+[/event_favor_dialog]
+
+//[event_favor_dialog] // 龋皑档 捞亥飘 措荤2
+//1	//捞亥飘 急拱狼 急龋 咯何 (good:0 soso:1 bad:2)
+//<8::dialog_Seria_event_favor_2>	//措拳
+//[/event_favor_dialog]
+
+//[event_favor_dialog] // 龋皑档 捞亥飘 措荤3
+//2	//捞亥飘 急拱狼 急龋 咯何 (good:0 soso:1 bad:2)
+//<8::dialog_Seria_event_favor_3>	//措拳
+//[/event_favor_dialog]
+
+//////////////////////////////////////////////////////////////////  龋皑档 捞亥飘 措荤 //////
+
+
+[favorable relationship]
+
+[default favor]	2100				//叼弃飘 龋皑档
+[max gift per day]	20			//窍风 弥措 急拱 啊瓷 冉荐 [n雀 捞惑 急拱矫 龋皑档 刘啊 救窃]
+[dialog day not continuously]	5	100	//[n m] n老 捞惑 楷加 措拳 窍瘤 臼阑矫 m父怒 龋皑档 皑家 [叼弃飘 捞窍肺 冻绢瘤瘤 臼绰促.]
+
+[mood]		//NPC狼 扁盒 单捞磐
+	[change]	//扁盒捞 n檬 付促 促弗 扁盒栏肺 官柴
+	`good`		2000
+	`bad`		600
+	`normal`	2200
+	[/change]
+
+	[key item]	//NPC狼 扁盒阑 碍力肺 官曹荐 乐绰 虐 酒捞袍
+	3038	1	//[n m] n酒捞袍阑 茄锅俊 m俺 林搁 扁盒捞 官诧促.
+	[/key item]
+[/mood]
+[gift item]
+	[favor rate per mood]	120	100	80	//扁盒捞 亮栏搁 龋皑档 100%, 焊烹老锭绰 80%, 唱卉锭绰 30%肺 龋皑档啊 刘啊. -荐摹档 啊瓷. 扁夯篮 促 1.0
+	[prefer item]	//急龋 酒捞袍 [l x n m][l 饭骇老锭 x酒捞袍阑 n俺 捞惑 林搁 m狼 龋皑档啊 棵扼皑]
+	[/prefer item]
+	[prefer item group]	//急龋 酒捞袍 弊缝
+	1	`potion` 	5	30
+	1	`plant stuff`	5	30
+	1	`cube stuff`	5	30
+	2	`potion` 	5	30
+	2	`plant stuff`	5	30
+	2	`cube stuff`	5	30
+	3	`potion` 	5	30
+	3	`plant stuff`	5	30
+	4	`potion` 	5	30
+	[/prefer item group]
+	[unprefer item]		//厚 急龋 酒捞袍 [l x m][l 饭骇老锭 x酒捞袍阑 林搁 m狼 龋皑档啊 冻绢咙. 叼弃飘 捞窍肺 冻绢咙]
+	[/unprefer item]
+	[unprefer item group]	//厚 急龋 酒捞袍 弊缝
+	1	`food`	50
+	1	`food etc`	50
+	2	`food`	50
+	2	`food etc`	50
+	3	`food`	50
+	3	`food etc`	50
+	4	`food`	50
+	4	`food etc`	50
+	[/unprefer item group]
+[/gift item]
+[reward item]
+	[item info]
+		[favor level]	1
+		[mood]	`good`
+			[favor]	`up`
+			2610001	3	1000
+			0	0	1000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`normal`
+			[favor]	`up`
+			2610001	3	1000
+			0	0	1500
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`bad`
+			[favor]	`up`
+			2610001	3	1000
+			0	0	2000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+	[/item info]
+	[item info]
+		[favor level]	2
+		[mood]	`good`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			0	0	2000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`normal`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			0	0	3000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`bad`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			0	0	4000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+	[/item info]
+	[item info]
+		[favor level]	3
+		[mood]	`good`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			0	0	2000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`normal`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			0	0	3000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`bad`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			0	0	4000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+	[/item info]
+	[item info]
+		[favor level]	4
+		[mood]	`good`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			2610029	3	1000
+			2610029	5	1000
+			0	0	3000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`normal`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			2610029	3	1000
+			2610029	5	1000
+			0	0	4000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+		[mood]	`bad`
+			[favor]	`up`
+			2610001	3	1000
+			2610001	5	1000
+			2610008	3	1000
+			2610008	5	1000
+			2610011	3	1000
+			2610011	5	1000
+			2610017	3	1000
+			2610017	5	1000
+			2610029	3	1000
+			2610029	5	1000
+			0	0	5000
+			[/favor]
+			[favor]	`down`
+			[/favor]
+			[favor]	`keep`
+			[/favor]
+		[/mood]
+	[/item info]
+[/reward item]
+
+[favor level reward mail]
+30	1109	3	`npc_name_seria`	`npc_reward_seria_30`
+40	2600000	3	`npc_name_seria`	`npc_reward_seria_40`
+50	2600003	3	`npc_name_seria`	`npc_reward_seria_50`
+60	2600014	3	`npc_name_seria`	`npc_reward_seria_60`
+65	2600022	2	`npc_name_seria`	`npc_reward_seria_65`
+70	2600027	2	`npc_name_seria`	`npc_reward_seria_70`
+[/favor level reward mail]
+
+
+[favor_duration_reward]
+//脚汾 蜡瘤 老, 焊惑 鸥涝, 焊惑 牢郸胶, 焊惑 荐樊, NPC 捞抚, NPC 皋矫瘤
+30	`item`	1242	1	`npc_name_seria`	`favor_duration_reward_seria_30`
+[/favor_duration_reward]
+
+
+[favor_duration_reward_buff]
+10	7	10		//脚汾 蜡瘤 老, 滚橇 府胶飘, 犬伏(玫盒伏)
+20	8	10		//脚汾 蜡瘤 老, 滚橇 府胶飘, 犬伏(玫盒伏)
+[/favor_duration_reward_buff]
+
+
+[/favorable relationship]

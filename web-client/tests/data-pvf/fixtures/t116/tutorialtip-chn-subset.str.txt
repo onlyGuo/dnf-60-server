@@ -1,0 +1,50 @@
+tutorialtip_title_10>※什么是精英怪物？
+tutorialtip_title_11>※组队的好处有哪些？
+tutorialtip_title_12>※如何开启隐藏地下城？
+tutorialtip_title_13>※如何提高经验值？
+tutorialtip_title_14>※决斗等级如何划分？
+tutorialtip_title_15>※什么是天平系统？
+tutorialtip_title_16>※如何提升决斗等级？
+tutorialtip_title_17>※决斗胜点的获得和用途
+tutorialtip_title_18>※如何提升角色的魔法防御力？
+tutorialtip_title_19>※如何分解装备？
+tutorialtip_title_1>※当角色达到Lv18时， 可以通过任务完成转职
+tutorialtip_title_20>※什么是设计图？
+tutorialtip_title_21>※如何换取恢复道具？
+tutorialtip_title_22>※穿戴装扮的好处
+tutorialtip_title_23>※NPC头上的图标如何区分？
+tutorialtip_title_24>※如何修理装备？
+tutorialtip_title_25>※如何立即解除虚弱状态？
+tutorialtip_title_2>※聊天命令使用方法 : 输入‘/’就会出现聊天命令列表
+tutorialtip_title_3>※操作分数由下列三要素决定
+tutorialtip_title_4>※技巧分数由下列三要素决定
+tutorialtip_title_5>※如何查看掉落物品？
+tutorialtip_title_6>※如何避免战斗中施放错技能？
+tutorialtip_title_7>※如何使用表情符号？
+tutorialtip_title_8>※地下城难度如何划分？
+tutorialtip_title_9>※组队进地下城的益处
+tutorialtip_contents_10>    指除了有普通能力外， 还有特殊能力的怪物\n    除掉的精英怪物越多， 通关地下城后获得的奖励就越高
+tutorialtip_contents_11>    如果2人或2人以上同时攻击同一个怪物， 就会\n出现双重伤害\n    出现双重伤害的次数越多， 战斗效率越高
+tutorialtip_contents_12>    完成任务或满足特定条件时， 就可以\n开启某些隐藏的地下城
+tutorialtip_contents_13>    进入Lv差异过大的地下城杀怪， 经验值\n将会减少， 物品掉落率也会降低\n    建议您进入符合自身Lv的地下城
+tutorialtip_contents_14>    决斗等级分为3种， 由低到高别分为 : 级(10~1)、\n段(1~10)、 至尊(1~10)\n    ‘级’的数字越小或‘段’和‘至尊’的数字越大，\n都代表决斗层次越高
+tutorialtip_contents_15>    为了消除决斗角色之间的Lv差， 而把属性平衡化的系统\n    无论玩家的Lv相差多少， 都可以享受决斗的乐趣
+tutorialtip_contents_16>    当角色的决斗等级是‘级’时参加决斗， 如果胜利，\n‘级’会提升， 如果失败，‘级’不会下降\n    当角色的决斗等级是‘段’时参加决斗，\n如果决斗失败， 则‘段’会下降
+tutorialtip_contents_17>    决斗胜点可以通过角色在决斗场上的决斗获得\n    决斗胜点可以购买恢复HP/MP的消耗品，\n还可以购买稀有武器
+tutorialtip_contents_18>    角色的魔法防御力可以通过穿戴项链、 手镯、\n戒指等首饰来提升， 如果有兴趣， 就去首饰店看看吧
+tutorialtip_contents_19>    可以去诺顿处， 将装备分解成各种小晶块和材料\n    如果需要小晶块， 别把装备卖掉， 拿去给诺顿分解吧
+tutorialtip_contents_1>- 鬼剑士 : 剑魂、 狂战士、 鬼泣、 阿修罗\n- 格斗家 : 散打、 街霸、 气功师、 柔道家\n- 神枪手 : 枪炮师、 漫游枪手、 机械师、 弹药专家\n- 魔法师 : 元素师、 召唤师、 战斗法师\n- 圣职者 : 圣骑士、 蓝拳圣使、 驱魔师
+tutorialtip_contents_20>    通过设计图可以进行材料合成， 并制作出特定物品\n    但使用设计图需要相关的材料和技能的^^
+tutorialtip_contents_21>    可以去索西雅处， 用特定材料换取恢复HP/MP道具
+tutorialtip_contents_22>    每个部位的装扮都会提升特定的属性\n    与穿戴装扮的角色组队进入地下城时，\n通关后会获得相应的装扮经验值奖励
+tutorialtip_contents_23>- 技能 : 传授职业的技能标识\n- 支线任务 : 有支线任务的标识\n- 主线任务 : 有重要剧情任务的标识\n- 转职任务 : 有转职任务的标识
+tutorialtip_contents_24>    耐久度完全消耗的装备， 可以通过特定NPC修理\n    请找能够修理装备的NPC吧
+tutorialtip_contents_25>    把一定数量的金币支付给月光酒馆的索西雅，\n就可以立即解除虚弱状态
+tutorialtip_contents_2>- 发送悄悄话 : /w〈空格〉玩家名〈空格〉聊天内容\n- 回复悄悄话 : /r〈空格〉聊天内容\n- 交易 : /tr〈空格〉玩家名
+tutorialtip_contents_3>- 连续技 : 5连击以上的连续性攻击\n- 双重伤害 : 2人或2人以上同时攻击同一个敌人\n- 凌空追击 : 攻击浮空的敌人
+tutorialtip_contents_4>- 背击 : 从敌人背后进行攻击\n- 额外杀伤 : 一招致命并消耗敌方30%以上的HP\n- 破招 : 在敌人发动攻击或技能施放时， 率先给予打击
+tutorialtip_contents_5>    在地下城中， 按〈Ctrl〉键可以显示掉落物品的名字
+tutorialtip_contents_6>    可以对技能图标进行〈锁定指令〉操作， 锁定技能后，\n只能用相应的快捷键来施放该技能， 从而避免操作失误\n    可以通过鼠标右键进行〈锁定指令〉的相关操作
+tutorialtip_contents_7>    在对话框中输入特定文字， 就可以出现表情符号\n    用表情符号吸引对方的注意吧^^
+tutorialtip_contents_8>    通关普通级地下城后， 就会出现冒险级地下城\n    通关冒险级地下城， 并达到评分B以上时，\n就会出现勇士级地下城\n    通关勇士级地下城， 并达到评分S以上时，\n就会出现王者级地下城
+tutorialtip_contents_9>    组队时， 可以获得组队经验加成奖励

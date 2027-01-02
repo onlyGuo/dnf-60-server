@@ -1,0 +1,23 @@
+[weapon wav] 	// 창
+`R_SPEAR`
+`R_SPEAR_HIT`
+[/weapon wav]
+[weapon wav] 	// 봉
+`R_POLE`
+`R_POLE_HIT`
+[/weapon wav]
+[weapon wav] 	// 로드
+`R_ROD`
+`R_ROD_HIT`
+[/weapon wav]
+[weapon wav] 	// 스탭
+`R_STAFF`
+`R_STAFF_HIT`
+[/weapon wav]
+[weapon wav] 	// 빗자루
+`R_BROOM`
+`R_BROOM_HIT`
+[/weapon wav]
+[weapon wav]
+[/weapon wav]	// UNKNOWN
+// 주의!

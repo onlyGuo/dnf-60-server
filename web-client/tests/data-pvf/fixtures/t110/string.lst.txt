@@ -1,0 +1,26 @@
+// 巩磊凯 历厘 颇老 府胶飘
+
+// 绊蜡锅龋 `颇老捞抚` 栏肺 等 府胶飘甫 累己茄促.
+// 绊蜡锅龋绰 馆靛矫 楷加利捞芭唱 鉴辑措肺 沥纺且 鞘夸绰 绝栏哥, 吝汗登瘤 富酒具 茄促.
+
+0	`Character/Character.chn.str`
+1	`Common/Common.chn.str`
+2	`Dungeon/Dungeon.chn.str`
+3	`equipment/equipment.chn.str`
+4	`Etc/Etc.chn.str`
+5	`ItemShop/ItemShop.chn.str`
+6	`Map/Map.chn.str`
+7	`Monster/Monster.chn.str`
+8	`Npc/Npc.chn.str`
+9	`PassiveObject/PassiveObject.chn.str`
+10	`Pet/Pet.chn.str`
+11	`Quest/Quest.chn.str`
+12	`Skill/Skill.chn.str`
+13	`stackable/Stackable.chn.str`
+14	`Town/Town.chn.str`
+15	`WorldMap/WorldMap.chn.str`
+16	`Creature/Creature.chn.str`
+17	`AICharacter/AICharacter.chn.str`
+18	`Quest/EpicQuest.chn.str`
+19	`Region/Region.chn.str`
+20	`UI/UI.chn.str`

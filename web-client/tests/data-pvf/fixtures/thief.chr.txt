@@ -1,0 +1,585 @@
+[job]  `[thief]`
+[growtype name]  <0::growtype_name_140> <0::growtype_name_145> <0::growtype_name_150> <0::growtype_name_155> <0::growtype_name_160> <0::growtype_name_140>
+[width]  40 10
+
+[initial value] 
+[HP MAX]  170.0
+[MP MAX]  150.0
+[physical attack]  7.0
+[physical defense]  5.0
+[magical attack]  6.0
+[magical defense]  4.0
+[inventory limit]  36000.0
+[MP regen speed]  50.0
+[move speed]  960.0
+[attack speed]  1000.0
+[cast speed]  1000.0
+[hit recovery]  600.0
+[jump power]  465.0
+[weight]  45000.0
+[jump speed]  125
+[skill]
+181 2 // 세공
+182 2 // 방직
+184 1 // 화학
+179 7 // 해체(60레벨 아이템까지 해체 가능하도록 7레벨로 수정)
+169 1	// 백스텝
+170 1	// 캔슬 백스텝
+60 1	// 도적의 가죽 마스터리 
+1 1	// 라이징 컷
+10 1	// 캔슬 라이징 컷
+24 1	// 수리검
+174 1 	// 기본기 숙련
+[/skill]
+
+[growtype 1]  // 기본
+[HP MAX]  42.5
+[MP MAX]  27.5
+[physical attack]  3.5
+[physical defense]  2.5
+[magical attack]  3.5
+[magical defense]  2.5
+[inventory limit]  270.0
+[MP regen speed]  2.5
+[hit recovery]  1.5
+[module damage rate] 0.7 1.0 1.0 0.7	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[growtype 2]  // 로그
+[HP MAX]  47.5
+[MP MAX]  22.5
+[physical attack]  3.8
+[physical defense]  3.0
+[magical attack]  2.7
+[magical defense]  2.5
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[skill] 
+61 1	// 로그의 가죽 마스터리
+9 1	// 히트앤드
+3 1	// 샤이닝컷
+23 1	// 커스 스피어
+5 1 	// 염화참
+26 1	// 발목절단
+[/skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성1 [로그각성]
+// ==================================================
+[awakening name] <0::growtype_name_146> <0::growtype_name_147>
+
+[awakening 1]
+[HP MAX]  47.5
+[MP MAX]  22.5
+[physical attack]  3.8
+[physical defense]  3.0
+[magical attack]  2.7
+[magical defense]  2.5
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[awakening skill]
+56 1	// 문 아크
+[/awakening skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성2 [미정]
+// ==================================================
+[awakening 2]
+[HP MAX]  47.5
+[MP MAX]  22.5
+[physical attack]  3.8
+[physical defense]  3.0
+[magical attack]  2.7
+[magical defense]  2.5
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[growtype 3]  // 사령술사
+[HP MAX]  37.5
+[MP MAX]  32.5
+[physical attack]  3.2
+[physical defense]  2.0
+[magical attack]  3.8
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  4.0
+[hit recovery]  1.0
+[skill] 
+62 1	// 사령술사의 경갑 마스터리
+51 1	// 니콜라스 강령
+3 1	// 샤이닝컷
+23 1	// 커스 스피어
+5 1 	// 염화참
+26 1	// 발목절단
+[/skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성1 [사령술사 각성]
+// ==================================================
+[awakening name] <0::growtype_name_151> <0::growtype_name_152>
+
+[awakening 1]
+[HP MAX]  37.5
+[MP MAX]  32.5
+[physical attack]  3.2
+[physical defense]  2.0
+[magical attack]  3.8
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  4.0
+[awakening skill]
+58 1	// 학살자의 공포
+[/awakening skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성2 [미정]
+// ==================================================
+[awakening 2]
+[HP MAX]  37.5
+[MP MAX]  32.5
+[physical attack]  3.2
+[physical defense]  2.0
+[magical attack]  3.8
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  4.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.665 1.0 1.0 0.6	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[growtype 4]  // 쿠노이치
+[HP MAX]  35.0
+[MP MAX]  35.0
+[physical attack]  3.0
+[physical defense]  2.0
+[magical attack]  4.0
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  5.0
+[hit recovery]  1.0
+[skill] 
+63 1	// 쿠노이치의 천 마스터리
+3 1	// 샤이닝컷
+23 1	// 커스 스피어
+5 1 	// 염화참
+26 1	// 발목절단
+[/skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성1 [쿠노이치 각성]
+// ==================================================
+[awakening name] <0::growtype_name_156> <0::growtype_name_157>
+
+[awakening 1]
+[HP MAX]  35.0
+[MP MAX]  35.0
+[physical attack]  3.0
+[physical defense]  2.0
+[magical attack]  4.0
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  5.0
+[hit recovery]  1.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성2 [미정]
+// ==================================================
+[awakening 2]
+[HP MAX]  35.0
+[MP MAX]  35.0
+[physical attack]  3.0
+[physical defense]  2.0
+[magical attack]  4.0
+[magical defense]  3.0
+[inventory limit]  270.0
+[MP regen speed]  5.0
+[hit recovery]  1.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[growtype 5]  // 섀도우 댄서
+[HP MAX]  45.0
+[MP MAX]  25.0
+[physical attack]  4.0
+[physical defense]  3.0
+[magical attack]  3.0
+[magical defense]  2.0
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[skill] 
+64 1	// 섀도우 댄서의 가죽 마스터리
+3 1	// 샤이닝컷
+23 1	// 커스 스피어
+5 1 	// 염화참
+26 1	// 발목절단
+[/skill]
+[module damage rate] 0.9 1.0 1.0 0.9	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성1 [섀도우 댄서 각성]
+// ==================================================
+[awakening name] <0::growtype_name_161> <0::growtype_name_162>
+
+[awakening 1]
+[HP MAX]  45.0
+[MP MAX]  25.0
+[physical attack]  4.0
+[physical defense]  3.0
+[magical attack]  3.0
+[magical defense]  2.0
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.9 1.0 1.0 0.9	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype2] - 각성2 [미정]
+// ==================================================
+[awakening 2]
+[HP MAX]  45.0
+[MP MAX]  25.0
+[physical attack]  4.0
+[physical defense]  3.0
+[magical attack]  3.0
+[magical defense]  2.0
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  2.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 0.9 1.0 1.0 0.9	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[growtype 6]  // 제5전직
+[HP MAX]  47.5
+[MP MAX]  22.5
+[physical attack]  3.5
+[physical defense]  2.5
+[magical attack]  3.5
+[magical defense]  2.5
+[inventory limit]  270.0
+[MP regen speed]  3.5
+[hit recovery]  2.0
+[skill] 
+[/skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype5] - 각성1 [미정]
+// ==================================================
+[awakening name] <0::growtype_name_161> <0::growtype_name_162>
+[awakening 1]
+[HP MAX]  55.0
+[MP MAX]  15.0
+[physical attack]  3.5
+[physical defense]  4.5
+[magical attack]  2.0
+[magical defense]  2.0
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  3.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+// ==================================================
+// [growtype5] - 각성2 [미정]
+// ==================================================
+[awakening 2]
+[HP MAX]  55.0
+[MP MAX]  15.0
+[physical attack]  3.5
+[physical defense]  4.5
+[magical attack]  2.0
+[magical defense]  2.0
+[inventory limit]  270.0
+[MP regen speed]  3.0
+[hit recovery]  3.0
+[awakening skill]
+[/awakening skill]
+[module damage rate] 1.0 1.0 1.0 1.0	//결투장, 전쟁지역, 사망의 탑, 싸우자
+
+[waiting motion]  `Animation/Stay.ani`
+[move motion]  `Animation/Move.ani`
+[sit motion]  `Animation/Sit.ani`
+[damage motion 1]  `Animation/Damage1.ani`
+[damage motion 2]  `Animation/Damage2.ani`
+[down motion]  `Animation/Down.ani`
+[overturn motion]  `Animation/Overturn.ani`
+[jump motion]  `Animation/Jump.ani`
+[jumpattack motion]  `Animation/JumpAttack.ani`
+[rest motion]  `Animation/Rest.ani`
+[throw motion 1-1]  `Animation/Throw1.ani`
+[throw motion 1-2]  `Animation/Throw2.ani`
+[throw motion 2-1]  `Animation/OneHandThrow1.ani`
+[throw motion 2-2]  `Animation/OneHandThrow2.ani`
+[throw motion 3-1]  `Animation/ThrowDown1.ani`
+[throw motion 3-2]  `Animation/ThrowDown2.ani`
+[dash motion]  `Animation/Dash.ani`
+[dashattack motion]  `Animation/DashAttack.ani`
+[getitem motion]  `Animation/GetItem.ani`
+[buff motion]  `Animation/Summon2.ani`
+[simple rest motion]  `Animation/SIMPLE_Rest.ani`
+[simple move motion]  `Animation/SIMPLE_Move.ani`
+[back motion]	`Animation/Attack4.ani`
+
+[attack motion] 
+`Animation/Attack1.ani`
+`Animation/Attack2.ani`
+`Animation/Attack3.ani`
+`Animation/Attack4.ani`
+[/attack motion]
+
+[ghost motion]
+`Animation/Ghost.ani`
+`Animation/Ghost_Dodge.ani`
+[/ghost motion]
+
+[etc motion]
+`Animation/UpperCut.ani`
+`Animation/UpperCutReady.ani`
+`Animation/DashSwingCut.ani`
+`Animation/FlashCut.ani`
+`Animation/FlyingKickTry.ani`
+`Animation/FlyingKickLoop1.ani`
+`Animation/FlyingKickLoop2.ani`
+`Animation/FlyingKickFinish.ani`
+`Animation/BackJump.ani`
+`Animation/FlameCut.ani`
+`Animation/FlyingSquirrelTry.ani`
+`Animation/FlyingSquirrelHit.ani`
+`Animation/CutAndGrabBackHit.ani`
+`Animation/CutAndGrabBackMove.ani`
+`Animation/CutNeckTry.ani`
+`Animation/CutNeckMove.ani`
+`Animation/CutNeckPoke1.ani`
+`Animation/CutNeckPoke2.ani`
+`Animation/CutNeckCut.ani`
+`Animation/FlyingSquirrelTryLand.ani`
+`Animation/CutNeckMoveIllusion.ani`
+`Animation/UpperCutLB.ani`
+`Animation/SlantCut.ani`
+`Animation/SlantCutLBKick.ani`
+`Animation/SlantCutLBSwing.ani`
+`Animation/SkillDash.ani`
+`Animation/RorentoCut1.ani`
+`Animation/RorentoCut2.ani`
+`Animation/RorentoCut3.ani`
+`Animation/FlashCutUp.ani`
+`Animation/FlashCutDown.ani`
+`Animation/SideStep.ani`
+`Animation/InazmaKickTry.ani`
+`Animation/InazmaKickKick.ani`
+`Animation/InazmaKickGrab.ani`
+`Animation/InazmaKickMove.ani`
+`Animation/InazmaKickSlash1.ani`
+`Animation/InazmaKickSlash2.ani`
+`Animation/InazmaKickLand.ani`
+`Animation/InazmaKickBack.ani`
+`Animation/ExcelStrikeStart.ani`
+`Animation/DarkSoul.ani`		// 41번째이므로 여기서부터 재식님꺼
+`Animation/Shuriken.ani`		// 수리검
+`Animation/ShurikenJump.ani`		// 수리검 - 점프
+`Animation/SkinTakeOff.ani`		// 허물벗기
+`Animation/AnkleCut.ani`		// 발목절단.
+`Animation/DoublePierce1.ani`		// 더블 피어스 - 찌르기
+`Animation/DoublePierce2.ani`		// 더블 피어스 - 발차기1
+`Animation/DoublePierce3.ani`		// 더블 피어스 - 발차기2
+`Animation/CurseSpear1.ani`		// 커스 스피어 - 1
+`Animation/CurseSpear2.ani`		// 커스 스피어 - 2
+`Animation/HurricaneStart.ani`		// 허리케인 - 시작
+`Animation/HurricaneLoop.ani`		// 허리케인 - 루프
+`Animation/HurricaneEnd.ani`		// 허리케인 - 끝
+`Animation/VerticalSpiralSit.ani`	// 버티컬 스파이럴 - 스핀공격
+`Animation/VerticalSpiralSpin.ani`	// 버티컬 스파이럴 - 스핀공격
+`Animation/VerticalSpiralCrash1.ani`	// 버티컬 스파이럴 - 내려찍기1
+`Animation/VerticalSpiralCrash2.ani`	// 버티컬 스파이럴 - 내려찍기2
+`Animation/SonicAssaultTry.ani`		// 용호난무 - TRY
+`Animation/SonicAssaultRapid1.ani`	// 용호난무 - 1
+`Animation/SonicAssaultRapid2.ani`	// 용호난무 - 2
+`Animation/SonicAssaultRapid3.ani`	// 용호난무 - 3
+`Animation/SonicAssaultRapid4.ani`	// 용호난무 - 4
+`Animation/SonicAssaultRapid5.ani`	// 용호난무 - 5
+`Animation/SonicAssaultRapid6.ani`	// 용호난무 - 6
+`Animation/SonicAssaultLastRapid.ani`	// 용호난무 - 마지막 난무
+`Animation/SonicAssaultFinish.ani`	// 용호난무 - FINISH
+`Animation/SonicAssaultIllusion.ani`	// 용호난무 - 이동공격시 가짜 에니메이션 그리기
+`Animation/DarkLureApply.ani`		// 야행혼
+`Animation/DarkNail.ani`		// 어둠의 손톱
+`Animation/DarkSoulChargeCast.ani`	// 다크소울 모아쏘기 - 모으기
+`Animation/DarkSoulChargeLaunch.ani`	// 다크소울 모아쏘기 - 쏘기
+`Animation/ballacrecast.ani`		// 발라크르 캐스팅
+`Animation/ballacre_pierce.ani`		// 발라크르 - 찌르기
+`Animation/ballacre_swingRL.ani`	// 발라크르 - 휘두르기 RL
+`Animation/ballacre_swingLR.ani`	// 발라크르 - 휘두르기 LR
+`Animation/ballacre_swing_down.ani`	// 발라크르 - 내려찍기
+`Animation/ballacre_swing_hand.ani`	// 발라크르 - 가볍게 휘두르기 
+`Animation/ballacre_hand_pierce.ani`	// 발라크르 - 손가락 길게 늘어나는 모션
+`Animation/ballacre_dash_upper.ani`	// 발라크르 - 대쉬공격
+`Animation/ballacre_hand_appear.ani`	// 발라크르 - 발라크르의 야망 시전
+`Animation/ExcelStrikeDash.ani`
+`Animation/ExcelStrikeHit1.ani`
+`Animation/ExcelStrikeHit2.ani`
+`Animation/ExcelStrikeHit3.ani`
+`Animation/ExcelStrikeHitLB.ani`
+`Animation/ExcelStrikeHitNoDownOnly.ani`
+`Animation/ExcelStrikeEnd.ani`
+`Animation/BlameOfDead.ani`
+`Animation/DarkRitual.ani`
+`Animation/SummonNicolas.ani`
+`Animation/SilverStreamStart.ani`
+`Animation/SilverStreamAttack1.ani`
+`Animation/SilverStreamAttack2.ani`
+`Animation/SilverStreamAttack3.ani`
+`Animation/SilverStreamAttack4.ani`
+`Animation/SilverStreamFinishSlash.ani`
+`Animation/SilverStreamFinishJump.ani`
+`Animation/ballacre_hand_grab.ani`		// 발라크르 - 발라크르의 야망 주먹쥐기
+`Animation/ballacre_guillotine_start.ani`	// 발라크르 - 기요틴 첫타
+`Animation/ballacre_guillotine_charge.ani`	// 발라크르 - 기요틴 충정
+`Animation/ballacre_guillotine_finish.ani`	// 발라크르 - 기요틴 막타
+`Animation/ballacre_phantom_strom.ani`		// 발라크르 - 각성기 [팬텀스트롬]
+``
+`Animation/DarkSoulNonChargeLaunch.ani`		// 다크소울 모아쏘기에서 모으지 않음
+`Animation/SilverStreamNormalAttack1.ani`	// 실버스트림용 평타 애니
+`Animation/SilverStreamNormalAttack2.ani`	// 실버스트림용 평타 애니
+`Animation/SilverStreamNormalAttack3.ani`	// 실버스트림용 평타 애니
+`Animation/SilverStreamNormalAttack4.ani`	// 실버스트림용 평타 애니
+`Animation/SilverStreamNormalJumpAttack.ani`	// 실버스트림용 평타 애니
+`Animation/SilverStreamNormalDashAttack.ani`	// 실버스트림용 평타 애니
+`Animation/BlameOfDeadEx.ani`			// 강화 망자의 원한
+`Animation/VerticalSpiralExTry.ani`		// 강화 버티컬 스파이럴 - 준비
+`Animation/VerticalSpiralExJump.ani`		// 강화 버티컬 스파이럴 - 점프
+`Animation/VerticalSpiralExSpin.ani`		// 강화 버티컬 스파이럴 - 스핀공격
+`Animation/VerticalSpiralExFinishStay.ani`	// 강화 버티컬 스파이럴 - 마지막 대기시간
+`Animation/ChainSawEx1.ani`
+`Animation/ChainSawEx2.ani`
+`Animation/ChainSawEx3.ani`
+`Animation/ChainSawEx4.ani`
+[/etc motion]
+
+[jumpattack info]  `AttackInfo/JumpAttack.atk`
+[dashattack info]  `AttackInfo/DashAttack.atk`
+[attack info] 
+`AttackInfo/Attack1.atk`
+`AttackInfo/Attack2.atk`
+`AttackInfo/Attack3.atk`
+`AttackInfo/Attack4.atk`
+[/attack info]
+
+[etc attack info]
+`AttackInfo/UpperCut.atk`
+`AttackInfo/DashSwingCut.atk`
+`AttackInfo/FlashCut.atk`
+`AttackInfo/FlyingKickTry.atk`
+`AttackInfo/FlyingKickLoop.atk`
+`AttackInfo/FlyingKickFinish.atk`
+`AttackInfo/FlameCut.atk`
+`AttackInfo/FlyingSquirrelTry.atk`
+`AttackInfo/CutAndGrabBackHit.atk`
+`AttackInfo/CutNeckTry.atk`
+`AttackInfo/CutNeckPoke.atk`
+`AttackInfo/CutNeckCut.atk`
+`AttackInfo/UpperCutLB.atk`
+`AttackInfo/SlantCut.atk`
+`AttackInfo/SlantCutLBKick.atk`
+`AttackInfo/SlantCutLBSwing.atk`
+`AttackInfo/RorentoCut12.atk`
+`AttackInfo/RorentoCut3.atk`
+`AttackInfo/InazmaKickTry.atk`
+`AttackInfo/InazmaKickHit.atk`
+`AttackInfo/InazmaKickKick.atk`
+`AttackInfo/ExcelStrikeStart.atk`
+`AttackInfo/ExcelStrikeDash.atk`
+`AttackInfo/ExcelStrikeHit.atk`
+`AttackInfo/ExcelStrikeHitNoDownOnly.atk`
+`AttackInfo/SilverStreamAttack1234.atk`
+`AttackInfo/SilverStreamFinish.atk`
+`AttackInfo/AnkleCut.atk`		// 41번째이므로 여기서부터 재식님꺼 [발목절단]
+`AttackInfo/DoublePierce1.atk`		// 더블피어스 - 찌르기
+`AttackInfo/DoublePierce2.atk`		// 더블피어스 - 발차기1
+`AttackInfo/DoublePierce3.atk`		// 더블피어스 - 발차기2
+`AttackInfo/Hurricane.atk`		// 허리케인
+`AttackInfo/HurricaneLB.atk`		// 허리케인 연계폭발
+`AttackInfo/VerticalSpiralSpinUp.atk`	// 버티컬 스파이럴 - 스핀공격 올라가기
+`AttackInfo/VerticalSpiralSpinDown.atk`	// 버티컬 스파이럴 - 스핀공격 내려오기
+`AttackInfo/VerticalSpiralCrash.atk`	// 버티컬 스파이럴 - 내려찍기
+`AttackInfo/SonicAssaultTry.atk`	// 용호난무 - Try
+`AttackInfo/SonicAssault1.atk`		// 용호난무 - 1
+`AttackInfo/SonicAssault2.atk`		// 용호난무 - 2
+`AttackInfo/SonicAssaultFinish.atk`	// 용호난무 - Finish
+`AttackInfo/PhantomStromStart.atk`	// 팬텀스트롬 - Start
+`AttackInfo/PhantomStromFinish.atk`	// 팬텀스트롬 - Finish
+`AttackInfo/VerticalSpiralExSpin.atk`	// 강화 버티컬 스파이럴 - 회전공격
+`AttackInfo/ChainSawExFinish.atk`	// 강화 체인소 피니쉬
+[/etc attack info]
+
+[weapon wav]	// 단검
+`R_DAGGER`
+`R_DAGGER_HIT`
+[/weapon wav]
+[weapon wav] 	// 쌍검
+`R_TWINSWD`
+`R_TWINSWD_HIT`
+[/weapon wav]
+[weapon wav] 	// 바즈라
+`R_STICKA`
+`R_STICKA_HIT`
+[/weapon wav]
+[weapon wav] 	// 완드
+`R_WAND`
+`R_WAND_HIT`
+[/weapon wav]
+[weapon wav] 	// UNKNOWN
+``
+``
+[/weapon wav]
+[weapon wav] 	// 차크람
+`R_BEAMSWDA`
+`R_BEAMSWDA_HIT`
+[/weapon wav]
+// 주의! [weapon hit info]와 [weapon skill info]는 항상 [weapon wav] 태그보다 뒤에 와야 한다.
+[weapon hit info]
+`[cut]` `[blood]` 60 0.88 0.0 -0.1		// 단검
+`[cut]` `[blood]` 110 1.25 0.2 -0.2		// 쌍검
+`[cut]` `[blood]` 80 1.0 -0.1 0.1		// 바즈라
+`[blow]` `[no blood]` 100 1.3 -0.05 0.15	// 완드
+`[cut]` `[blood]` 100 1.00 0.0 0.0 		// UNKNOWN
+`[cut]` `[blood]` 90 1.12 0.05 -0.15 		// 차크람
+[/weapon hit info]
+[weapon skill info]	// 물리 MP, 물리 쿨타임, 마법 MP, 마법 쿨타임 비율
+1.0 0.9 0.9 0.95	// 단검
+1.2 1.1 0.8 0.9		// 쌍검
+0.9 1.0 1.1 1.05	// 바즈라
+0.95 1.0 1.15 1.1	// 완드
+1.0 1.0 1.0 1.0		// UNKNOWN
+1.05 1.0 0.85 0.9	// 차크람
+[/weapon skill info]
+[upgrade weapon attack power rate]	// 물리 공격력, 마법 공격력. 강화로 인한 공격력 증가
+0.85 0.9 	// 단검
+1.02 0.8 	// 쌍검
+0.77 1.1 	// 바즈라
+0.81 1.15 	// 완드
+1.0 1.0 	// UNKNOWN
+0.89 0.85 	// 차크람
+[/upgrade weapon attack power rate]
+
+[body image path] `Character/thief/Equipment/Avatar/skin/th_body%04d.img`
+
+[weapon durability decrease rate] 0.8 0.7 1.05 1.0 1.0 1.0	// 도적, 로그, 사령술사, 쿠노이치, 섀도우댄서, 5전직

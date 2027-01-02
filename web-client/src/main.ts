@@ -44,6 +44,101 @@ import { ResourceManager, type GpuSpriteFrame } from './resourceManager'
 import './style.css'
 import { WebGLTextAtlas } from './textAtlas'
 import { INPUT, type DnfCoreWasm } from './types'
+import {
+  DEFAULT_PHYSICS_PROFILE,
+  computeMoveVelocity,
+  getMoveSpeedRate,
+  loadPhysicsProfileDetailed,
+  moveAttrScale,
+  resolvePhysicsVersion,
+  resolveTownDashing,
+  type PhysicsProfile,
+} from './data/physicsProfile'
+import { probePvfStructureFromManifest } from './data/pvfStructureProbe'
+import { findBuiltinProfile } from './data-pvf/profiles.ts'
+import {
+  consumableValuesFromPvf,
+  describeStackableGates,
+  resolveStackableAck,
+  resolveStackableWriteback,
+  type ConsumableEffectValues,
+} from './data/consumableEffect'
+import type { VersionProfile } from './data-pvf/types.ts'
+import * as protocolUi from './protocol-ui'
+import type { ProtocolPanelId } from './protocol-ui'
+import { setPlayResultRankConfig, parseA12RankConfig } from './protocol/rankConfig'
+import { PROTOCOL_FAIL_TOAST_TICKS, protocolFeedback } from './protocol/errorText'
+import {
+  buyItemText,
+  compoundText,
+  dungeonEnterText,
+  sellItemText,
+  setHintRuntime,
+  useCoinText,
+  useStackableTextForWire,
+} from './protocol/errorText'
+import { cleanPvfHintText } from './data-pvf/pvfString.ts'
+import { hintTextOverridesForProfile } from './hints/hintTexts.ts'
+import {
+  TOWN_GUIDE_CLOSE_BUTTON_ID,
+  TOWN_GUIDE_BAR_LAYOUT,
+  TOWN_GUIDE_TEXT_INDEX,
+  TOWN_GUIDE_TEXT_KEY,
+  TOWN_GUIDE_TEXT_TABLE,
+  createTownGuideBarState,
+  dismissTownGuideBar,
+  parseTutorialInfoTexts,
+  parseTutorialTips,
+  setTownGuideText,
+  townGuideBarVisible,
+} from './hints/guideBar.ts'
+// t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 25 条图文提示（最小弹窗：首进城第 1 条、下一条/关闭）
+import {
+  TUTORIAL_TIP_CLOSE_BUTTON_ID,
+  TUTORIAL_TIP_LAYOUT,
+  TUTORIAL_TIP_NEXT_BUTTON_ID,
+  autoShowTutorialTip,
+  buildTutorialTipViews,
+  closeTutorialTip,
+  createTutorialTipState,
+  nextTutorialTip,
+  orderTutorialTipViews,
+  tutorialTipStrKeys,
+  type TutorialTipState,
+  type TutorialTipView,
+} from './hints/tutorialTips.ts'
+// t112（t109 HINT-SYS-02/03/04、HINT-NPC-06/07、HINT-TIP-01/05）：聊天分类/喇叭/私聊、NPC 菜单标题与文案、Town Map 多行 tooltip
+import { classifyChatMessage, describeWhisper, formatChatLine, formatMegaphoneLine, resolveChatSender } from './hints/chatHint.ts'
+import { NPC_MENU_LABELS, NPC_PASSPAD_UNOPENED_TOAST, npcMenuTitle, orderNpcMenuItems } from './hints/npcMenu.ts'
+import { renderWorldTooltip } from './hints/worldTooltip.ts'
+// t116（t109 HINT-TOAST-01）：showToast 队列化（FIFO，按 durationTicks 计时，多条依次显示，不再后写覆盖前写）
+import {
+  createToastQueue,
+  enqueueToast,
+  tickToastQueue,
+  toastCurrentText,
+  toastCurrentTicks,
+} from './hints/toastQueue.ts'
+// t116（t109 HINT-NPC-03/04）：任务态 NPC 对话脚本 + 长文本分页（PVF solveMsg/conditionMsg/任务名；不硬截断）
+import {
+  NPC_DIALOG_LINES_PER_PAGE,
+  NPC_DIALOG_TEXT_WIDTH,
+  advanceDialogCursor,
+  buildNpcDialogScript,
+  dialogCursorCounter,
+  dialogCursorHint,
+  initialDialogCursor,
+  paginateDialogLines,
+  type DialogCursor,
+  type NpcDialogQuestInfo,
+  type NpcDialogScript,
+} from './hints/npcDialog.ts'
+// t121（t109 HINT-QUEST-04）：NPC 任务气泡（进行中/可交付任务的 conditionMsg；靠近 NPC 时显示；PC 触发时机/位置未实测 → 最小近似）
+import { NPC_QUEST_BUBBLE_RANGE, buildNpcQuestBubble } from './hints/questHud.ts'
+// t121（t109 HINT-SYS-01）：系统栏文本表（启动公告保留；调试句「PVF 引擎就绪/OPFS 命中」改为 console.info，不再进玩家系统栏）
+import { STARTUP_SYSTEM_MESSAGES, goToMapSystemText, pvfReadyDiagText, unreadMailSystemText } from './hints/systemMessages.ts'
+// t121（t109 HINT-ERR-06/07 可选）：main 其余「（错误码 N）」直出 → kind/code 文案表（已知码可读中文无后缀；未知码保留错误码；profile overrides 可覆盖）
+import { genericErrorText, setGenericErrorOverrides } from './hints/genericErrors.ts'
 
 type ScreenState = 'boot' | 'login' | 'channel' | 'charselect' | 'create' | 'town' | 'dungeon_select' | 'dungeon'
 
@@ -96,6 +191,8 @@ type ActiveHoverTooltip =
   | { kind: 'pill'; x: number; y: number; text: string }
   | { kind: 'skill'; x: number; y: number; skillId: number; level: number }
   | { kind: 'item'; x: number; y: number; inst: TooltipItemInstance }
+  // t112（t109 HINT-TIP-01/05）：Town Map 区域悬停多行 tooltip（黑底白字；lines = 等级行 + 地区名 + 副本名）
+  | { kind: 'world'; x: number; y: number; lines: string[] }
 
 interface SkillSlotRect {
   owner: 'hud' | 'skill'
@@ -196,6 +293,15 @@ const UI_IMGS = {
   npcDialog: 'interface/npc_dialog_ui.img',
 } as const
 
+/**
+ * t99（PVF 依据 docs/reverse/pickup-portal-hint-assets.md §4.4/§4.5#1，t96）：城镇传送门自绘辅助标记开关。
+ * PC 无「8px 脉冲条 + 浮动 → 目标名」UI——全 PVF 无 [portal] 标签；门的外观是地图 [animation] 的门柱/光效动画
+ * （GatePillar.ani [close]、GatePillarLight.ani、GateLight1.ani [normal]、GateBack.ani/GateOutLight.ani [closeback]、Gate03/04.ani 等，
+ * 由 map.anims 的 [closeback]/[bottom]/[close] 层正常绘制）。默认 false：不绘制脉冲条、不显示目标名
+ * （getPortalTargetLabel 不在默认路径调用）；仅调试对照时可置 true。
+ */
+const TOWN_PORTAL_DEBUG_MARKERS = false
+
 async function loadGoWasm(): Promise<DnfCoreWasm> {
   if (window.DnfCore) return window.DnfCore
   await new Promise<void>((resolve, reject) => {
@@ -242,14 +348,45 @@ class DnfWebApp {
   private tooltipEngine!: PvfTooltipEngine
   private audio!: GameAudio
   private input!: InputSampler
+  /** t137：用户在设置面板主动静音（=true）；与「尚未 unlock」区分，避免任意手势把静音重新打开。 */
+  private audioMutedByUser = false
+  /** t137：地图 [sound] 无 MUSIC 标签的告警去重。 */
+  private bgmSkippedWarned = new Set<string>()
   private core!: DnfCoreWasm
   private client!: A12Client
+  /** 线 A 版本化物理/受击 profile（城镇与副本共用同一份；默认 ch12 基线，可由版本档案覆盖）。 */
+  private physicsProfile: PhysicsProfile = DEFAULT_PHYSICS_PROFILE
+
+  /** 供 t20/t24 按版本档案注入引擎物理 profile（ch5 必须使用自带档案，不得沿用 A12 常量）。 */
+  public setPhysicsProfile(profile: PhysicsProfile): void {
+    this.physicsProfile = profile
+    this.dungeon?.setPhysicsProfile(profile)
+  }
   private panels!: PvfPanelsManager
   private dungeon!: PvfDungeonEngine
 
   private screen: ScreenState = 'boot'
   private elapsedMs = 0
   private logicFrame = 0
+  /** 协议 UI 面板是否打开（t22 挂载：打开时屏蔽游戏快捷键/焦点）。 */
+  private protocolUiOpen = false
+  /** 线 B VersionProfile（combat/monster 数据化；由版本识别 profileId 注入 dungeon）。 */
+  private versionProfile: VersionProfile | null = null
+  /** t62：消耗品回退告警去重（键=告警文案；每条只告警一次，避免每 tick 刷屏）。 */
+  private stackableWarned = new Set<string>()
+
+  /**
+   * t62（E-13）：按 itemId 取 PVF stackable 消耗品恢复数值（t61 数据侧接口 catalog.peekStackable）。
+   *  - 返回 null（数据未就绪/无该 itemId）→ resolveStackableAck 走显式回退 35% + 告警；
+   *  - 返回 {}（就绪但无 hp/mp recovery 字段，buff/功能类）→ 按 PVF 数值应用（0 恢复），不回退 35%；
+   *  - 返回 { hpFlat/hpRatePermille/mpFlat/mpRatePermille } → 按 PVF 数值恢复。
+   * peekStackable 未就绪时会自行触发异步 loadStackable；发送点也会预热，使 ack 到达时通常已就绪。
+   */
+  private resolveConsumableValues(itemId: number): ConsumableEffectValues | null {
+    const stk = this.catalog.peekStackable(itemId)
+    if (!stk) return null
+    return consumableValuesFromPvf(stk)
+  }
 
   // Session & Account
   private bridgePort = 7001
@@ -269,6 +406,13 @@ class DnfWebApp {
   private createNameModalOpen = false
   private statusToast = ''
   private statusToastTimer = 0
+  /** t116：toast 队列（FIFO；statusToast/statusToastTimer 为当前显示项的镜像，供既有渲染使用）。 */
+  private toastQueue = createToastQueue()
+  /** t110（t97 §6）：城镇底部引导条状态（文本来自 PVF `tutorial_text_6`；X 关闭后本会话不再显示）。 */
+  private guideBar = createTownGuideBarState()
+  /** t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 25 条图文提示（title/content 已解析为真实中文）+ 最小显示状态。 */
+  private tutorialTips: TutorialTipView[] = []
+  private tutorialTipState: TutorialTipState = createTutorialTipState()
 
   // Active Player & Town State
   private selfActorId = 0
@@ -284,7 +428,13 @@ class DnfWebApp {
   private selfX = 474
   private selfY = 234
   private selfFacingLeft = false
-  private selfMoveSpeed = 100
+  // 角色移速属性原值（千分比）：0 = 尚未收到 0:2 属性包 → 不启用属性倍率（moveAttrScale 对 <=0 返回 1.0）。
+  // 旧初值 100 会被 /85 放大成 1.176；PC 语义是 attr*0.001（850 → 0.85），由版本 profile 的 speedRateScale 决定。
+  private selfMoveSpeed = 0
+  /** 角色 [attack speed] 原值（千分比，1000=100%；0=未收到属性包 → boot 回退 1000 并告警）。t49 */
+  private selfAttackSpeed = 0
+  /** 角色 [cast speed] 原值（千分比；t49 读条/施放缩放）。 */
+  private selfCastSpeed = 0
   private lastNetSyncFrame = 0
   private wasMovingLastTick = false
 
@@ -371,7 +521,17 @@ class DnfWebApp {
   // NPC Popup & Dialog & Debug Teleport Overlay (unbound from N key; N opens authentic Town Map!)
   private hoveredNpc: MapNpcPlacement | null = null
   private popupNpc: { placement: MapNpcPlacement; sx: number; sy: number } | null = null
-  private dialogNpc: { def: NpcDef; dialogIdx: number; customText?: string } | null = null
+  /**
+   * t116（t109 HINT-NPC-03/04）：NPC 对话状态——`script` 为任务态脚本（标题/PVF 文本/来源），`cursor` 为分页光标
+   * （`dialogIdx` 仍镜像当前条目索引，兼容既有语义）。
+   */
+  private dialogNpc: {
+    def: NpcDef
+    dialogIdx: number
+    customText?: string
+    script?: NpcDialogScript
+    cursor?: DialogCursor
+  } | null = null
   private debugTeleportOpen = false
   private townMapSelectedVillage = 1
 
@@ -394,6 +554,77 @@ class DnfWebApp {
     this.bindDomControls()
 
     try {
+      // 线 A（t46/R2-A1/A9）：版本身份 = 内容指纹（/api/update/manifest 的 files[]：Script.pvf sha256/size +
+      // DNF.exe/DNF_test.exe sha256），复用 data-pvf 的 fingerprintFromManifest + resolveVersionProfile 规则；
+      // manifestVersion 只作诊断/缓存键（随目录文件变化，不是版本身份）。
+      // 获取失败（网络/HTTP）≠ 未识别版本：前者提示网络错误可重试，后者才 rejected 遮罩。
+      let cfg: { bridgePort?: number; manifestVersion?: string; exe?: string } = {}
+      try {
+        const cfgResp = await fetch('/api/launcher/config')
+        if (cfgResp.ok) cfg = await cfgResp.json()
+      } catch {
+        // 登录配置只提供 bridgePort；取不到不阻断版本识别（指纹来自 update/manifest）。
+      }
+      if (cfg.bridgePort) this.bridgePort = Number(cfg.bridgePort)
+      this.setBootProgress(2, '正在获取客户端更新清单并识别版本（内容指纹）…')
+      let manifest: { version?: string; files?: Array<{ path: string; size?: number; sha256?: string }> } | null = null
+      try {
+        const mfResp = await fetch('/api/update/manifest', { cache: 'no-cache' })
+        if (!mfResp.ok) throw new Error(`HTTP ${mfResp.status}`)
+        manifest = await mfResp.json()
+      } catch (err) {
+        this.showVersionFetchError(
+          `获取客户端更新清单失败（${err instanceof Error ? err.message : String(err)}）：网络错误/服务暂不可用，无法识别版本（非版本未识别）；请重试，或待 /api/update/manifest 恢复后重新获取指纹。`,
+        )
+        return
+      }
+      let vres = manifest ? resolvePhysicsVersion(manifest) : resolvePhysicsVersion({})
+      // 非 exact（PVF sha 漂移 / 无 PVF 精确指纹、仅有 exe 指纹如 ch5）：需真实 PVF 结构校验才能判 drifted/compatible。
+      // 指纹完全缺失（manifest 无 Script.pvf 且无 exe）→ 直接 rejected，不做结构探针。
+      const hasAnyFingerprint = !!vres.pvfSha256 || !!vres.exeSha256
+      if (vres.mode !== 'exact' && hasAnyFingerprint && manifest) {
+        this.setBootProgress(3, '正在读取 PVF 头/目录/规则文件做结构校验（drifted/compatible 判定）…')
+        const pr = await probePvfStructureFromManifest(manifest)
+        if (!pr.ok || !pr.materials) {
+          this.showVersionFetchError(
+            `读取 Script.pvf 结构失败（${pr.error ?? '未知错误'}）：网络错误/服务暂不可用（非版本未识别）；请重试。`,
+          )
+          return
+        }
+        vres = resolvePhysicsVersion(manifest, { structureMaterials: pr.materials })
+      }
+      for (const w of vres.warnings) console.warn(`[line-a] version: ${w}`)
+      if (vres.mode === 'rejected' || !vres.profileId) {
+        this.showVersionReject(
+          `未识别的客户端版本（matched=${vres.matched}，pvf=${vres.pvfSha256 ? vres.pvfSha256.slice(0, 12) + '…' : '无'}，exe=${vres.exeFile ?? '无'}/${vres.exeSha256 ? vres.exeSha256.slice(0, 12) + '…' : '无'}，manifestVersion=${vres.manifestVersion ?? '无'} 仅诊断）：已拒绝进入玩法（不套用 A12 常量）。`,
+        )
+        return
+      }
+      const profileId = vres.profileId
+      // 线 B（t20 接线）：combat/monster 数据化用的 VersionProfile（同一 profileId，校验由上面的线 A 版本识别负责）。
+      this.versionProfile = findBuiltinProfile(profileId)
+      const loadRes = loadPhysicsProfileDetailed(profileId)
+      if (!loadRes.profile || vres.mode === 'pvf-only') {
+        this.showVersionReject(
+          `版本 ${profileId} 命中但 mode=${vres.mode}（engine 未校准/pvf-only）：禁用依赖引擎常量的物理与玩法，等待该版本档案实测。`,
+        )
+        return
+      }
+      // matched=drifted/compatible 必须告警（resolvePhysicsVersion 的 warnings 已含；这里确保可见）。
+      if (vres.matched !== 'exact') console.warn(`[line-a] version matched=${vres.matched}（profileId=${profileId}）：使用该档案但已记录告警`)
+      this.setPhysicsProfile(loadRes.profile)
+      this.input.setKeyConfig({
+        ...this.physicsProfile.lineA.input.keys,
+        dashTapWindowFrames: this.physicsProfile.lineA.input.dashTapWindowFrames,
+      })
+      // 线 A（R1-A8）：启动时一次性输出版本 profile 的 warnings（去重，不刷屏）。
+      // t80/SA2-07：`[lineA:*]` 逐项 provisional/uncertain 告警改由 PvfDungeonEngine 构造器 warnLineAProvisional（warnOnce 去重）
+      // 输出（真实启动可见且只一次）；这里只输出非 lineA 的版本告警，避免与引擎告警重复。
+      for (const w of Array.from(new Set(loadRes.warnings))) {
+        if (w.includes('[lineA:')) continue
+        console.warn(`[line-a] profile ${profileId}: ${w}`)
+      }
+
       this.setBootProgress(4, '正在加载 WebAssembly 协议加解密与逻辑内核…')
       this.core = await loadGoWasm()
       this.client = new A12Client(this.core)
@@ -414,23 +645,45 @@ class DnfWebApp {
         this.tooltipEngine,
         this.audio,
         this.client,
+        this.physicsProfile,
       )
+      // t80/SA2-07：main.setPhysicsProfile(:510) 早于构造（彼时 this.dungeon 未创建 → no-op）；构造后统一再注入一次
+      // （构造器已输出 lineA 告警，此处 warnLineAProvisional 被 warnOnce 去重，不重复输出；满足「new 之后有 dungeon.setPhysicsProfile」巡检）。
+      this.dungeon.setPhysicsProfile(this.physicsProfile)
+      this.dungeon.setVersionProfile(this.versionProfile)
       this.bindProtocolCallbacks()
 
-      // Read server launcher config (/api/launcher/config)
-      try {
-        const cfgResp = await fetch('/api/launcher/config')
-        if (cfgResp.ok) {
-          const cfg = await cfgResp.json()
-          if (cfg.bridgePort) this.bridgePort = Number(cfg.bridgePort)
-        }
-      } catch {
-        // Keep default 7001
+      await this.res.init((pct, msg) => this.setBootProgress(pct, msg), { profileId })
+      // 线 B（t20）：消费 pvfWorker 的版本解析结果（与线 A 内容指纹识别独立；pvf-only/rejected 不得进入依赖引擎常量的玩法）。
+      const wv = this.res.version
+      if (wv && (wv.mode === 'rejected' || wv.mode === 'pvf-only' || !wv.engineConstantsAllowed)) {
+        this.showVersionReject(
+          `PVF 运行时版本解析为 ${wv.mode}（profileId=${wv.profileId ?? '无'}，matched=${wv.matched}）：pvf-only/rejected 不得进入依赖引擎常量的玩法。${wv.warnings.slice(0, 3).join('；')}`,
+        )
+        return
       }
-
-      await this.res.init((pct, msg) => this.setBootProgress(pct, msg))
+      if (wv) {
+        for (const w of wv.warnings) console.warn(`[data-pvf] version: ${w}`)
+      }
       this.setBootProgress(88, '正在解析 PVF 城镇、区域、职业与 NPC 目录…')
       await this.catalog.init()
+      // t110（t96 §5 / t97 §6 / t109）：接 PVF 提示文案资源——`etc/etc.chn.str`（string.lst 表 4）的
+      // `tutorial_text_6`（城镇底部引导条原文「请点击赛丽亚完成任务， 并接受奖励。」）与 `game_server_msg_133`
+      // （清洗出「物品栏空间不足！」）；失败/缺失时保留默认文案，不影响启动。提示覆盖来自版本配置 `HINT_TEXT_OVERRIDES`。
+      await this.loadHintTexts()
+      // 线 B（t26 RV-05）：1:49 评级映射表从 PVF `etc/ranksysteminfo.etc` 读取（缺失/解析失败时保持 A12 默认表）。
+      try {
+        const rankText = await this.res.readPvfText('etc/ranksysteminfo.etc', false)
+        if (rankText) {
+          const cfg = parseA12RankConfig(rankText)
+          setPlayResultRankConfig(cfg)
+          console.log(`[rankConfig] 已从 PVF etc/ranksysteminfo.etc 接线：grades=[${cfg.grades.join(',')}] averages=${Object.keys(cfg.averages).length} bonuses=${cfg.bonuses.length}`)
+        } else {
+          console.warn('[rankConfig] PVF 中未找到 etc/ranksysteminfo.etc，沿用默认 A12 段位表')
+        }
+      } catch (err) {
+        console.warn(`[rankConfig] 读取/解析 etc/ranksysteminfo.etc 失败，沿用默认 A12 段位表：${err instanceof Error ? err.message : String(err)}`)
+      }
 
       this.setBootProgress(94, '正在按需加载核心界面精灵图集 (NPK Range + OPFS)…')
       await Promise.all([
@@ -438,14 +691,10 @@ class DnfWebApp {
         this.panels.preloadNavSprites(),
       ])
 
-      this.pushSystemMsg('经验值加成')
-      this.pushSystemMsg('暂时关闭金币寄售系统。', 0.96, 0.32, 0.26)
-      this.pushSystemMsg(
-        `PVF 引擎就绪：${this.res.pvfEntryCount.toLocaleString()} 条目 (OPFS 命中 ${this.res.stats.cacheHits} 次)`,
-        0.55,
-        0.88,
-        0.62,
-      )
+      // t121（t109 HINT-SYS-01）：启动公告迁入 `hints/systemMessages.ts` 表（经验值加成 / 暂时关闭金币寄售系统 — 既有自造、PC 未实测，待证）；
+      //   「PVF 引擎就绪：…(OPFS 命中 … 次)」为调试句（PC 不存在）→ 不再进玩家系统栏，仅 console.info 诊断日志。
+      for (const m of STARTUP_SYSTEM_MESSAGES) this.pushSystemMsg(m.text, m.r, m.g, m.b)
+      console.info(`[t121] ${pvfReadyDiagText(this.res.pvfEntryCount, this.res.stats.cacheHits)}`)
 
       this.loadingOverlay.classList.add('hidden')
       this.enterLoginScreen()
@@ -455,21 +704,134 @@ class DnfWebApp {
     }
   }
 
+  /**
+   * t110（t96 §5 / t97 §6 / t109）：从 PVF 读取提示文本并注入：
+   *  - `etc/etc.chn.str`（表 4）`game_server_msg_133` 清洗出「物品栏空间不足！」→ errorText 的 1:46 背包满文案；
+   *  - `etc/tutorialinfo.etc` `[text] 6 <4::tutorial_text_6>` → `etc/etc.chn.str`（表 4）`tutorial_text_6`
+   *    → 城镇底部引导条（t97 实测「请点击赛丽亚完成任务， 并接受奖励。」）。
+   * 缺失/失败 → 保留默认文案、引导条不显示（不抛错）；文案覆盖表来自 `hints/hintTexts.ts` 的版本配置。
+   */
+  private async loadHintTexts(): Promise<void> {
+    try {
+      const bagRaw = await this.catalog.getPvfString(4, 'game_server_msg_133')
+      const bagFull = cleanPvfHintText(bagRaw, '物品栏空间不足')
+      // t116（t109 HINT-ERR-07）：错误码→文案表 profile 化——profile `lineA.hintErrors`（ch12.lineA.json）为主，
+      // hints/hintTexts.ts 的 TS 表为附加覆盖；两者都空 → 用 errorText 内置默认文案。
+      const profileHints = this.physicsProfile.lineA.hintErrors ?? null
+      const tsHints = hintTextOverridesForProfile(this.res.profileId)
+      const overrides = profileHints || tsHints ? { ...(profileHints ?? {}), ...(tsHints ?? {}) } : null
+      setHintRuntime({ pvfBagFull: bagFull || null, overrides })
+      // t121（t109 HINT-ERR-06）：同一份 overrides 注入通用 kind/code 文案表（学习技能/任务完成/强化/分解/邮件/创建角色）。
+      setGenericErrorOverrides(overrides)
+      if (!bagFull) console.warn('[t110] PVF etc/etc.chn.str#game_server_msg_133 未读到「物品栏空间不足」句，保留默认文案')
+    } catch (err) {
+      console.warn(`[t110] 读取 PVF 提示文案失败（保留默认文案）：${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      let text: string | null = null
+      try {
+        const infoTxt = await this.res.readPvfText('etc/tutorialinfo.etc', false)
+        if (infoTxt) {
+          const e6 = parseTutorialInfoTexts(infoTxt).find((e) => e.index === TOWN_GUIDE_TEXT_INDEX)
+          if (e6?.ref) text = await this.catalog.getPvfString(e6.ref.table, e6.ref.key)
+        }
+      } catch (err) {
+        console.warn(`[t110] 解析 etc/tutorialinfo.etc 失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+      if (!text) text = await this.catalog.getPvfString(TOWN_GUIDE_TEXT_TABLE, TOWN_GUIDE_TEXT_KEY)
+      this.guideBar = setTownGuideText(this.guideBar, cleanPvfHintText(text))
+      if (!this.guideBar.text) console.warn('[t110] PVF 未读到引导条文本（tutorial_text_6），城镇引导条不显示')
+    } catch (err) {
+      console.warn(`[t110] 读取城镇引导条文本失败（不显示）：${err instanceof Error ? err.message : String(err)}`)
+    }
+    // t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 25 条图文提示（title/content 经表 4 `.str` 解析为真实中文；
+    // 缺键保留原引用/图片路径）；显示时机 PC 未实测 → 最小闭环：首进城展示第 1 条、可下一条/关闭（见 hints/tutorialTips.ts）。
+    try {
+      const tipTxt = await this.res.readPvfText('etc/tutorialtip.etc', false)
+      if (tipTxt) {
+        const rawTips = parseTutorialTips(tipTxt)
+        const keys = tutorialTipStrKeys(rawTips)
+        const table = await this.catalog.getPvfStrings(4, keys)
+        // 展示顺序：priority（A<B<C）→ level → no（t109 HINT-GUIDE-02 建议规则，PC 未实测 → 待证；见 orderTutorialTipViews）。
+        this.tutorialTips = orderTutorialTipViews(
+          buildTutorialTipViews(rawTips, (ref) => {
+            const v = table.get(ref.key)
+            return v === null || v === undefined ? undefined : v
+          }),
+        )
+        if (this.tutorialTips.length > 0) {
+          const img = this.tutorialTips[0].image
+          if (img) {
+            try {
+              void this.res.loadImg(img).catch(() => undefined)
+            } catch {
+              /* 图片加载失败 → 仅文本（getFrame 返回 null 时不画图） */
+            }
+          }
+        }
+      } else {
+        console.warn('[t116] PVF 未找到 etc/tutorialtip.etc → 图文提示不显示')
+      }
+    } catch (err) {
+      console.warn(`[t116] 读取/解析 etc/tutorialtip.etc 失败（图文提示不显示）：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   private setBootProgress(pct: number, msg: string): void {
     this.loadBar.style.width = `${Math.max(2, Math.min(100, pct))}%`
     this.loadText.textContent = msg
     this.topStatus.textContent = msg
   }
 
+  /** 版本未识别 / pvf-only：停在加载遮罩显示拒绝原因，不进入登录与玩法（t41/R1-A6）。 */
+  private showVersionReject(msg: string): void {
+    this.setBootProgress(100, msg)
+    this.loadText.textContent = msg
+    this.loadingOverlay.classList.remove('hidden')
+    this.topStatus.textContent = '版本未校准：已拒绝进入玩法'
+    console.error(`[line-a] ${msg}`)
+  }
+
+  /**
+   * 获取失败（/api/update/manifest 或 PVF 结构读取的网络/HTTP 错误，R2-A9）：与「未识别版本 rejected」区分——
+   * 不写死拒绝结论，提示网络错误并给出重试按钮（重新加载页面重新获取指纹）。
+   */
+  private showVersionFetchError(msg: string): void {
+    this.setBootProgress(100, msg)
+    this.loadText.textContent = msg
+    this.loadingOverlay.classList.remove('hidden')
+    this.topStatus.textContent = '获取客户端清单失败：可重试'
+    console.error(`[line-a] ${msg}`)
+    if (!document.getElementById('version-retry-btn')) {
+      const btn = document.createElement('button')
+      btn.id = 'version-retry-btn'
+      btn.textContent = '重试（重新获取清单与指纹）'
+      btn.style.cssText = 'margin-top:10px;padding:6px 14px;cursor:pointer;border-radius:4px;border:1px solid #caa14a;background:#2a2318;color:#f2d58b;font-size:13px'
+      btn.addEventListener('click', () => window.location.reload())
+      this.loadText.parentElement?.appendChild(btn)
+    }
+  }
+
   private bindDomControls(): void {
     const unlockSound = async () => {
       await this.audio.unlock()
-      this.btnAudio.textContent = '音效：已开启'
+      // t137：只有成功解锁才显示「已开启」；unlock 内部已 try/catch 计数（失败保持 enabled=false，下次手势重试）
+      if (this.audio.enabled) {
+        this.audioMutedByUser = false
+        this.btnAudio.textContent = '音效：已开启'
+      } else {
+        this.btnAudio.textContent = '音效：已静音'
+      }
     }
     this.btnAudio.addEventListener('click', () => void unlockSound())
-    this.canvas.addEventListener('mousedown', () => {
-      if (!this.audio.enabled) void unlockSound()
-    }, { once: true })
+    // t137（AUD-BASE-01）：解锁不再只绑 btnAudio 与「canvas 第一次 mousedown」；
+    // 任意用户手势（pointerdown/keydown 捕获阶段——覆盖登录/注册 DOM 按钮、Enter 键、纯键盘玩家）都尝试 unlock；
+    // unlock 失败不置 enabled（可重试），由下一次手势再次触发；用户主动静音时不自动恢复。
+    const tryGestureUnlock = () => {
+      if (!this.audio.enabled && !this.audioMutedByUser) void unlockSound()
+    }
+    document.addEventListener('pointerdown', tryGestureUnlock, { capture: true, passive: true })
+    document.addEventListener('keydown', tryGestureUnlock, { capture: true })
 
     this.btnTownMap.addEventListener('click', () => {
       if (this.screen === 'town') {
@@ -576,8 +938,10 @@ class DnfWebApp {
   }
 
   private showToast(msg: string, durationTicks = 180): void {
-    this.statusToast = msg
-    this.statusToastTimer = durationTicks
+    // t116（HINT-TOAST-01）：入队（FIFO，按 durationTicks 计时；同文案去重/上限可配，见 hints/toastQueue.ts）。
+    this.toastQueue = enqueueToast(this.toastQueue, msg, durationTicks)
+    this.statusToast = toastCurrentText(this.toastQueue)
+    this.statusToastTimer = toastCurrentTicks(this.toastQueue)
   }
 
   private pushSystemMsg(text: string, r = 0.88, g = 0.78, b = 0.56): void {
@@ -586,6 +950,7 @@ class DnfWebApp {
   }
 
   private enterLoginScreen(): void {
+    this.unmountProtocolUi()
     this.screen = 'login'
     this.panels?.closeAllOverlays()
     if (this.panels) this.panels.disconnectModalOpen = false
@@ -597,7 +962,7 @@ class DnfWebApp {
     this.btnDebugTeleport.classList.add('hidden')
     this.btnCharSelect.classList.add('hidden')
     this.btnChSelect.classList.add('hidden')
-    void this.audio.playBgmTag('M_CHARACTERSELECTSTAGE_NEW')
+    void this.audio.playBgmTag('M_CHARACTER_SELECT_NEW')
     this.loginPass.focus()
   }
 
@@ -612,7 +977,7 @@ class DnfWebApp {
     this.btnDebugTeleport.classList.add('hidden')
     this.btnCharSelect.classList.add('hidden')
     this.btnChSelect.classList.add('hidden')
-    void this.audio.playBgmTag('M_CHARACTERSELECTSTAGE_NEW')
+    void this.audio.playBgmTag('M_CHARACTER_SELECT_NEW')
     await this.refreshChannelList()
   }
 
@@ -672,14 +1037,15 @@ class DnfWebApp {
         this.btnTownMap.classList.add('hidden')
         this.btnDebugTeleport.classList.add('hidden')
         this.closeCreateNameModal()
-        void this.audio.playBgmTag('M_CHARACTERSELECTSTAGE_NEW')
+        void this.audio.playBgmTag('M_CHARACTER_SELECT_NEW')
       },
       onCreateResult: (ok, code) => {
         if (ok) {
           this.closeCreateNameModal()
           this.showToast('角色创建成功！', 140)
         } else {
-          const msg = code === 18 ? '该角色名已存在，请换一个名字' : `创建失败（错误码 ${code}）`
+          // t121（t109 HINT-ERR-06 可选）：18 既有专门提示；其它码走通用 kind/code 表（未知码保底保留错误码）
+          const msg = code === 18 ? '该角色名已存在，请换一个名字' : genericErrorText('char-create', code) ?? `创建失败（错误码 ${code}）`
           this.showToast(msg, 180)
         }
       },
@@ -764,6 +1130,8 @@ class DnfWebApp {
         this.btnDebugTeleport.classList.remove('hidden')
         this.btnCharSelect.classList.remove('hidden')
         this.btnChSelect.classList.remove('hidden')
+        // t22 协议 UI：每次进入城镇重新挂载（init 幂等：先还原旧包装/复位 state 再包装回调）。
+        this.mountProtocolUi()
         void this.switchTownMapLocal(town.village, town.gateAreaId, town.gateX, town.gateY, false)
       },
       onActorLook: (look: ActorLook) => {
@@ -832,6 +1200,9 @@ class DnfWebApp {
         if (st.invLimit > 0) this.invLimitGrams = st.invLimit
         if (st.weight >= 0) this.invWeightGrams = st.weight
         if (st.moveSpeed > 20) this.selfMoveSpeed = st.moveSpeed
+        // t49：攻速/施放按千分比原值存（0/非法 → 不覆盖，保持未收到状态由 boot 回退 1000 并告警）
+        if (st.attackSpeed > 0) this.selfAttackSpeed = st.attackSpeed
+        if (st.castSpeed > 0) this.selfCastSpeed = st.castSpeed
         if (st.wornDetailed.length > 0) {
           this.syncWornEntries(st.wornDetailed, true)
           void this.catalog.getPaperdollRig(this.selfJob, this.selfWorn, true, this.selfGrowType).then((rig) => {
@@ -941,23 +1312,62 @@ class DnfWebApp {
         }
         this.applyLocalItemMove(res.srcWire, res.srcSlot, res.dstWire, res.dstSlot, res.count)
       },
-      onStackableUsed: (ok, slot) => {
+      onStackableUsed: (ok, slot, wire) => {
+        // t62（B-06，P0）：1:47 是成功权威——失败不应用/无需回滚（发送时未预加 HP/MP，dungeonEngine 已改为只发请求）；
+        // 成功才按 PVF stackable 数值恢复 HP/MP 并扣 1 个；PVF 数值未就绪/缺失 → 显式回退 35% + 告警（warnOnce）。
+        // 城镇路径（onRightClickBagSlot）同样只有成功 ack 才应用（服务端决定城镇是否可用/冷却），本地不再预加。
         if (!ok) {
-          this.showToast('该消耗品只能在地下城中使用或处于冷却中', 130)
+          // t116（t109 HINT-ERR-05）：按回调第三参 wire 分类（a12Client 丢弃了错误码 19、传出的是第三字节 wire 空间号；
+          // 1_47_USE_STACKABLE.js 失败恒 {0,19,wire} → wire=0 主背包常态=规则失败；其它 wire → 通用失败，避免所有失败同一句）。
+          this.showToast(useStackableTextForWire(false, wire) ?? '该消耗品当前无法使用（仅限特定场景或冷却中）', 130)
           return
         }
         const cur = this.bagItems.get(slot)
-        if (cur) {
-          if (cur.count > 1) {
-            cur.count--
-            const q = this.quickItems.get(slot)
-            if (q) q.count = cur.count
-          } else {
-            this.bagItems.delete(slot)
-            this.quickItems.delete(slot)
-          }
-          this.recomputeBagWeight()
+        if (!cur) return
+        const values: ConsumableEffectValues | null = this.resolveConsumableValues(cur.itemId)
+        const res = resolveStackableAck({
+          ok: true,
+          count: cur.count,
+          hpCur: this.hpCur,
+          hpMax: this.hpMax,
+          mpCur: this.mpCur,
+          mpMax: this.mpMax,
+          values,
+        })
+        // E-13：冷却/限制字段只做诊断消费（不拦截；语义未实证 → 服务端 1:47 权威判定；A12 stackable 无地图限制字段）。
+        const gateWarns = describeStackableGates(values ? this.catalog.peekStackable(cur.itemId) : null)
+        for (const w of [...gateWarns, ...res.warnings]) {
+          if (this.stackableWarned.has(w)) continue
+          this.stackableWarned.add(w)
+          console.warn(w)
         }
+        if (!res.applied) return
+        // t68（BF-R4-04，low）：applied===true 即写回（res.hpCur/mpCur 已 clamp）——旧门控 `healHp>0 || healMp>0`
+        // 会把「只扣减/零恢复」的写回丢弃（如仅 mpFlat=-1100：healMp<0 时 MP 未写回但数量仍扣 1）。
+        // 飘字仅在正向且实际变化时输出（下降/零变化不飘浮字），由纯函数 resolveStackableWriteback 计算。
+        const wb = resolveStackableWriteback({
+          applied: res.applied,
+          hpCur: this.hpCur,
+          mpCur: this.mpCur,
+          hpMax: this.hpMax,
+          mpMax: this.mpMax,
+          resHpCur: res.hpCur,
+          resMpCur: res.mpCur,
+        })
+        if (wb.changed) {
+          this.hpCur = wb.hpCur
+          this.mpCur = wb.mpCur
+        }
+        if (wb.floatHp > 0 || wb.floatMp > 0) this.dungeon.pushHealFloatText(wb.floatHp, wb.floatMp)
+        if (res.countAfter > 0) {
+          cur.count = res.countAfter
+          const q = this.quickItems.get(slot)
+          if (q) q.count = cur.count
+        } else {
+          this.bagItems.delete(slot)
+          this.quickItems.delete(slot)
+        }
+        this.recomputeBagWeight()
       },
       onSkills: (sp, skills: SkillSlotRow[]) => {
         this.sp = sp
@@ -987,7 +1397,8 @@ class DnfWebApp {
       },
       onSkillLearned: (res) => {
         if (!res.ok) {
-          this.showToast(`学习技能失败 (错误码 ${res.error})`, 130)
+          // t121（t109 HINT-ERR-06 可选）：0x12(18)/0x15(21)/0x16(22) 已知码可读中文；未知码保底带错误码（BUY_SKILL @desc / skills.js）
+          this.showToast(genericErrorText('learn-skill', res.error) ?? `学习技能失败（错误码 ${res.error}）`, 130)
           return
         }
         this.sp = res.sp
@@ -1055,7 +1466,8 @@ class DnfWebApp {
       },
       onQuestFinished: (res) => {
         if (!res.ok) {
-          this.showToast(`任务尚未满足完成条件 (错误码 ${res.error})`, 140)
+          // t121（t109 HINT-ERR-06 可选）：0x13(19) 未满足完成条件/未接取/材料不足；未知码保底带错误码（quests.js completeCore）
+          this.showToast(genericErrorText('quest-finish', res.error) ?? `任务尚未满足完成条件（错误码 ${res.error}）`, 140)
           return
         }
         const q = this.catalog.peekQuest(res.questId)
@@ -1095,7 +1507,8 @@ class DnfWebApp {
       },
       onShopBought: (res) => {
         if (!res.ok) {
-          this.showToast(`购买失败 (错误码 ${res.error}，请检查金币或背包空间)`, 140)
+          // t110：1:21 错误码映射（shop.js：10 金币不足 / 17 无法购买 / 18 背包满）
+          this.showToast(buyItemText(false, res.error) ?? `购买失败 (错误码 ${res.error})`, 140)
           return
         }
         this.gold = res.gold
@@ -1126,7 +1539,8 @@ class DnfWebApp {
       },
       onShopSold: (res) => {
         if (!res.ok) {
-          this.showToast(`出售失败 (错误码 ${res.error})`, 120)
+          // t110：1:24 错误码映射（shop.js：1 无效/锁定、23 任务物品不可出售）
+          this.showToast(sellItemText(false, res.error) ?? `出售失败 (错误码 ${res.error})`, 120)
           return
         }
         this.gold = res.gold
@@ -1164,7 +1578,8 @@ class DnfWebApp {
       },
       onEquipUpgraded: (res) => {
         if (!res.ok) {
-          this.panels.lastActionBanner = `强化失败 (错误码 ${res.error})`
+          // t121（t109 HINT-ERR-06 可选）：17/19/4/199/22/23/13/10/7 按 lib/upgrade.js 语义；未知码保底带错误码
+          this.panels.lastActionBanner = genericErrorText('upgrade', res.error) ?? `强化失败（错误码 ${res.error}）`
           return
         }
         if (res.matLeft <= 0) this.bagItems.delete(res.matSlot)
@@ -1186,7 +1601,8 @@ class DnfWebApp {
       },
       onEquipDisjointed: (res) => {
         if (!res.ok) {
-          this.panels.lastActionBanner = `分解失败 (错误码 ${res.error})`
+          // t121（t109 HINT-ERR-06 可选）：23/17/4 按 lib/disjoint.js 语义；未知码保底带错误码
+          this.panels.lastActionBanner = genericErrorText('disjoint', res.error) ?? `分解失败（错误码 ${res.error}）`
           return
         }
         this.bagItems.delete(res.slot)
@@ -1211,7 +1627,8 @@ class DnfWebApp {
       },
       onItemCompounded: (res) => {
         if (!res.ok) {
-          this.panels.lastActionBanner = `生产失败 (错误码 ${res.error}，请确认材料与金币)`
+          // t110：1:27 错误码映射（compound.js：4 背包满 / 10 金币、材料或技能不足 / 17 无效）
+          this.panels.lastActionBanner = compoundText(false, res.error) ?? `生产失败 (错误码 ${res.error})`
           this.showToast(this.panels.lastActionBanner, 130)
           return
         }
@@ -1260,7 +1677,8 @@ class DnfWebApp {
       },
       onMailSent: (ok, err) => {
         if (!ok) {
-          this.showToast(`发送邮件失败 (错误码 ${err}，请检查收件人名称与手续费)`, 150)
+          // t121（t109 HINT-ERR-06 可选）：19/7/23/10/17 按 lib/mail.js send 语义；未知码保底带错误码
+          this.showToast(genericErrorText('mail-send', err) ?? `发送邮件失败（错误码 ${err}）`, 150)
           return
         }
         this.panels.clearMailComposeInputs()
@@ -1270,7 +1688,7 @@ class DnfWebApp {
         this.showToast('邮件发送成功！', 130)
       },
       onNewMailCount: (cnt) => {
-        if (cnt > 0) this.pushSystemMsg(`您有 ${cnt} 封未读新邮件，可在邮件箱查收`, 0.55, 0.92, 1.0)
+    if (cnt > 0) this.pushSystemMsg(unreadMailSystemText(cnt), 0.55, 0.92, 1.0)
       },
       onDungeonClearList: (unlocked) => {
         this.dungeon.unlockedDungeons = unlocked
@@ -1282,9 +1700,16 @@ class DnfWebApp {
           void this.dungeon.openDungeonSelect(this.currentVillage, this.dungeon.currentWorldMapId, this.activeQuests)
         }
       },
+      // t35 RV-06（t20 接线）：1:15 回包首字节恒 0（非成功标志），第二字节为结果码：
+      // 0x15 = 成功进入地下城选择（随后 0:27 触发 onDungeonSelectEntered 打开选择界面）；0x16 = 疲劳不足（onDungeonEntered 已提示）。
+      onStartGameResult: (code) => {
+        if (code === 0x16) return // onDungeonEntered(false, 0x16) 已给出疲劳不足提示
+        if (code !== 0x15) this.showToast(`进入副本请求失败（结果码 0x${code.toString(16)}）`, 150)
+      },
       onDungeonEntered: (ok, err) => {
         if (!ok) {
-          this.showToast(`进入地下城失败 (错误码 ${err})`, 150)
+          // t110（t96 §5.2/§5.3）：1:15/1:16 失败文案（0x16 疲劳不足 → 明确中文；PVF 无专门错误 key，属说明性文案）
+          this.showToast(dungeonEnterText(false, err) ?? `进入地下城失败 (错误码 ${err})`, 150)
         }
       },
       onDungeonInfo: (info) => {
@@ -1301,7 +1726,15 @@ class DnfWebApp {
       },
       onDungeonRoom: (room) => {
         this.screen = 'dungeon'
+        // 线 A（R2-A3）：进入副本时预载普攻三段 .atk（与房间加载并行），关闭首击异步回退窗口。
+        const pctx = this.buildDungeonPlayerContext()
         void this.dungeon.onDungeonRoom(room, this.selfLevel)
+        void this.dungeon.preloadBasicAttackAtks(pctx)
+      },
+      // D1/ROOM-02：0:29 重访精简包（8 字节 mode=0）→ 恢复该房间本地快照，只更新坐标/相机（不调 loadDungeonRoomMap(0)）。
+      onDungeonRoomRevisit: (room) => {
+        this.screen = 'dungeon'
+        this.dungeon.onDungeonRoomRevisit(room)
       },
       onDungeonPlayStart: () => {
         this.dungeon.playStarted = true
@@ -1309,9 +1742,34 @@ class DnfWebApp {
       onMonsterDied: (objId, drops) => {
         this.dungeon.onMonsterDiedPacket(objId, drops)
       },
-      onItemPickedUp: (objId, _actorId, isGold, goldAmount) => {
-        this.dungeon.onItemPickedUpPacket(objId, isGold, goldAmount)
+      onItemPickedUp: (objId, actorId, isGold, goldAmount) => {
+        // t103（t96 §2.1）：0:39 带 actorId（a12Client.ts:1552-1556）→ 透传 selfActorId/selfRig；
+        // 仅 actorId===selfActorId 时在 dungeonEngine 播放一次 GetItem.ani 拾取动作（150/200ms；队友拾取不播）。
+        this.dungeon.onItemPickedUpPacket(objId, isGold, goldAmount, actorId, this.selfActorId, this.selfRig)
       },
+      // t98（GAP-UI-02 / GAP-PICK-02 / GAP-PORTAL-04）：1:46 GET_ITEM 失败回包（drops.js:1078-1084 背包满 {0,4}）
+      // 原先未注册 → 失败静默且 pickedSent 不复位（掉落物永久不可再拾）。失败：toast 中文+错误码 + 复位最近在途拾取。
+      onGetItemResult: (ok, err) => {
+        // 成功由 0:39 onItemPickedUp / 0:14 处理，无需提示；失败：toast 中文+错误码 + 复位最近在途拾取的 pickedSent。
+        const fb = protocolFeedback('get-item', ok, err)
+        if (fb.toast) this.showToast(fb.toast, PROTOCOL_FAIL_TOAST_TICKS)
+        if (fb.resetPickup) this.dungeon.resetPickup()
+      },
+      // t98（GAP-UI-02 / GAP-PORTAL-04）：1:48 MOVE_MAP 失败回包（dungeon.js:1640 不相邻/不存在 {0,19}；tower.js:351 {0,22}）。
+      // 失败：toast 中文+错误码 + 清门冷却（onMoveMapFailed，允许立即重试）；成功忽略（0:29 由 onDungeonRoom 处理）。
+      onMoveMapResult: (ok, err) => {
+        // 成功忽略（0:29 由 onDungeonRoom 处理）；失败：toast 中文+错误码 + 清门冷却并设「须离开门区才重试」守卫。
+        const fb = protocolFeedback('move-map', ok, err)
+        if (fb.toast) this.showToast(fb.toast, PROTOCOL_FAIL_TOAST_TICKS)
+        if (fb.clearMoveMapWait) this.dungeon.onMoveMapFailed()
+      },
+      // t98（GAP-UI-02）：1:50 DROP_ITEM 失败回包（drops.js:1139/1150 {0,0}）；成功不额外提示。
+      onDropItemResult: (ok, err) => {
+        const fb = protocolFeedback('drop-item', ok, err)
+        if (fb.toast) this.showToast(fb.toast, PROTOCOL_FAIL_TOAST_TICKS)
+      },
+      // t98：0:40 DROP_ITEM 下行通知（drops.js:1174-1193 丢弃成功后的「落地」广播，非失败回包）→ 不提示（地面掉落展示属后续 GAP-PICK）。
+      onDropItem: () => {},
       onBossDiedRankReq: () => {
         this.dungeon.onBossDiedRankReq()
       },
@@ -1326,13 +1784,14 @@ class DnfWebApp {
           this.dungeon.onCharacterLiveState(alive, this.buildDungeonPlayerContext())
         }
       },
-      onCoinUsed: (ok) => {
+      onCoinUsed: (ok, _actorId, err) => {
         if (ok) {
           this.coins = Math.max(0, this.coins - 1)
           this.dungeon.onCharacterLiveState(true, this.buildDungeonPlayerContext())
           this.showToast('已使用复活币复活！', 120)
         } else {
-          this.showToast('复活币不足或无法复活', 120)
+          // t110：1:44 错误码映射（2 无复活币 / 19 不在副本或未死亡；1_44_USE_COIN.js @desc）
+          this.showToast(useCoinText(false, err) ?? '复活币不足或无法复活', 120)
         }
       },
       onUnlockInput: () => {
@@ -1346,6 +1805,7 @@ class DnfWebApp {
       onUnexpectedDisconnect: (reason) => {
         this.pendingOpenMailbox = false
         this.slotDrag = null
+        this.unmountProtocolUi()
         this.panels.disconnectMessage = reason || '网络连接中断'
         this.panels.disconnectModalOpen = true
         this.panels.syncDomInputsVisibility()
@@ -1434,19 +1894,34 @@ class DnfWebApp {
         this.peers.delete(actorId)
       },
       onChat: (msg) => {
-        const sender =
-          msg.actorId === this.selfActorId
-            ? this.selfName
-            : this.peers.get(msg.actorId)?.name ?? (msg.actorId > 0 ? `玩家#${msg.actorId}` : '系统')
-        if (msg.type === 3 || msg.type === 7) {
-          this.chatLogs.push({ box: 'horn', tab: 0, text: `${sender} : ${msg.text}`, r: 1.0, g: 0.86, b: 0.32 })
-        } else if (msg.type === 6 || msg.actorId === 0) {
+        // t112（t109 HINT-SYS-02）：按 PVF `etc/chatsystem.etc` 的消息类型枚举分类
+        //   （旧代码把 3 区域 / 7 好友当喇叭、6 公会当系统——与 chatsystem.etc 不符）。
+        const sender = resolveChatSender(msg.actorId, this.selfActorId, this.selfName, this.peers.get(msg.actorId)?.name)
+        const route = classifyChatMessage(msg.type, msg.actorId)
+        if (route.box === 'sys') {
           this.pushSystemMsg(msg.text, 0.96, 0.82, 0.45)
+        } else if (route.box === 'horn') {
+          this.chatLogs.push({ box: 'horn', tab: 0, text: formatChatLine(sender, msg.text), r: 1.0, g: 0.86, b: 0.32 })
         } else {
-          const tab = msg.type === 2 ? 1 : 0
-          this.chatLogs.push({ box: 'chat', tab, text: `${sender} : ${msg.text}`, r: 0.92, g: 0.92, b: 0.92 })
+          this.chatLogs.push({ box: 'chat', tab: route.tab, text: formatChatLine(sender, msg.text), r: 0.92, g: 0.92, b: 0.92 })
         }
         if (this.chatLogs.length > 150) this.chatLogs.shift()
+      },
+      // t112（t109 HINT-SYS-03）：0:130 喇叭 → 现有喇叭栏（horn）。social.js megaphone：u8 type + u8 channel + u16 actor + 名字 + 文本。
+      //   PC 喇叭频道标注/颜色未实测 → 沿用现有 horn 栏 `名字 : 文本` 金色行（样式如实标「未实测」）。
+      onMegaphone: (m) => {
+        this.chatLogs.push({ box: 'horn', tab: 0, text: formatMegaphoneLine(m.name, m.text), r: 1.0, g: 0.86, b: 0.32 })
+        if (this.chatLogs.length > 150) this.chatLogs.shift()
+      },
+      // t112（t109 HINT-SYS-04）：0:65 私聊/公会/师徒 → 按类型进悄悄话/公会/师徒 tab；失败回执（error=1 不在线 / 77 被拉黑）→ 系统栏。
+      onWhisper: (m) => {
+        const w = describeWhisper(m)
+        if (w.box === 'sys') {
+          this.pushSystemMsg(w.text, 0.96, 0.82, 0.45)
+        } else {
+          this.chatLogs.push({ box: 'chat', tab: w.tab, text: w.text, r: 0.92, g: 0.92, b: 0.92 })
+          if (this.chatLogs.length > 150) this.chatLogs.shift()
+        }
       },
       onFatigue: (used, max) => {
         this.fatigueUsed = used
@@ -1471,6 +1946,46 @@ class DnfWebApp {
         }
       },
     }
+    // t22/protocol-ui 挂载（t20 接线）：就地在 client.callbacks 上包装协议回调（保留原回调；destroy 还原并复位 state）。
+    this.mountProtocolUi()
+  }
+
+  /**
+   * 挂载协议交互模块（t22）：ctx 以 getter 形式提供 main.ts 的状态（不缓存过期引用）。
+   * 面板打开时置 protocolUiOpen（固定循环里屏蔽游戏按键与点击穿透）；关闭时恢复。
+   */
+  private mountProtocolUi(): void {
+    protocolUi.init({
+      client: this.client,
+      toast: (msg, durationTicks) => this.showToast(msg, durationTicks),
+      prompt: (label, initial = '') => window.prompt(label, initial),
+      getScreen: () => this.screen,
+      getSelfName: () => this.selfName,
+      getSelfActorId: () => this.selfActorId,
+      getBagItems: () =>
+        Array.from(this.bagItems.values()).map((c) => ({
+          slot: c.slot,
+          itemId: c.itemId,
+          count: c.count,
+          upgrade: c.upgrade,
+          durability: c.durability,
+          seal: c.seal,
+        })),
+      now: () => performance.now(),
+      log: (msg) => console.log(`[protocol-ui] ${msg}`),
+      sendMoveItem: (srcWire, srcSlot, srcItem, count, dstWire, dstSlot, dstItem) =>
+        this.client.sendMoveItem(srcWire, srcSlot, srcItem, count, dstWire, dstSlot, dstItem),
+      onPanelVisibilityChange: (open) => {
+        this.protocolUiOpen = open
+        if (open) this.chatInput.blur()
+      },
+    })
+  }
+
+  /** 卸载协议 UI（回登录/断开/回选角：还原回调、关闭面板、复位 state，t39 RV-UI-07）。 */
+  private unmountProtocolUi(): void {
+    protocolUi.destroy()
+    this.protocolUiOpen = false
   }
 
   private async switchTownMapLocal(
@@ -1501,7 +2016,18 @@ class DnfWebApp {
       this.updateCamera(true)
 
       if (map.sounds.length > 0) {
-        void this.audio.playBgmTag(map.sounds[0])
+        // t137：旧实现无条件 map.sounds[0]（约 25% 首标签不是 MUSIC → 播成音效或无声）；
+        // 改为取首个属于 MUSIC 的标签（audioTags.music 键），无 MUSIC 则告警一次并跳过。
+        const bgmTag = this.res.pickBgmTagFromMapSounds(map.sounds)
+        if (bgmTag) {
+          void this.audio.playBgmTag(bgmTag)
+        } else {
+          const wk = `t137:bgm:${village}:${area}:${map.sounds[0]}`
+          if (!this.bgmSkippedWarned.has(wk)) {
+            this.bgmSkippedWarned.add(wk)
+            console.warn(`[t137/audio] 地图 [sound] 无 MUSIC 标签（village=${village} area=${area} → ${map.sounds.join(', ')}）：跳过 BGM`)
+          }
+        }
       }
 
       // Show town entering title .ani when entering a non-gate town street for the first time
@@ -1588,10 +2114,11 @@ class DnfWebApp {
     this.panels.syncDomInputsVisibility()
     await this.switchTownMapLocal(town.village, areaId, spawn.x, spawn.y, false)
     this.client.sendChangeArea(town.village, areaId, spawn.x, spawn.y, 5)
-    this.pushSystemMsg(`已前往 [${dstMap.mapName}]`)
+    this.pushSystemMsg(goToMapSystemText(dstMap.mapName))
   }
 
   private requestReturnToCharSelect(): void {
+    this.unmountProtocolUi()
     this.client.returnToSelect()
   }
 
@@ -1649,7 +2176,10 @@ class DnfWebApp {
   private fixedStep(dtMs: number): void {
     this.logicFrame++
     this.elapsedMs += dtMs
-    if (this.statusToastTimer > 0) this.statusToastTimer--
+    // t116：推进 toast 队列（当前项倒计时 → 归零弹出下一项；镜像到 statusToast/statusToastTimer）。
+    this.toastQueue = tickToastQueue(this.toastQueue)
+    this.statusToast = toastCurrentText(this.toastQueue)
+    this.statusToastTimer = toastCurrentTicks(this.toastQueue)
     if (this.portalCooldownTicks > 0) this.portalCooldownTicks--
     if (this.townTitleTimerMs > 0) this.townTitleTimerMs = Math.max(0, this.townTitleTimerMs - dtMs)
 
@@ -1663,6 +2193,19 @@ class DnfWebApp {
       }
       if (snap.mouseClicked) {
         this.handleUiClick(snap)
+      }
+      return
+    }
+
+    // t22 协议 UI（t20 挂载）：面板打开时接管输入——Escape 关闭面板、点击交给 handleEvent（不穿透世界/快捷键）；
+    // 面板未打开时，下方的点击分发会先让邀请横幅的命中区有机会消费。
+    if (this.protocolUiOpen) {
+      if (snap.justPressedCodes.has('Escape')) {
+        protocolUi.handleEvent({ type: 'key', code: 'Escape' })
+        return
+      }
+      if (snap.mouseClicked) {
+        protocolUi.handleEvent({ type: 'click', x: snap.mouseX, y: snap.mouseY })
       }
       return
     }
@@ -1720,6 +2263,10 @@ class DnfWebApp {
     }
 
     // 2. mouseup without drag (`mouseClicked`) fires button, menu, tab, and NPC interactions!
+    // t22 协议 UI：邀请横幅等命中区优先（面板打开的情况已在顶部接管）。
+    if (snap.mouseClicked && (this.screen === 'town' || this.screen === 'dungeon' || this.screen === 'dungeon_select')) {
+      if (protocolUi.handleEvent({ type: 'click', x: snap.mouseX, y: snap.mouseY })) return
+    }
     if (snap.mouseClicked) {
       if (this.handleUiClick(snap)) return
     }
@@ -1763,7 +2310,7 @@ class DnfWebApp {
         }
       }
     } else if (this.screen === 'town') {
-      this.stepTown(snap)
+      this.stepTown(snap, dtMs)
     } else if (this.screen === 'dungeon_select') {
       if (snap.justPressedCodes.has('Escape')) {
         this.executeButton('dgsel:leave')
@@ -1812,7 +2359,7 @@ class DnfWebApp {
     }
   }
 
-  private stepTown(snap: FrameInputSnapshot): void {
+  private stepTown(snap: FrameInputSnapshot, dtMs = 1000 / 60): void {
     if (snap.justPressedCodes.has('KeyI')) {
       if (this.inventoryOpen && this.invMainTab === 0) {
         this.inventoryOpen = false
@@ -1982,7 +2529,10 @@ class DnfWebApp {
     if (mask & INPUT.DOWN) dy += 1
 
     const isMoving = dx !== 0 || dy !== 0
-    const isDashing = isMoving && (mask & INPUT.DASH) !== 0
+    // t100（t93 §5.1 方案 A；用户 2027-01-02 03:43 实测「城镇双击方向键 PC 不加速」）：城镇不消费 INPUT.DASH。
+    // 双击（16 帧窗）/Shift 仍由 input.ts 产出 INPUT.DASH（副本 dungeonEngine 的 dash 路径不动；真实键位/窗口待 t97 实测）。
+    // → isDashing 恒 false（TOWN_DASH_ENABLED=false）：走 walk 表（143/119/114/95）、selfDashing=false（动画不 ×1.55）、1:37 报 walk 速度。
+    const isDashing = resolveTownDashing({ isMoving, dashHeld: (mask & INPUT.DASH) !== 0 })
 
     if (dx < 0) this.selfFacingLeft = true
     else if (dx > 0) this.selfFacingLeft = false
@@ -1991,9 +2541,17 @@ class DnfWebApp {
       this.popupNpc = null
       this.selfMotion = 'move'
       this.selfDashing = isDashing
-      const speedScale = Math.max(0.85, Math.min(1.45, this.selfMoveSpeed / 85))
-      const vx = (isDashing ? 4.1 : 2.35) * speedScale * dx
-      const vy = (isDashing ? 2.45 : 1.55) * speedScale * dy
+      // 线 A（MOVE-01..06，城镇与副本统一）：与 dungeonEngine 同一份 profile 表（walk 143/119/114/95、
+      // dash 286/238/136/114，斜向按轴取表）；px/s × dt；两段缩放 = 层 A getMoveSpeedRate（25 槽默认空→1.0，不 clamp）
+      // × 层 B 属性千分比 s=attr*speedRateScale（attr 850 → 0.85）。旧 2.35/4.1 常量与 clamp(attr/85,0.85,1.45) 作废。
+      const prof = this.physicsProfile
+      const dtSec = dtMs / 1000
+      const attrScale = moveAttrScale(this.selfMoveSpeed, prof.movement.speedRateScale)
+      const rate0 = getMoveSpeedRate(null, 0)
+      const rate1 = getMoveSpeedRate(null, 1)
+      const vel = computeMoveVelocity(prof, { dx, dy, mode: isDashing ? 'dash' : 'walk' }, rate0, rate1, attrScale)
+      const vx = vel.vx * dtSec
+      const vy = vel.vy * dtSec
 
       const map = this.currentMap
       const tryX = this.selfX + vx
@@ -2014,13 +2572,19 @@ class DnfWebApp {
 
       if (this.logicFrame - this.lastNetSyncFrame >= 12) {
         this.lastNetSyncFrame = this.logicFrame
-        this.client.sendTownMove(this.selfX, this.selfY, this.selfFacingLeft ? 3 : 5, isDashing ? 240 : 140)
+        // 同步速度按 PC 实际速度上报（px/s，取整；1:37 的 speed u16；旧 140/240 写死值作废）——MOVE-08。
+        const syncSpeed = Math.round(Math.hypot(vel.vx, vel.vy))
+        this.client.sendTownMove(this.selfX, this.selfY, this.selfFacingLeft ? 3 : 5, syncSpeed)
       }
 
       // Check [town movable area] doorway collision
+      // t111（t96 §4.5#2，[待证]）：y±6 为旧 Web 自定容差（PVF `[town movable area]` 只给 x y w h，无容差；PC 触发规则未实测——
+      // t97 城镇场景内未见地面传送门）→ 提为 profile `lineA.townPortalTrigger.yTolerancePx`（默认 6 保留现状；设 0 opt-in 严格按门矩形）。
+      // 触发方式（isMoving 门控 / x∈[p.x,p.x+p.w] / portalCooldownTicks<=0 / 首个命中 break）与 (-1,-1)/(-2,-2) 特判均未改。
+      const portalTriggerYTol = this.physicsProfile.lineA.townPortalTrigger?.yTolerancePx ?? 6
       if (this.portalCooldownTicks <= 0) {
         for (const p of map.portals) {
-          if (this.selfX >= p.x && this.selfX <= p.x + p.w && this.selfY >= p.y - 6 && this.selfY <= p.y + p.h + 6) {
+          if (this.selfX >= p.x && this.selfX <= p.x + p.w && this.selfY >= p.y - portalTriggerYTol && this.selfY <= p.y + p.h + portalTriggerYTol) {
             void this.triggerAreaPortal(p.targetVillage, p.targetArea)
             break
           }
@@ -2069,24 +2633,65 @@ class DnfWebApp {
 
   private openNpcDialog(def: NpcDef, customText?: string): void {
     this.popupNpc = null
-    if (def.talkWav) void this.audio.playSfxTag(def.talkWav)
+    // t137：talkWav 双播去重——统一由 interactWithNpcPlacement（玩家按交互键）播一次；
+    // openNpcDialog 的调用点（vending 直接开对话 / popup 点击开对话）都在该交互之后，这里不再重复播放。
     if (def.bigFace) void this.res.loadImg(def.bigFace.img)
-    this.dialogNpc = { def, dialogIdx: 0, customText }
+    // t116（t109 HINT-NPC-03/04）：按当前任务状态选 PVF 对话文本并显示任务名（PC 任务状态机未实测，顺序见 hints/npcDialog.ts）。
+    const script = this.buildNpcDialogScriptFor(def, customText)
+    this.dialogNpc = { def, dialogIdx: 0, customText, script, cursor: initialDialogCursor() }
+  }
+
+  /**
+   * t116：收集该 NPC 相关的进行中/可交付任务（数据来自 `activeQuestSlots` + `evaluateQuestProgress`，不新增任务系统逻辑），
+   * 交给 `buildNpcDialogScript` 产出对话脚本（标题任务名 / solveMsg / conditionMsg / dialogs）。
+   */
+  private buildNpcDialogScriptFor(def: NpcDef, customText?: string): NpcDialogScript {
+    let turnIn: NpcDialogQuestInfo[] = []
+    let inProgress: NpcDialogQuestInfo[] = []
+    try {
+      const qSt = this.panels.getNpcQuestStatus(def.id, this.activeQuestSlots, this.acceptableQuests, this.bagItems)
+      const toInfo = (q: { id: number; name: string; solveMsg: string; conditionMsg: string; dependMsg?: string }): NpcDialogQuestInfo => ({
+        id: q.id,
+        name: q.name,
+        solveMsg: q.solveMsg,
+        conditionMsg: q.conditionMsg,
+        dependMsg: q.dependMsg,
+      })
+      turnIn = qSt.turnIn.map(toInfo)
+      inProgress = qSt.inProgress.map(toInfo)
+    } catch {
+      // 任务数据未就绪/异常 → 回退纯 NPC 对话（不阻断对话打开）
+    }
+    return buildNpcDialogScript(def, { turnIn, inProgress, customText })
+  }
+
+  /** t116：当前对话条目的每页行数/页数（按 `wrapLines` 实际换行，不再 `Math.min(5, …)` 硬截断）。 */
+  private npcDialogPageCounts(script: NpcDialogScript): number[] {
+    return script.entries.map((entry) => {
+      const lines = this.text.wrapLines(entry, NPC_DIALOG_TEXT_WIDTH, 12, false)
+      return paginateDialogLines(lines, NPC_DIALOG_LINES_PER_PAGE).length
+    })
   }
 
   private advanceNpcDialog(): void {
     if (!this.dialogNpc) return
-    if (this.dialogNpc.customText) {
+    const script = this.dialogNpc.script
+    if (!script || this.dialogNpc.customText) {
+      // 自定义单条文本（如抽奖机占位提示）或无脚本 → 一次点击关闭（保持既有行为）
       this.dialogNpc = null
       return
     }
-    const list = this.dialogNpc.def.dialogs
-    if (this.dialogNpc.dialogIdx + 1 < list.length) {
-      this.dialogNpc.dialogIdx++
-    } else {
+    // t116：Space/Enter/点击 → 先翻页（同一条目下一页），再下一条，最后关闭
+    const pageCounts = this.npcDialogPageCounts(script)
+    const cur = this.dialogNpc.cursor ?? initialDialogCursor()
+    const res = advanceDialogCursor(cur, pageCounts)
+    if (res.done) {
       if (this.dialogNpc.def.farewellWav) void this.audio.playSfxTag(this.dialogNpc.def.farewellWav)
       this.dialogNpc = null
+      return
     }
+    this.dialogNpc.cursor = res.cursor
+    this.dialogNpc.dialogIdx = res.cursor.entryIdx
   }
 
   // ============================================================================
@@ -2353,6 +2958,9 @@ class DnfWebApp {
         if (b.id.startsWith('hud_') && topOwner !== 'hud') continue
         if (b.id.startsWith('inv_')) this.topFloatingWindow = 'inv'
         if (b.id.startsWith('skill_')) this.topFloatingWindow = 'skill'
+        // t147：UI 按钮点击音（真实 audio.xml 有 CLICK_BUTTON1..4 四个 EFFECT；用 1，[待证] 具体哪一个/是否随机）。
+        // 只在真实鼠标点击入口（handleUiClick 命中按钮）播一次；拖拽/槽位/自动调用 executeButton 不播。
+        void this.audio.playSfxTag('CLICK_BUTTON1')
         this.executeButton(b.id)
         return true
       }
@@ -2423,6 +3031,20 @@ class DnfWebApp {
   }
 
   private executeButton(id: string): void {
+    // t110（t97 §6）：城镇底部引导条右侧 X（关闭后本会话不再显示）
+    if (id === TOWN_GUIDE_CLOSE_BUTTON_ID) {
+      this.guideBar = dismissTownGuideBar(this.guideBar)
+      return
+    }
+    // t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 图文提示：下一条 / 关闭
+    if (id === TUTORIAL_TIP_NEXT_BUTTON_ID) {
+      this.tutorialTipState = nextTutorialTip(this.tutorialTipState, this.tutorialTips.length)
+      return
+    }
+    if (id === TUTORIAL_TIP_CLOSE_BUTTON_ID) {
+      this.tutorialTipState = closeTutorialTip(this.tutorialTipState)
+      return
+    }
     if (id.startsWith('chat_tab:')) {
       this.chatTab = parseInt(id.split(':')[1], 10)
       return
@@ -2583,6 +3205,12 @@ class DnfWebApp {
       this.panels.syncDomInputsVisibility()
       return
     }
+    if (id === 'npc_passpad' && this.popupNpc) {
+      // t112（t109 HINT-NPC-06）：二级密码 UI/协议未实现（全 src 无 passpad/二级密码 命中）→ 占位提示，不伪造协议。
+      this.popupNpc = null
+      this.showToast(NPC_PASSPAD_UNOPENED_TOAST, 160)
+      return
+    }
     if (id === 'npc_close') {
       this.popupNpc = null
       this.dialogNpc = null
@@ -2734,20 +3362,33 @@ class DnfWebApp {
     } else if (id === 'gmenu:quest_active') {
       this.panels.openQuestPanel(0)
     } else if (id === 'gmenu:prof') {
-      this.panels.communityTitle = '副职业信息'
-      this.panels.activePanel = 'community'
+      // t22 协议 UI：副职业面板（装备修理/分解/制作/附魔边界；替代旧的只读社区面板入口）。
+      if (!protocolUi.handleEvent({ type: 'open', panel: 'expert' })) this.showToast('协议 UI 未就绪', 120)
     } else if (id === 'gmenu:map') {
       if (this.screen === 'town') this.panels.toggleTownMap(this.currentVillage)
     } else if (id.startsWith('gmenu:comm:')) {
-      this.panels.communityTitle = id.slice('gmenu:comm:'.length)
-      this.panels.activePanel = 'community'
+      // t22 协议 UI：社交入口 → 协议面板（队伍/好友/黑名单师徒/公会）；其它标题仍走原社区面板。
+      const sub = id.slice('gmenu:comm:'.length)
+      const panel: string | null = sub === '队伍信息' ? 'party' : sub === '公会' ? 'guild' : (sub === '好友' || sub === '黑名单' || sub === '师徒') ? 'friends' : null
+      if (panel) {
+        if (!protocolUi.handleEvent({ type: 'open', panel: panel as ProtocolPanelId })) this.showToast('协议 UI 未就绪', 120)
+      } else {
+        this.panels.communityTitle = sub
+        this.panels.activePanel = 'community'
+      }
     } else if (id === 'gmenu:mailbox') {
       this.pendingOpenMailbox = true
       this.client.sendMailboxOpen()
     } else if (id === 'gmenu:pvp') {
-      this.showToast(`当前角色决斗胜点：${this.winPoint}`, 130)
+      // t22 协议 UI：决斗场面板（P0/P1 决斗流程）；点按钮发出真实协议帧。
+      if (!protocolUi.handleEvent({ type: 'open', panel: 'pvp' })) this.showToast('协议 UI 未就绪', 120)
     } else if (id === 'gmenu:auction') {
-      this.showToast('拍卖行服务暂未开放，请直接通过邮件箱或商店交易', 130)
+      // t22 协议 UI：拍卖行面板（搜索/翻页/出价/一口价/上架/取消）；服务端 0:197 判定开放状态。
+      if (!protocolUi.handleEvent({ type: 'open', panel: 'auction' })) this.showToast('协议 UI 未就绪', 120)
+    } else if (id.startsWith('gmenu:proto:')) {
+      // 协议面板显式入口（gmenu:proto:trade / gmenu:proto:store / gmenu:proto:itemlock 等）。
+      const panel = id.slice('gmenu:proto:'.length) as ProtocolPanelId
+      if (!protocolUi.handleEvent({ type: 'open', panel })) this.showToast('协议 UI 未就绪', 120)
     } else if (id === 'gmenu:goldmarket') {
       this.showToast('暂时关闭金币寄售系统。', 130)
     } else if (id === 'gmenu:record') {
@@ -3053,8 +3694,19 @@ class DnfWebApp {
       return
     }
     if (id === 'settings:toggle_audio') {
-      this.audio.enabled = !this.audio.enabled
-      this.btnAudio.textContent = this.audio.enabled ? '音效：已开启' : '音效：已静音'
+      // t137：旧实现只翻转 enabled（不 unlock、不停/恢复 BGM）。
+      // 开：走 unlock（AudioContext.resume 需用户手势；成功后 unlock 会恢复 desiredBgmTag）；
+      // 关：setEnabled(false) 停 BGM 并保留 desiredBgmTag，重新开启时恢复。
+      const nextOn = !this.audio.enabled
+      this.audioMutedByUser = !nextOn
+      if (nextOn) {
+        void this.audio.unlock().then(() => {
+          this.btnAudio.textContent = this.audio.enabled ? '音效：已开启' : '音效：已静音'
+        })
+      } else {
+        void this.audio.setEnabled(false)
+        this.btnAudio.textContent = '音效：已静音'
+      }
       return
     }
     if (id === 'settings:toggle_tip') {
@@ -3101,6 +3753,7 @@ class DnfWebApp {
       const drop = this.dungeon.drops.find((d) => d.objId === objId)
       if (drop && !drop.pickedSent) {
         drop.pickedSent = true
+        this.dungeon.notePickupRequest(drop.objId)
         this.client.sendGetItem(drop.objId, drop.x, drop.y)
       }
       return
@@ -3149,6 +3802,10 @@ class DnfWebApp {
       selfAwakening: this.selfAwakening,
       selfLevel: this.selfLevel,
       selfMoveSpeed: this.selfMoveSpeed,
+      selfJumpPower: this.selfStats?.jumpPower,
+      selfAttackSpeed: this.selfAttackSpeed,
+      selfCastSpeed: this.selfCastSpeed,
+      selfHitRecovery: this.selfStats?.hitRecovery,
       selfRig: this.selfRig,
       physAtk: Math.round(eqPhys * (1 + str / 250) + str * 1.3),
       magAtk: Math.round(eqMag * (1 + intV / 250) + intV * 1.3),
@@ -3253,6 +3910,10 @@ class DnfWebApp {
       case 'town': {
         this.renderTownWorld()
         this.renderTownHud()
+        // t110（t97 §6）：城镇底部引导条（PVF `tutorial_text_6` 原文；X 关闭后本会话不再显示）
+        this.renderTownGuideBar()
+        // t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 图文提示（首进城展示第 1 条；下一条/关闭；状态机 PC 未实测）
+        this.tutorialTipState = autoShowTutorialTip(this.tutorialTipState, this.tutorialTips.length)
         const pCtx = this.buildPanelRenderContext()
         if (this.panels.activePanel !== 'none') {
           this.panels.renderActivePanel(pCtx)
@@ -3275,6 +3936,8 @@ class DnfWebApp {
         if (this.slotDrag?.dragging) {
           this.renderDraggedSlotGhost()
         }
+        // t116：图文提示弹窗（覆盖在城镇各面板之上；按钮在 buttons 末尾 → 命中优先）
+        this.renderTutorialTipModal()
         break
       }
       case 'dungeon_select': {
@@ -3305,6 +3968,25 @@ class DnfWebApp {
         }
         break
       }
+    }
+
+    // t22 协议 UI（t20 挂载）：绘制在 640×480 游戏视口内（switch 之后、断连弹窗/聊天栏/光标之前）；
+    // 坐标 960×480 逻辑坐标，模块内部按 screen 判断仅 town/dungeon/dungeon_select 绘制。
+    {
+      const mp = this.input.getMousePos()
+      protocolUi.render({
+        draw: {
+          rect: (x, y, w, h, rr, gg, bb, aa) => r.drawRect(x, y, w, h, rr, gg, bb, aa),
+          outline: (x, y, w, h, rr, gg, bb, aa, t = 1) => r.drawOutline(x, y, w, h, rr, gg, bb, aa, t),
+          text: (txt, x, y, opt) => {
+            this.text.drawText(txt, x, y, opt)
+          },
+          measure: (txt, size = 12, bold = false) => this.text.measureWidth(txt, size, bold),
+        },
+        mouseX: mp.x,
+        mouseY: mp.y,
+      })
+      protocolUi.syncDomInputs()
     }
 
     if (this.panels?.disconnectModalOpen) {
@@ -3686,38 +4368,43 @@ class DnfWebApp {
       }
     }
 
-    // 5. Subtle Portal Doorway Indicators for [town movable area] so room transitions are crystal clear
-    const pulse = 0.32 + 0.22 * Math.sin(this.elapsedMs * 0.005)
-    for (const p of map.portals) {
-      const px = p.x + p.w * 0.5 - cx
-      const py = p.y + p.h * 0.5 - cy
-      if (px < -80 || px > 720 || py < -60 || py > 520) continue
-      const isDungeon = p.targetVillage === -1
-      const isGuild = p.targetVillage === -2
-      const label = isDungeon
-        ? '地下城区域'
-        : isGuild
-          ? '公会大厅'
-          : this.getPortalTargetLabel(p.targetVillage, p.targetArea)
-      r.drawRect(
-        Math.round(px - Math.min(36, p.w * 0.4)),
-        Math.round(py - 4),
-        Math.round(Math.min(72, p.w * 0.8)),
-        8,
-        isDungeon ? 0.95 : 0.35,
-        isDungeon ? 0.45 : 0.82,
-        1.0,
-        pulse * 0.55,
-        BlendMode.Additive,
-      )
-      if (Math.hypot(this.selfX - (p.x + p.w * 0.5), this.selfY - (p.y + p.h * 0.5)) < 170) {
-        this.text.drawText(`→ ${label}`, px, py - 18, {
-          align: 'center',
-          size: 11,
-          r: isDungeon ? 1 : 0.65,
-          g: isDungeon ? 0.76 : 0.94,
-          b: 1,
-        })
+    // 5. t99（用户 #5「地图传送门和 PC 不一致」；PVF 依据 t96 §4.4/§4.5#1）：城镇传送门自绘辅助标记（8px 脉冲条 + 浮动「→ 目标名」）
+    //    是 Web 自加、PC 无此 UI（全 PVF 无 [portal] 标签；PC 门外观 = 地图 [animation] 的门柱/光效动画 GatePillar/GatePillarLight/
+    //    GateLight1/GateBack/GateOutLight/Gate03/04 等，已由上方 [closeback]/[bottom] 与下方 [close] 层循环正常绘制）。
+    //    → 默认关闭（TOWN_PORTAL_DEBUG_MARKERS=false）：不绘制脉冲条、不显示目标名；getPortalTargetLabel 仅调试对照时调用。
+    if (TOWN_PORTAL_DEBUG_MARKERS) {
+      const pulse = 0.32 + 0.22 * Math.sin(this.elapsedMs * 0.005)
+      for (const p of map.portals) {
+        const px = p.x + p.w * 0.5 - cx
+        const py = p.y + p.h * 0.5 - cy
+        if (px < -80 || px > 720 || py < -60 || py > 520) continue
+        const isDungeon = p.targetVillage === -1
+        const isGuild = p.targetVillage === -2
+        const label = isDungeon
+          ? '地下城区域'
+          : isGuild
+            ? '公会大厅'
+            : this.getPortalTargetLabel(p.targetVillage, p.targetArea)
+        r.drawRect(
+          Math.round(px - Math.min(36, p.w * 0.4)),
+          Math.round(py - 4),
+          Math.round(Math.min(72, p.w * 0.8)),
+          8,
+          isDungeon ? 0.95 : 0.35,
+          isDungeon ? 0.45 : 0.82,
+          1.0,
+          pulse * 0.55,
+          BlendMode.Additive,
+        )
+        if (Math.hypot(this.selfX - (p.x + p.w * 0.5), this.selfY - (p.y + p.h * 0.5)) < 170) {
+          this.text.drawText(`→ ${label}`, px, py - 18, {
+            align: 'center',
+            size: 11,
+            r: isDungeon ? 1 : 0.65,
+            g: isDungeon ? 0.76 : 0.94,
+            b: 1,
+          })
+        }
       }
     }
 
@@ -3881,6 +4568,35 @@ class DnfWebApp {
         this.drawImgFrame(UI_IMGS.questNpcIcon, 22, sx - 30, labelY - 46 + bob, false, undefined, undefined, glowPulse, BlendMode.Additive)
       }
       this.drawImgFrame(UI_IMGS.questNpcIcon, 23, sx - 30, labelY - 46 + bob, false, undefined, undefined, isHighlight ? 1 : 0.72)
+    }
+
+    // t121（t109 HINT-QUEST-04）：NPC 任务气泡（最小近似）——玩家靠近（≤ NPC_QUEST_BUBBLE_RANGE，与交互距离 95 一致）且该 NPC 有
+    //   进行中/可交付任务、其 conditionMsg 非空（PVF quest.chn.str）时，在 NPC 头顶绘制气泡（头顶任务图标上方）。
+    //   PC t97 state-05 实测文本「找赛丽亚谈谈。」出现在左侧任务详情窗；NPC 头顶气泡的位置/触发时机 PC 未实测 → 待证（见报告遗留）。
+    if (!this.dialogNpc && Math.hypot(npc.x - this.selfX, npc.y - this.selfY) <= NPC_QUEST_BUBBLE_RANGE) {
+      const bubble = buildNpcQuestBubble({ inProgress: qStatus.inProgress, turnIn: qStatus.turnIn })
+      if (bubble) this.renderNpcQuestBubble(sx, labelY, bubble.text)
+    }
+  }
+
+  /**
+   * t121（t109 HINT-QUEST-04）：NPC 任务气泡绘制（最小近似：深底 + 金边 + 淡金字，≤3 行）。文本为 PVF `conditionMsg`（不新造）；
+   * 位置在 NPC 名字（labelY）上方、头顶任务图标上方 6px。
+   */
+  private renderNpcQuestBubble(sx: number, labelY: number, text: string): void {
+    const wrapped = this.text.wrapLines(text, 180, 11, false).slice(0, 3)
+    if (wrapped.length === 0) return
+    let tw = 0
+    for (const l of wrapped) tw = Math.max(tw, this.text.measureWidth(l, 11, false))
+    const bw = Math.max(40, Math.ceil(tw) + 16)
+    const bh = wrapped.length * 14 + 10
+    const x = Math.max(4, Math.min(640 - bw - 4, Math.round(sx - bw / 2)))
+    const y = Math.max(4, Math.round(labelY - 46 - bh - 6))
+    const r = this.renderer
+    r.drawRect(x, y, bw, bh, 0.03, 0.05, 0.09, 0.92)
+    r.drawOutline(x, y, bw, bh, 0.72, 0.62, 0.32, 0.95, 1)
+    for (let i = 0; i < wrapped.length; i++) {
+      this.text.drawText(wrapped[i], x + 8, y + 5 + i * 14, { size: 11, r: 0.96, g: 0.92, b: 0.78 })
     }
   }
 
@@ -4215,6 +4931,8 @@ class DnfWebApp {
 
     if (wire === 0 && det.kind === 'stackable') {
       if (det.usableConsumable) {
+        // t62（E-13）：发送前预热 PVF stackable 使用效果（t61 接口），使 1:47 成功 ack 到达时数值就绪；未就绪时 ack 端走显式回退 + 告警。
+        void this.catalog.loadStackable(cell.itemId)
         this.client.sendUseStackable(slot, 0)
       }
       return
@@ -5464,6 +6182,11 @@ class DnfWebApp {
       renderPillTooltip(this.renderer, this.text, tip.x, tip.y, tip.text)
       return
     }
+    if (tip.kind === 'world') {
+      // t112（t109 HINT-TIP-01/05）：Town Map 区域悬停多行 tooltip（PC t97 state-29：黑底白字多行；行来自 PVF worldmap/既有地区名）
+      renderWorldTooltip(this.renderer, this.text, tip.x, tip.y, tip.lines)
+      return
+    }
     if (tip.kind === 'skill') {
       const sk = this.tooltipEngine.peekSkill(this.selfJob, tip.skillId)
       if (!sk) return
@@ -5518,20 +6241,26 @@ class DnfWebApp {
     // Strictly gate "任务" on whether this NPC currently has active / turn-in / acceptable quests for the player!
     const qStatus = this.panels.getNpcQuestStatus(def.id, this.activeQuestSlots, this.acceptableQuests, this.bagItems)
     if (qStatus.hasAny) {
-      pushItem('npc_quest', '任务')
+      pushItem('npc_quest', NPC_MENU_LABELS.quest)
     }
     if (def.dialogs.length > 0 || def.questSpeech) {
-      pushItem('npc_talk', '对话')
+      pushItem('npc_talk', NPC_MENU_LABELS.talk)
     }
 
     for (const r of def.roles) {
       switch (r.role) {
         case 'item shop':
         case 'itemshop':
-          pushItem(`npc_shop:${r.arg}`, '商店')
+          // t112（t109 HINT-NPC-07）：PC t97 state-11 项名为「物品店」（旧「商店」）
+          pushItem(`npc_shop:${r.arg}`, NPC_MENU_LABELS.itemShop)
           break
         case 'sera shop':
-          pushItem('gmenu:cashshop', '装扮 / 商城')
+          // t112（t109 HINT-NPC-07）：PC t97 state-11 项名为「商城」（旧文案为自造组合）
+          pushItem('gmenu:cashshop', NPC_MENU_LABELS.cashShop)
+          break
+        // t112（t109 HINT-NPC-06）：PVF `[passpad] 0` 已有（seria.npc [role]），此前无分支 → 补「设置二级密码」入口（占位，协议未实现）
+        case 'passpad':
+          pushItem('npc_passpad', NPC_MENU_LABELS.passpad)
           break
         case 'upgrade item':
           pushItem('npc_upgrade', '装备强化')
@@ -5573,14 +6302,16 @@ class DnfWebApp {
     }
 
     if (this.npcTeachesPlayerJob(def)) {
-      pushItem('npc_learn_skill', '学习技能')
+      pushItem('npc_learn_skill', NPC_MENU_LABELS.learnSkill)
     }
     // Note: "好感度赠礼" is intentionally excluded — unreleased pre-research feature in 2011 CN 60 version!
     if (items.length === 0) {
-      pushItem('npc_talk', '对话')
+      pushItem('npc_talk', NPC_MENU_LABELS.talk)
     }
-    pushItem('npc_close', '取消')
-    return items
+    // t112（t109 HINT-NPC-07）：PC t97 state-11 菜单无「取消」项（6 项：对话/物品店/学习技能/任务/商城/设置二级密码）→ 去掉；
+    //   菜单仍可点空白处/ESC 关闭（见 main.ts「关闭 NPC 弹出菜单」）。「取消」是否存在于其它 NPC 属 [待证]。
+    // 顺序按 PC 截图：对话 → 物品店 → 学习技能 → 任务 → 商城 → 设置二级密码（其它 role 项排在任务之后、商城之前）。
+    return orderNpcMenuItems(items)
   }
 
   private renderNpcPopupMenu(): void {
@@ -5588,7 +6319,9 @@ class DnfWebApp {
     const { def } = this.popupNpc.placement
     const items = this.buildNpcMenuItems(def)
 
-    let maxW = this.text.measureWidth(def.fieldName, 12, true) + 32
+    // t112（t109 HINT-NPC-07）：PC t97 state-11 菜单标题为「赛丽亚·克鲁敏」= `def.name`（旧用 `fieldName`「赛丽亚」）
+    const title = npcMenuTitle(def)
+    let maxW = this.text.measureWidth(title, 12, true) + 32
     for (const it of items) {
       maxW = Math.max(maxW, this.text.measureWidth(it.label, 12, false) + 28)
     }
@@ -5596,7 +6329,7 @@ class DnfWebApp {
     const h = 28 + items.length * 21
     const x = Math.max(6, Math.min(634 - w, this.popupNpc.sx))
     const y = Math.max(6, Math.min(388 - h, this.popupNpc.sy))
-    this.drawDnfWindowBox(x, y, w, h, def.fieldName)
+    this.drawDnfWindowBox(x, y, w, h, title)
 
     const mp = this.input.getMousePos()
     for (let i = 0; i < items.length; i++) {
@@ -5613,9 +6346,96 @@ class DnfWebApp {
     }
   }
 
+  /**
+   * t110（t97 §6）：城镇底部引导提示条（最小版，按 t97 截图布局：底部 HUD 上方深色半透明条 + 左侧黄色「!」+ 右侧 X）。
+   * 文本来自 PVF `etc/tutorialinfo.etc` `[text] 6` → `etc/etc.chn.str` `tutorial_text_6`（见 loadHintTexts）；
+   * 未读到文本或已点 X 关闭 → 不绘制。样式为近似最小版（未逐像素复刻，见 docs/verify/t110-hint-batch1.md）。
+   */
+  private renderTownGuideBar(): void {
+    if (!townGuideBarVisible(this.guideBar, this.screen)) return
+    const r = this.renderer
+    const L = TOWN_GUIDE_BAR_LAYOUT
+    const mp = this.input.getMousePos()
+    // 条体（深色半透明）+ 细描边
+    r.drawRect(L.barX, L.barY, L.barW, L.barH, 0.04, 0.05, 0.09, 0.82)
+    r.drawOutline(L.barX, L.barY, L.barW, L.barH, 0.38, 0.4, 0.46, 0.7, 1)
+    // 左侧黄色「!」图标（近似：黄色方块 + 深色感叹号，与 PC 圆形图标有差异）
+    r.drawRect(L.iconCx - L.iconR, L.iconCy - L.iconR, L.iconR * 2, L.iconR * 2, 0.98, 0.8, 0.22, 1)
+    r.drawOutline(L.iconCx - L.iconR, L.iconCy - L.iconR, L.iconR * 2, L.iconR * 2, 0.55, 0.4, 0.08, 1, 1)
+    this.text.drawText('!', L.iconCx, L.iconCy - 8, { align: 'center', size: 14, bold: true, r: 0.2, g: 0.12, b: 0.02 })
+    // 文本（PVF 原文；白色偏暖）
+    this.text.drawText(this.guideBar.text ?? '', L.textX, L.textY, { size: 12, r: 0.96, g: 0.94, b: 0.86 })
+    // 右侧关闭 X（hover 高亮；按钮命中区与图标同域）
+    const hover = mp.x >= L.closeX && mp.x <= L.closeX + L.closeW && mp.y >= L.closeY && mp.y <= L.closeY + L.closeH
+    this.text.drawText('✕', L.closeX + L.closeW / 2, L.closeY + 2, {
+      align: 'center',
+      size: 12,
+      r: hover ? 1 : 0.78,
+      g: hover ? 0.92 : 0.76,
+      b: hover ? 0.6 : 0.72,
+    })
+    this.buttons.push({ id: TOWN_GUIDE_CLOSE_BUTTON_ID, x: L.closeX, y: L.closeY, w: L.closeW, h: L.closeH })
+  }
+
+  /**
+   * t116（t109 HINT-GUIDE-02）：etc/tutorialtip.etc 图文提示弹窗（最小闭环）。
+   *  - 数据：this.tutorialTips（25 条；title/content 已由表 4 `.str` 解析；image 为 `Sprite/Interface/TutorialTip/bNN.img`）。
+   *  - 显示时机 PC 未实测：首进城自动展示第 1 条（autoShowTutorialTip），「下一条」按 no 顺序翻页，「关闭」本会话不再显示。
+   *  - 图片：若 `getFrame(image, 0)` 已缓存（loadHintTexts 预热/或打开时加载）则等比缩放显示；否则仅文本（不阻断）。
+   *  - 样式/坐标/触发为最小占位（非 PC 实测），见 docs/verify/t116-hint-batch3.md 遗留。
+   */
+  private renderTutorialTipModal(): void {
+    const st = this.tutorialTipState
+    const tips = this.tutorialTips
+    if (st.index < 0 || st.index >= tips.length) return
+    const tip = tips[st.index]
+    const L = TUTORIAL_TIP_LAYOUT
+    this.drawDnfWindowBox(L.x, L.y, L.w, L.h, tip.title)
+    const topY = L.textY + 6
+    const frame = tip.image ? this.getFrame(tip.image, 0) : null
+    if (frame) {
+      const scale = Math.min(L.imageMaxW / Math.max(1, frame.w), L.imageMaxH / Math.max(1, frame.h), 1)
+      const iw = Math.max(1, Math.round(frame.w * scale))
+      const ih = Math.max(1, Math.round(frame.h * scale))
+      this.drawImgFrame(tip.image, 0, L.x + L.w - iw - L.padX, topY, false, iw, ih)
+    }
+    const contentW = frame ? L.w - L.padX * 2 - L.imageMaxW - 10 : L.w - L.padX * 2
+    const lines = this.text.wrapLines(tip.content, contentW, 12, false)
+    const maxLines = Math.max(1, Math.floor((L.y + L.h - 34 - topY) / 17))
+    for (let i = 0; i < Math.min(lines.length, maxLines); i++) {
+      this.text.drawText(lines[i], L.x + L.padX, topY + i * 17, { size: 12, r: 0.94, g: 0.92, b: 0.86 })
+    }
+    // 底部按钮：下一条（还有下一条时）/ 关闭
+    const mp = this.input.getMousePos()
+    const bh = 22
+    const by = L.y + L.h - bh - 10
+    const drawTipBtn = (id: string, label: string, bx: number, bw: number): void => {
+      const hover = mp.x >= bx && mp.x <= bx + bw && mp.y >= by && mp.y <= by + bh
+      const r = this.renderer
+      r.drawRect(bx, by, bw, bh, hover ? 0.20 : 0.10, hover ? 0.30 : 0.17, hover ? 0.44 : 0.26, 0.96)
+      r.drawOutline(bx, by, bw, bh, 0.55, 0.65, 0.78, 0.95, 1)
+      this.text.drawText(label, bx + bw / 2, by + 4, { align: 'center', size: 11, r: 0.95, g: 0.9, b: 0.72 })
+      this.buttons.push({ id, x: bx, y: by, w: bw, h: bh })
+    }
+    const closeW = 78
+    const closeX = L.x + L.w - L.padX - closeW
+    drawTipBtn(TUTORIAL_TIP_CLOSE_BUTTON_ID, '关闭', closeX, closeW)
+    if (st.index + 1 < tips.length) drawTipBtn(TUTORIAL_TIP_NEXT_BUTTON_ID, '下一条', closeX - 88, closeW)
+    this.text.drawText(`${st.index + 1}/${tips.length}`, L.x + L.w - L.padX, L.y + 6, {
+      align: 'right',
+      size: 11,
+      r: 0.85,
+      g: 0.85,
+      b: 0.78,
+    })
+  }
+
   private renderNpcDialogWindow(): void {
     if (!this.dialogNpc) return
-    const { def, dialogIdx, customText } = this.dialogNpc
+    const { def, customText } = this.dialogNpc
+    // t116：任务态脚本（标题任务名 / solveMsg / conditionMsg / dialogs）+ 分页光标
+    const script = this.dialogNpc.script ?? buildNpcDialogScript(def, { customText })
+    const cursor0 = this.dialogNpc.cursor ?? initialDialogCursor()
 
     // Draw NPC Big Portrait behind/above left of native 618x165 dialog window (Map/Npc/NpcFace01..03.img)
     if (def.bigFace) {
@@ -5630,29 +6450,45 @@ class DnfWebApp {
       this.drawDnfWindowBox(bx, by, bw, bh, def.name)
     }
 
-    this.text.drawText(def.name || def.fieldName, bx + 22, by + 16, {
+    const npcName = def.name || def.fieldName
+    // t116（t97 state-05）：任务态标题「NPC 名 / 任务名」（如「赛丽亚·克鲁敏 / 与赛丽亚的初次见面」）；
+    // 无任务态时仍按 t110：hasFavor → 「好感度：」标签（数值不显示）。
+    const header = script.title ? `${npcName} / ${script.title}` : npcName
+    this.text.drawText(header, bx + 22, by + 16, {
       size: 13,
       bold: true,
       r: 1.0,
       g: 0.88,
       b: 0.52,
     })
-
-    const rawText =
-      customText ??
-      def.dialogs[dialogIdx]?.text ??
-      def.questSpeech ??
-      `您好，我是${def.fieldName}！愿阿拉德的微风指引您的旅途。`
-
-    const lines = this.text.wrapLines(rawText, bw - 56, 12, false)
-    for (let i = 0; i < Math.min(5, lines.length); i++) {
-      this.text.drawText(lines[i], bx + 24, by + 42 + i * 18, { r: 0.94, g: 0.92, b: 0.86 })
+    // t110（t97 §6）：PC 实测无任务态的对话标题为「赛丽亚·克鲁敏   好感度：」（hasFavor = PVF `[favorable relationship]`）。
+    // 好感度数值：PVF `[favorable relationship]` 段有 `[default favor] 2100` 等数据，但 parseNpc 当前未解析该段、
+    // PC 数值显示格式未实测 → 只显示标签不显示数值（不臆造）；任务态（有任务名标题）时不叠加该标签（t97 state-05 未见）。
+    if (!script.title && def.hasFavor) {
+      const nw = this.text.measureWidth(npcName, 13, true)
+      this.text.drawText('好感度：', bx + 22 + nw + 18, by + 17, { size: 12, r: 0.86, g: 0.83, b: 0.72 })
     }
 
-    const hasNext = !customText && dialogIdx + 1 < def.dialogs.length
-    if (hasNext) {
+    // t116（t109 HINT-NPC-04）：长文本按 wrapLines 结果分页（每页 5 行），不再 `Math.min(5, lines.length)` 硬截断；
+    // 文本全部来自 PVF（solveMsg / conditionMsg / npc.chn.str dialogs / questSpeech）；
+    // 无任何文本时显示明示占位 `（无对话文本）`（原自造问候语已移除）。
+    const pageCounts = this.npcDialogPageCounts(script)
+    const entryIdx = Math.min(cursor0.entryIdx, script.entries.length - 1)
+    const entryText = script.entries[entryIdx] ?? ''
+    const lines = this.text.wrapLines(entryText, NPC_DIALOG_TEXT_WIDTH, 12, false)
+    const pages = paginateDialogLines(lines, NPC_DIALOG_LINES_PER_PAGE)
+    const pageIdx = Math.min(cursor0.pageIdx, pages.length - 1)
+    const cur: DialogCursor = { entryIdx, pageIdx }
+    const pageLines = pages[pageIdx] ?? []
+    for (let i = 0; i < pageLines.length; i++) {
+      this.text.drawText(pageLines[i], bx + 24, by + 42 + i * 18, { r: 0.94, g: 0.92, b: 0.86 })
+    }
+
+    // 有下一页（翻页）或下一条对话时才显示 Space 提示（PVF 无该文案；PC t97 截图未见；为分页可用性的最小自造提示，见报告遗留）
+    const hint = dialogCursorHint(cur, pageCounts)
+    if (hint && !customText) {
       this.drawSpriteButton('npc_talk', UI_IMGS.npcDialog, [16, 16, 16, 16], bx + bw - 114, by + bh - 40)
-      this.text.drawText(`(${dialogIdx + 1}/${def.dialogs.length}) Space继续`, bx + bw - 122, by + bh - 28, {
+      this.text.drawText(`${dialogCursorCounter(cur, pageCounts)} ${hint}`, bx + bw - 122, by + bh - 28, {
         align: 'right',
         size: 11,
         r: 0.96,

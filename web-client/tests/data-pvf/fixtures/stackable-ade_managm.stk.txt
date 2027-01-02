@@ -1,0 +1,24 @@
+[name] <13::name_1119>
+[name2] <13::name2_1119>
+[grade] 1
+[attach type] `[free]`
+[rarity] 2
+[usable job]
+`[all]`
+[/usable job]
+[minimum level] 1
+
+[stack limit] 1000
+[icon] `Item/stackable/consumption.img` 174
+[field image] `Item/FieldImage.img` 32
+
+[stackable type] `[waste]` 1
+[price] 10
+
+[move wav] `POTION_TOUCH`
+
+[mp recovery] `%` 30 1000 `myself`
+
+
+
+

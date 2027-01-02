@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "description": "版本 profile 的策略枚举与缺失回退矩阵（rev2, t33）。运行时读的是 profile.compat.fallbackPolicy / driftPolicy；combat/monster 的未证实系数在 profile 中为 unverified(value=null)，本文件 provisionalFallbacks 只是 web 现状回退候选，启用前必须在 profile 标 provisional(fallback=true)+来源并告警，或运行时显式回退并告警。原则：引擎/数值事实缺失时宁可降级并告警，也不把 web 现状或他版本数值冒充 PC 事实；服务端权威数据（角色/掉落/经验）永不在客户端伪造。",
+  "fallbackPolicies": {
+    "inherit-with-warnings": {
+      "when": "profile.inherits 非空，且某项在父 profile.compat.inheritable 白名单内",
+      "behavior": "取父 profile 的值；对每项继承记录一条 warning 级日志（含来源 profileId）；mustRevalidate 中的项不得继承（校验器强制）。combat/monster 不在 A5 的 inheritable 白名单内。"
+    },
+    "strict": {
+      "when": "任何必填字段未核实（null/缺失）或校验器报错",
+      "behavior": "拒绝加载该 profile（mode=rejected），Web 端停在遮罩提示，不进入 pvf-only。"
+    },
+    "pvf-only": {
+      "when": "profile.engine === null（引擎常量未逆向/未实测），如 A5 草稿",
+      "behavior": "忽略一切引擎常量（不得套用 A12 行走/重力/受击数值）；仅使用 PVF 数据字段与资源；在诊断面板标注「引擎常量未校准」；物理/战斗若必须有引擎常量则禁用对应玩法或使用显式标注的占位，占位值不得来自 A12 profile。mode=pvf-only 且 engineConstantsAllowed=false，必须告警。"
+    }
+  },
+  "driftPolicies": {
+    "accept-if-structure-ok": {
+      "when": "服务端 PVF_EDITING 改写了 Script.pvf，manifest 中 sha256 与 profile.detect.pvf.sha256 不一致",
+      "behavior": "执行 PVF 头（guidLen/formatVersion/fileCount/treeKey 校验）、pvf.lists 存在性、pvf.ruleFiles 必填标签校验；全部通过则继续用 code 对应 profile，并记录 pvfDrift 告警（含旧/新 sha256 摘要）；任一失败按 reject 处理。"
+    },
+    "warn-and-accept": {
+      "behavior": "容忍 sha256 漂移，仅告警；结构校验仍执行但只记录诊断。仅用于开发期。"
+    },
+    "reject": {
+      "behavior": "sha256 必须精确匹配 profile.detect.pvf.sha256，否则拒绝加载该 profile。用于资源/指纹未稳定的草稿（A5 当前）。"
+    }
+  },
+  "matchedModes": {
+    "matchedEnum": ["exact", "drifted", "compatible", "unknown"],
+    "modeEnum": ["exact", "drifted", "compatible", "pvf-only", "rejected"],
+    "deprecated": ["default", "fallback"],
+    "mapping": {
+      "unknown": { "mode": "rejected", "engineConstantsAllowed": false, "warn": true, "note": "未命中任何已登记 profile：不进入依赖引擎常量的玩法；不得套用 A12 常量；不得因存在 pvf-only 档案而进入 pvf-only。" },
+      "exact": { "mode": "exact", "engineConstantsAllowed": true, "warn": false, "note": "仅当 profile.engine!==null 且 fallbackPolicy!=='pvf-only'；否则按下行 pvf-only。" },
+      "drifted": { "mode": "drifted", "engineConstantsAllowed": true, "warn": true, "note": "结构校验通过且 driftPolicy 允许；否则视为 unknown→rejected。" },
+      "compatible": { "mode": "compatible", "engineConstantsAllowed": true, "warn": true, "note": "无 code 但软指纹命中；若 profile.engine===null 或 fallbackPolicy==='pvf-only' 则 mode=pvf-only。" },
+      "hit-with-engine-null-or-pvf-only": { "mode": "pvf-only", "engineConstantsAllowed": false, "warn": true, "note": "仅当 matched∈{exact,drifted,compatible} 且命中 profile 且（profile.engine===null 或 profile.compat.fallbackPolicy==='pvf-only'）。" }
+    },
+    "examples": "examples/resolution-cases.json（validate-profile.mjs 回归；8/8 通过）"
+  },
+  "provisionalFallbacks": {
+    "description": "web 现状硬编码值（非 PC 实证）作为「显式回退占位」的登记表。它们不得写进 profile 的 verified；A12 baseline 对应项为 unverified(value=null)。运行时若启用任一回退，必须记录 warning（含以下 path），并在诊断中标注 provisional。D2 可按字段决定禁用玩法或使用回退。",
+    "entries": [
+      { "path": "combat.crit.rate", "webValue": 0.28, "source": "web-client/src/dungeonEngine.ts:3223", "status": "provisional", "note": "PC 暴击率合成公式未定位（combat-skill-damage.md §5.3）；不得把 0.28 当 A12 事实" },
+      { "path": "combat.crit.damageMultiplier", "webValue": 1.5, "source": "web-client/src/dungeonEngine.ts:3225", "status": "provisional", "note": "暴击倍率未定位" },
+      { "path": "combat.crit.backAttackMultiplier", "webValue": 1.08, "source": "web-client/src/dungeonEngine.ts:3225", "status": "provisional", "note": "背击倍率未定位；背击独立暴击率见 t2 §5.3" },
+      { "path": "combat.variance.damageRoll", "webValue": "0.92..1.08", "source": "web-client/src/dungeonEngine.ts:3224", "status": "provisional", "note": "伤害浮动未定位；注意与已实证的击退/浮空浮动 0.9~1.1、0.8~1.2 不同（后者在 profile combat.variance.horizontal/vertical，verified）" },
+      { "path": "combat.multiplier.skillLevelBase", "webValue": 1.65, "source": "web-client/src/dungeonEngine.ts:1520", "status": "provisional", "note": "PC 技能倍率来自 .skl [level info] 列 0/3（数据高、组合低）；1.65 为 web 自造" },
+      { "path": "combat.multiplier.skillLevelStep", "webValue": 0.13, "source": "web-client/src/dungeonEngine.ts:1520", "status": "provisional", "note": "同上；web 自造" },
+      { "path": "combat.cooldown.clampMinMs", "webValue": 700, "source": "web-client/src/dungeonEngine.ts:1504", "status": "provisional", "note": "PC 是否有全局冷却钳制未定位；[cool time] 本身来自 .skl（PVF 毫秒值）" },
+      { "path": "combat.cooldown.clampMaxMs", "webValue": 25000, "source": "web-client/src/dungeonEngine.ts:1504", "status": "provisional", "note": "同上；默认 2400ms 亦为 web 回退" },
+      { "path": "monster.moveSpeed.toPxPerSec", "webValue": "clamp(moveSpeed/260, 0.85, 2.1) px/tick", "source": "web-client/src/dungeonEngine.ts:3390-3391", "status": "provisional", "note": "PVF 注释写 px/sec，但 EXE 是否再缩放未定位（monster-dungeon-ai.md §5.3/U4）；boss ×1.2、Y ×0.65 同处 3391-3393" },
+      { "path": "monster.rhythm.attackDelayFallbackMs", "webValue": 1500, "source": "web-client/src/pvfCatalog.ts:2763,2785（下限 400）", "status": "provisional", "note": "PVF [attack delay] 517 个 .mob 实测 300..7000ms（1500/2000 最常见）；PC 标签缺失时的缺省未定位" },
+      { "path": "monster.rhythm.thinkTermFallbackMs", "webValue": 500, "source": "docs/reverse/monster-dungeon-ai.md §3.1 统计（中位 500）", "status": "provisional", "note": "PVF [think term] 648 个 .mob；PC 缺省未定位" },
+      { "path": "monster.rhythm.destinationChangeTermFallbackMs", "webValue": 500, "source": "docs/reverse/monster-dungeon-ai.md §3.1 统计（500/1000 最常见）", "status": "provisional", "note": "PVF [destination change term] 647 个 .mob；PC 缺省未定位" },
+      { "path": "monster.damage.hpBase", "webValue": "95 + lv²×7.5 + lv×38", "source": "web-client/src/dungeonEngine.ts:752-756", "status": "provisional", "note": "web 自造血量公式（audit W-MOB-01）；PC 客户端血量由 0:29/服务端与 .mob [ability category] 驱动" },
+      { "path": "monster.damage.attackBase", "webValue": "12 + lv×4.5（难度 ×(1+0.25×diff)）", "source": "web-client/src/dungeonEngine.ts:3357", "status": "provisional", "note": "web 自造怪物伤害（audit W-HIT-03）；PC 由 .atk/.skl 与客户端本地计算" },
+      { "path": "monster.hitRecovery.formulaScale", "webValue": "clamp(520 - hitRecovery×0.22, 220, 560)", "source": "web-client/src/dungeonEngine.ts:3350-3398（audit W-MOB-02）", "status": "provisional", "note": "怪物是否沿用玩家受击公式未证实（monster-dungeon-ai.md §10 U6）" },
+      { "path": "monster.reachPx.melee", "webValue": 72, "source": "web-client/src/dungeonEngine.ts:3355", "status": "provisional", "note": "PC 由 .atk/.ani 攻击框驱动（§6.1）；72/180 为 web 自造" },
+      { "path": "monster.reachPx.ranged", "webValue": 180, "source": "web-client/src/dungeonEngine.ts:3355", "status": "provisional", "note": "同上" }
+    ]
+  },
+  "matrix": [
+    { "layer": "pvf", "field": ".chr [initial value] 子键", "missing": "按 0/缺省处理，告警", "owner": "D2（web-client）", "note": "不得回退到 A12 硬编码数值" },
+    { "layer": "pvf", "field": ".atk 整个文件", "missing": "loadPvfAtk 返回 null → 该攻击无属性（physic/none/damage）", "owner": "D2" },
+    { "layer": "pvf", "field": ".atk [push aside]", "missing": "标签缺失 → 100；标签存在但不可解析 → 0", "owner": "web-client 现状 pvfCatalog.ts:2956/2977" },
+    { "layer": "pvf", "field": ".mob 数值字段", "missing": "width 36 / weight 45000 / hit recovery 500 / move speed 300 / attack delay 1500 / sight 300（带下限 clamp）", "owner": "web-client 现状 pvfCatalog.ts:2757-2786", "note": "是 web 端回退，不是 PC 事实；profile 可由字段表覆盖" },
+    { "layer": "pvf", "field": ".mob motion 路径", "missing": "stay 缺失 → move/attack←stay, damage←stay, damage2←damage, down←damage, overturn←down", "owner": "web-client 现状 pvfCatalog.ts:2806-2814" },
+    { "layer": "pvf", "field": ".skl [level info]", "missing": "首值不在 1..32 或缺失 → levelInfoRows 为空 → level 查询返回 null", "owner": "web-client 现状 pvfCatalog.ts:2899-2904" },
+    { "layer": "pvf", "field": ".ani 整个文件", "missing": "AniDef.frames 为空 → sampleAniFrame 返回 null → 占位", "owner": "D2" },
+    { "layer": "pvf", "field": ".ani [delay]", "missing": "100ms；标注值下限 16ms", "owner": "web-client 现状 pvfFormat.ts:222/266" },
+    { "layer": "pvf", "field": ".ani 未知 prop tag", "missing": "停止该帧属性扫描，不报错", "owner": "web-client 现状 pvfFormat.ts:319-322" },
+    { "layer": "pvf", "field": ".lst 索引缺失", "missing": "对应目录为空（城镇/NPC/任务等不可用），告警；pvf.lists 中列出的核心 .lst 缺失视为版本不兼容", "owner": "D2" },
+    { "layer": "pvf", "field": "pvf.ruleFiles 必填标签", "missing": "该 ruleFile.required=true 时记 error 级诊断并拒绝该 profile；false 时告警", "owner": "D2" },
+    { "layer": "engine", "field": "engine（整个对象）", "missing": "engine=null → mode=pvf-only（见上）；baseline profile 不允许为 null", "owner": "D2" },
+    { "layer": "engine", "field": "engine 任意子项", "missing": "schema 必填；profile 校验失败 → 不得运行（strict）", "owner": "校验器 + D2" },
+    { "layer": "engine", "field": "起跳 vz", "missing": "按 .chr [jump power]（.tvmp sub_1FB4D77 静态不可读；动态校准归 t4）", "owner": "reverse-ida / runtime-capture" },
+    { "layer": "engine.hit.hitstopScaleMs", "field": "顿帧（hit stop）", "missing": "未定位：A12 全量 .atk 无 [hit stop] 标签（t2 确认）；CAttackInfo+228 是 [human active status rate]；core.json hitStop:60 是 extract_pack 工具默认值（t1/t34 更正）。hitstopScaleMs 只是受击硬直换算 333.0，不得当作顿帧实证。", "owner": "t1/t34 / D2", "note": "不得在 profile 里新增 hitStop 实证值；缺失时禁用顿帧或显式回退并告警" },
+    { "layer": "combat", "field": "combat.crit.* / combat.multiplier.* / combat.cooldown.*（暴击率、暴击倍率、背击、技能倍率、冷却钳制）", "missing": "A12 为 unverified(value=null)：PC 合成公式/钳制未在 DNF.exe 定位。运行时按 fallback-policy.provisionalFallbacks 显式回退（provisional，必须告警）或禁用该效果；不得写成 verified，不得静默套用。", "owner": "D2/线B（t13）", "note": "web 现状 0.28/1.5/1.08/±8%/1.65+0.13L/700..25000 仅登记为 provisional 回退" },
+    { "layer": "combat", "field": "combat.variance.horizontal/vertical", "missing": "A12 verified 0.9~1.1 / 0.8~1.2（击退/浮空随机浮动，dbl_10D6538/540/548/550）；若某版本缺值 → unverified/null，不得沿用他版本", "owner": "D2/线B" },
+    { "layer": "combat", "field": "combat.scales.*（属性读入 10.0 / 千分比 0.01 / 百分比 100.0 / .skl 压平 0.9）", "missing": "A12 verified（有地址）；其它版本若缺 → unverified/null 并禁用依赖该缩放的换算", "owner": "D2/线B" },
+    { "layer": "monster", "field": "monster.attackSpeed.permilleBase", "missing": "A12 verified 1000（.mob [attack speed] 注释 1000=100%）；缺 → unverified/null", "owner": "D2/线B" },
+    { "layer": "monster", "field": "monster.moveSpeed.toPxPerSec / rhythm.* / damage.* / hitRecovery.* / reachPx.*", "missing": "A12 unverified(null)：速度换算、节奏缺省、HP/伤害公式、硬直、攻击距离均未实证。运行时仅可按 provisionalFallbacks 显式回退（并告警）或禁用；或直接读取 .mob/.atk 数据驱动（[attack delay]/[cooltime]/[think term] 等字段）", "owner": "D2/线B（t13）", "note": "怪物数值优先由 .mob/.atk 字段驱动，不写成版本常量" },
+    { "layer": "combat/monster", "field": "A5（ch5）的 combat / monster", "missing": "profile 中显式为 null；inheritable 不含 combat/monster；mustRevalidate 含 combat/monster → 不得继承 A12 系数。若被使用 → 拒绝/告警并进入 pvf-only", "owner": "t23/t25 / D2", "note": "校验器强制 baseline 不允许 provisional；A5 draft 的 combat/monster 为 null 通过校验" },
+    { "layer": "assets", "field": "NPK 内子条目/IMG 帧", "missing": "空帧/空图（rgba=null），不炸整图；诊断记 missingAsset", "owner": "D2" },
+    { "layer": "assets", "field": "音频 ID/文件", "missing": "静音（loadAudio 返回 null）；跳过并可选记日志", "owner": "D2" },
+    { "layer": "assets", "field": "audio.xml 本身", "missing": "MUSIC/EFFECT/RANDOM 映射为空 → 仅支持直接 PVF 音频路径；诊断告警", "owner": "D2" },
+    { "layer": "assets", "field": "manifestVersion 不匹配", "missing": "仅告警（清单摘要随游戏目录变化）；不单独否决 profile，需配合 pvf sha256/结构校验", "owner": "D2" },
+    { "layer": "assets", "field": "/api/update/manifest 不可达", "missing": "现有 pvfWorker.ts:263-267 已回退 OPFS 缓存 manifest_latest.json；缓存也没有 → 抛错", "owner": "web-client 现状" },
+    { "layer": "authority", "field": "服务端规则/RulesCatalog", "missing": "以服务端下发/计算为准，客户端不复算、不兜底", "owner": "protocol-analyst / D2" },
+    { "layer": "authority", "field": "authority.protocol.cmdKey", "missing": "null → 该版本线格式按 t8/t21 补齐；禁止套用 A12 密钥", "owner": "protocol-engineer" },
+    { "layer": "detect", "field": "未知 profile / 未匹配 PVF（matched=unknown）", "missing": "mode=rejected：不进入任何玩法（尤其不进入依赖引擎常量的玩法）；遮罩提示并提示服务端切换或补充 profile。不得映射为 pvf-only，不得套用 A12 常量。", "owner": "D2" }
+  ]
+}

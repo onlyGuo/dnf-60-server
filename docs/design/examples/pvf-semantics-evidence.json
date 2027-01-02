@@ -1,0 +1,386 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2027-01-01T14:20:00+08:00",
+  "status": "seed",
+  "description": "t58 种子证据表（PVF 标记/字段的实证等级与来源）。t56（reverse-ai）产出的 docs/audit/pvf-semantics-evidence.json 落盘后为权威，本文件保留为无 t56 输出时的门禁输入。扫描器 web-client/scripts/audit/scan-unverified-semantics.mjs 默认优先读取 docs/audit/pvf-semantics-evidence.json。",
+  "levels": {
+    "verified": "至少两条独立证据（伪代码/IDA 地址 + PVF 数据/服务端脚本/动态实测中的另一类），可用于玩法行为",
+    "provisional": "有依据但不完整（单一来源、统计中位、注释说明）或历史 web 回退值；仅允许：显式回退 + 去重告警 + 登记表",
+    "unverified": "无直接行为证据（只有名字/位置/单点观测），禁止静默消费；必须显式回退/禁用并登记",
+    "unknown": "含义完全未知；只允许解析保留（diagnostic），不得参与玩法逻辑"
+  },
+  "highFrequencyThreshold": 0.9,
+  "minIndependentSourcesForVerified": 2,
+  "entries": [
+    {
+      "id": "map.monster.fixed",
+      "kind": "pvf-tag",
+      "name": "fixed",
+      "identifiers": ["isFixed", "fixed"],
+      "where": ".map [monster] 行尾标记（反引号包裹 `[fixed]`）",
+      "evidenceLevel": "unverified",
+      "independentSources": 3,
+      "coverage": { "present": 16219, "total": 16222, "ratio": 0.999814, "source": "docs/reverse/monster-dungeon-ai.md:303（t3 行统计）" },
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §10 U7（:630）：[fixed]/[ratio] 语义未确认，仅有样本数值、无伪代码证据",
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:323-356：服务端只按 [boss]/[super champion]/[champion] 判 role，不消费 [fixed]",
+        "共现反证：16,219 行带 [fixed] 且 [normal] 共 16,000 行（t3 :303 / t55 注释），与「fixed=原地不移动」矛盾"
+      ],
+      "note": "t49 事故根因：把 [fixed] 当「原地不追击」→ 99.4% 怪物站桩。t55 已撤销该推断，fixed 仅保留为诊断字段；任何把 [fixed] 用于限制移动/追击/攻击的消费必须被门禁拦截。",
+      "prohibitedPatterns": ["restrict-movement", "restrict-attack"]
+    },
+    {
+      "id": "map.monster.ratio",
+      "kind": "pvf-tag",
+      "name": "ratio",
+      "identifiers": ["isRatio"],
+      "where": ".map [monster] 行尾标记 `[ratio]`",
+      "evidenceLevel": "unverified",
+      "independentSources": 2,
+      "coverage": { "present": 3, "total": 16222, "ratio": 0.000185, "source": "docs/reverse/monster-dungeon-ai.md:303" },
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §10 U7（:630）：[ratio] 语义未实证",
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:323-356：服务端不消费"
+      ],
+      "note": "仅解析保留；不得据此改变玩法。",
+      "prohibitedPatterns": ["restrict-movement", "restrict-attack", "gameplay-modifier"]
+    },
+    {
+      "id": "map.monster.normal",
+      "kind": "pvf-tag",
+      "name": "normal",
+      "identifiers": ["isNormal"],
+      "where": ".map [monster] 行尾标记 `[normal]`",
+      "evidenceLevel": "unverified",
+      "independentSources": 2,
+      "coverage": { "present": 16000, "total": 16222, "ratio": 0.986315, "source": "docs/reverse/monster-dungeon-ai.md:303" },
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §10 U7（:630）未给出 [normal] 语义证据；仅解析字段",
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:323-356：服务端不消费 [normal]"
+      ],
+      "note": "高频（98.6%）；同样不得作为限制性玩法语义。",
+      "prohibitedPatterns": ["restrict-movement", "restrict-attack"]
+    },
+    {
+      "id": "map.monster.champion",
+      "kind": "pvf-tag",
+      "name": "champion",
+      "identifiers": ["isChampion"],
+      "where": ".map [monster] 行尾标记 `[champion]`",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "coverage": { "present": 23, "total": 16222, "ratio": 0.001418, "source": "docs/reverse/monster-dungeon-ai.md:303" },
+      "sources": [
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:348-356：含 [champion] → role=1（同文件 super champion→2、boss→3）",
+        "docs/compare/web-vs-pc.md §6 AI-05 / t3 §6.4：协议 role 0..3，1=champion"
+      ],
+      "note": "role 判定有服务端源码 + 协议字段两条独立证据。"
+    },
+    {
+      "id": "map.monster.superChampion",
+      "kind": "pvf-tag",
+      "name": "super champion",
+      "identifiers": ["isSuperChampion"],
+      "where": ".map [monster] 行尾标记 `[super champion]`",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "coverage": { "present": null, "total": 16222, "ratio": null, "source": "docs/reverse/monster-dungeon-ai.md:303 未单列计数" },
+      "sources": [
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:348-356：含 [super champion] → role=2",
+        "docs/compare/web-vs-pc.md §6 AI-05 / t3 §6.4：协议 role 0..3"
+      ],
+      "note": "role 判定有服务端源码 + 协议字段证据。"
+    },
+    {
+      "id": "map.monster.boss",
+      "kind": "pvf-tag",
+      "name": "boss",
+      "identifiers": ["isBoss"],
+      "where": ".map [monster] 行尾标记 `[boss]`",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "coverage": { "present": 199, "total": 16222, "ratio": 0.012268, "source": "docs/reverse/monster-dungeon-ai.md:303" },
+      "sources": [
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:348-356：含 [boss] → role=3",
+        "docs/compare/web-vs-pc.md §6 AI-05 / ROOM-02：协议 role 0..3，3=Boss"
+      ]
+    },
+    {
+      "id": "map.monster.role",
+      "kind": "pvf-field",
+      "name": "monster role (derived)",
+      "identifiers": ["role"],
+      "where": "由 [boss]/[super champion]/[champion] 派生",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "src/main/java/com/dnfcn/server/pvf/catalog/DungeonCatalog.java:348-356",
+        "docs/compare/web-vs-pc.md §6 AI-05（role 0..3；3=Boss；APC kind 5..8 另计）"
+      ]
+    },
+    {
+      "id": "mob.thinkTerm",
+      "kind": "pvf-field",
+      "name": "[think term]",
+      "identifiers": ["thinkTermMs"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §4/§5：648 行，10..3000ms，中位 500ms（单一数据来源）"
+      ],
+      "note": "语义仅由字段名/统计推断，EXE 消费点未定位；缺失回退键 monster.rhythm.thinkTermFallbackMs（显式回退+告警）。"
+    },
+    {
+      "id": "mob.destinationChangeTerm",
+      "kind": "pvf-field",
+      "name": "[destination change term]",
+      "identifiers": ["destinationChangeTermMs"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §4/§5：647 行，中位 500ms（单一数据来源）"
+      ]
+    },
+    {
+      "id": "mob.moveSpeed",
+      "kind": "pvf-field",
+      "name": "[move speed]",
+      "identifiers": ["moveSpeed"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §4/§5：1,135 行，注释「단위 : px/sec」；EXE 是否再缩放未定位（U4）"
+      ]
+    },
+    {
+      "id": "mob.attackDelay",
+      "kind": "pvf-field",
+      "name": "[attack delay]",
+      "identifiers": ["attackDelayMs"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5（统计；EXE 消费点未定位）"]
+    },
+    {
+      "id": "mob.attackSpeed",
+      "kind": "pvf-field",
+      "name": "[attack speed]",
+      "identifiers": ["attackSpeed"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §3.1：注释 1000=100%（单一来源）"]
+    },
+    {
+      "id": "mob.sight",
+      "kind": "pvf-field",
+      "name": "[sight]",
+      "identifiers": ["sight"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5：539 行，旧式视野半径"]
+    },
+    {
+      "id": "mob.vision",
+      "kind": "pvf-field",
+      "name": "[vision]",
+      "identifiers": ["vision"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5：594 行，新式视野半径"]
+    },
+    {
+      "id": "mob.warlike",
+      "kind": "pvf-field",
+      "name": "[warlike]",
+      "identifiers": ["warlike"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5：893 行（好战度）"]
+    },
+    {
+      "id": "mob.keepDistance",
+      "kind": "pvf-field",
+      "name": "[keep distance with target]",
+      "identifiers": ["keepDistanceWithTarget"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5：602 行（px）"]
+    },
+    {
+      "id": "mob.hitRecovery",
+      "kind": "pvf-field",
+      "name": "[hit recovery]",
+      "identifiers": ["hitRecovery"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5（统计；怪物是否沿用玩家公式未证实 U6）"]
+    },
+    {
+      "id": "mob.weight",
+      "kind": "pvf-field",
+      "name": "[weight]",
+      "identifiers": ["weight"],
+      "where": ".mob",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §4/§5：10g 注释；击退缩放公式未定位"]
+    },
+    {
+      "id": "mob.aiPattern",
+      "kind": "pvf-field",
+      "name": "[ai pattern] → .ai",
+      "identifiers": ["aiPattern"],
+      "where": ".mob → .ai（Event/DestinationSelect/Action/MoveMethod）",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/monster-dungeon-ai.md §3/§5：CNRDAIThink 结构已知，但 .ai 关键字→枚举映射未定位（§10）"]
+    },
+    {
+      "id": "atk.damageReaction",
+      "kind": "pvf-field",
+      "name": "[damage reaction]",
+      "identifiers": ["damageReaction"],
+      "where": ".atk → CAttackInfo+236",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "docs/reverse/combat-skill-damage.md §2.2：loadAtk 伪代码 [damage reaction] → CAttackInfo+236；四值 none/damage/down/damage except human → 0/1/2/3",
+        "docs/reverse/motion-physics.md §5.2 sub_5062F0 分支（1→800、2→400）+ 全量 .atk 计数 3,569（captain 全量确认）"
+      ]
+    },
+    {
+      "id": "atk.pushAside",
+      "kind": "pvf-field",
+      "name": "[push aside]",
+      "identifiers": ["pushAside"],
+      "where": ".atk → CAttackInfo+240",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/combat-skill-damage.md §2.2：loadAtk 偏移；sub_5062F0 不直接消费 push aside（t1 §11）"]
+    },
+    {
+      "id": "atk.liftUp",
+      "kind": "pvf-field",
+      "name": "[lift up]",
+      "identifiers": ["liftUp"],
+      "where": ".atk → CAttackInfo+248",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/combat-skill-damage.md §2.2：偏移；浮空公式 vz 由 .tvmp 提供（t4 受阻）"]
+    },
+    {
+      "id": "atk.hitInfo",
+      "kind": "pvf-field",
+      "name": "[hit info]（两数值）",
+      "identifiers": ["hitInfoValues", "atkHitInfoValues"],
+      "where": ".atk [hit info]",
+      "evidenceLevel": "unverified",
+      "independentSources": 2,
+      "sources": [
+        "docs/reverse/monster-dungeon-ai.md §10 U5 / §6.1：两数值含义未确认",
+        "docs/compare/web-vs-pc.md BOX-05 / PROTO：t3 标注含义待校；代码以首个正数作攻击距离候选（atk.hitInfo.unconfirmed）"
+      ],
+      "note": "只允许作为显式 provisional 候选并告警（monsterAi.ts resolveMonsterReach 已带 warning/fallbackUsed）。",
+      "prohibitedPatterns": ["restrict-movement", "restrict-attack", "gameplay-modifier"]
+    },
+    {
+      "id": "atk.knuckBack",
+      "kind": "pvf-field",
+      "name": "[knuck back]（原文拼写）",
+      "identifiers": ["knuckBack"],
+      "where": ".atk → CAttackInfo+280",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/combat-skill-damage.md §2.2：偏移与计数 516（captain 全量确认）；行为消费点未定位"]
+    },
+    {
+      "id": "atk.bounce",
+      "kind": "pvf-field",
+      "name": "[bounce]",
+      "identifiers": ["bounce"],
+      "where": ".atk → CAttackInfo+312",
+      "evidenceLevel": "provisional",
+      "independentSources": 1,
+      "sources": ["docs/reverse/combat-skill-damage.md §2.2：偏移与计数 133；语义未定位"]
+    },
+    {
+      "id": "atk.forceHitStunTime",
+      "kind": "pvf-field",
+      "name": "[force hit stun time]",
+      "identifiers": ["forceHitStunTime"],
+      "where": ".atk → CAttackInfo+432",
+      "evidenceLevel": "unverified",
+      "independentSources": 1,
+      "sources": ["docs/reverse/combat-skill-damage.md §5.1 / captain 全量确认：仅 1 处（cutandgrabbackhit.atk=1000ms）"]
+    },
+    {
+      "id": "atk.humanActiveStatusRate",
+      "kind": "pvf-field",
+      "name": "[human active status rate]",
+      "identifiers": ["humanActiveStatusRate"],
+      "where": ".atk → CAttackInfo+228（×0.01）",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "docs/reverse/combat-skill-damage.md §2.2/§5.1：loadAtk 伪代码确认为 [human active status rate]，非 hitstop（t34 复核）",
+        "docs/reverse/motion-physics.md §8.1 更正 v2 + 全量 .atk 无 hit stop 标签（3,570 文件）"
+      ]
+    },
+    {
+      "id": "etc.hitRecoveryMax",
+      "kind": "pvf-field",
+      "name": "etcparameter.etc [hit recovery max]",
+      "identifiers": ["recoveryMax"],
+      "where": "etc/etcparameter.etc L54–57（2000 3000 / 500 500 / 0 0 / 500 700）",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "docs/design/examples/a12-baseline.profile.json provenance（t6：etcparameter.etc 第 54–57 行）",
+        "docs/reverse/motion-physics.md §1.3/§5 + 0x182C0D8 引用点（CSafeInt[+8·mode]）"
+      ],
+      "note": "PvP 值标 provisional（t1 §1.3 PvP 运行时未取；以示例档案为唯一数据源），不得宣称 PvP 实证。"
+    },
+    {
+      "id": "etc.hitDelayTimeMaxMin",
+      "kind": "pvf-field",
+      "name": "etcparameter.etc [hit delay time max/min]",
+      "identifiers": ["delayMaxMs", "delayMinMs"],
+      "where": "etc/etcparameter.etc L55–56",
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "docs/design/examples/a12-baseline.profile.json provenance（t6）",
+        "docs/reverse/motion-physics.md §1.3 + 0x182C0E8/0x182C0F8"
+      ]
+    },
+    {
+      "id": "combat.scalesConstants",
+      "kind": "pvf-constant",
+      "name": "combat/scales constants（100/10.0/0.01/0.9）",
+      "identifiers": [],
+      "evidenceLevel": "verified",
+      "independentSources": 2,
+      "sources": [
+        "docs/reverse/combat-skill-damage.md §5.2 flt_10C99A4=100 / flt_10DC9CC=10 / flt_10C26DC=0.01 / flt_10DC1C0=0.9",
+        "docs/design/examples/a12-baseline.profile.json provenance（t6 同名系数）"
+      ]
+    }
+  ],
+  "magicRegistry": [
+    { "file": "web-client/src/data/battleTiming.ts", "value": "42", "symbol": "PLAYER_MELEE_VERTICAL_TOLERANCE_PX", "status": "provisional", "note": "旧版近战 Y 半幅（web 现状，非 A12 实证）" },
+    { "file": "web-client/src/data/battleTiming.ts", "value": "250", "symbol": "COMBO_RESET_GRACE_MS", "status": "provisional", "note": "连段输入缓冲容差占位" },
+    { "file": "web-client/src/data/battleTiming.ts", "value": "5000", "symbol": "ANI_HOLD_FRAME_SENTINEL_MS", "status": "provisional", "note": "哨兵帧阈值" },
+    { "file": "web-client/src/data/battleTiming.ts", "value": "1000", "symbol": "PLAYER_SPEED_PERMILLE_BASE", "status": "verified", "note": "千分比基准（t3 §3.1 注释 1000=100%）" },
+    { "file": "web-client/src/dungeonEngine.ts", "value": "42", "fallbackKey": "ext:monster.attack.verticalTolerancePx", "status": "provisional", "note": "历史冒号写死值；t58 门禁直接读取 PROVISIONAL_FALLBACKS 未走告警通道（medium）" }
+  ]
+}

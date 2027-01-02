@@ -1,0 +1,24 @@
+[weapon wav] 	// 십자가
+`R_CROSS`
+`R_CROSS_HIT`
+[/weapon wav]
+[weapon wav] 	// 염주
+`ROSANY_01`
+`R_ROSANY_HIT`
+[/weapon wav]
+[weapon wav] 	// 토템
+`R_TOTEM`
+`R_TOTEM_HIT`
+[/weapon wav]
+[weapon wav] 	// 낫
+`R_SCYTHE`
+`R_SCYTHE_HIT`
+[/weapon wav]
+[weapon wav] 	// 배틀 액스
+`R_AXE`
+`R_AXE_HIT`
+[/weapon wav]
+[weapon wav]	// UNKNOWN
+[/weapon wav]
+
+// 주의!

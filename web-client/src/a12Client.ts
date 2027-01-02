@@ -3,53 +3,18 @@
 // including fast browser-built GBK encoding so Chinese character names & Chinese chat work natively.
 
 import type { DnfCoreWasm } from './types'
+import { ByteWriter, ByteReader, encodeGbk } from './protocol/codec'
+import { createA12Transport } from './protocol/transports/a12'
+import type { ProtocolTransport } from './protocol/transport'
+import { dispatchProtocolNotify, dispatchProtocolReply } from './protocol/dispatch'
+import type { ProtocolCallbacks } from './protocol/callbacks'
+import { encodeChangeSkillSlot, encodePlayResult } from './protocol/encode'
+import { ProtocolCommands } from './protocol/commands'
 
-const A12_KEY = new TextEncoder().encode('7:;:78675;51;385')
+// 保持 a12Client 的既有导出路径可用（实现已迁到 protocol/codec.ts）。
+export { ByteWriter, ByteReader, encodeGbk }
+
 const ZERO_KEY = new Uint8Array(16)
-const GBK_DECODER = new TextDecoder('gbk')
-
-// Build inverse GBK lookup map once from browser's native TextDecoder('gbk') (~3ms)
-let gbkEncodeTable: Map<number, number> | null = null
-function getGbkTable(): Map<number, number> {
-  if (gbkEncodeTable) return gbkEncodeTable
-  const map = new Map<number, number>()
-  const pair = new Uint8Array(2)
-  for (let hi = 0x81; hi <= 0xfe; hi++) {
-    pair[0] = hi
-    for (let lo = 0x40; lo <= 0xfe; lo++) {
-      if (lo === 0x7f) continue
-      pair[1] = lo
-      const s = GBK_DECODER.decode(pair)
-      if (s.length === 1) {
-        const cp = s.charCodeAt(0)
-        if (cp !== 0xfffd && !map.has(cp)) {
-          map.set(cp, (hi << 8) | lo)
-        }
-      }
-    }
-  }
-  gbkEncodeTable = map
-  return map
-}
-
-export function encodeGbk(str: string): Uint8Array {
-  const tbl = getGbkTable()
-  const out: number[] = []
-  for (let i = 0; i < str.length; i++) {
-    const cp = str.charCodeAt(i)
-    if (cp < 0x80) {
-      out.push(cp)
-    } else {
-      const pair = tbl.get(cp)
-      if (pair !== undefined) {
-        out.push((pair >> 8) & 0xff, pair & 0xff)
-      } else {
-        out.push(0x3f) // '?'
-      }
-    }
-  }
-  return new Uint8Array(out)
-}
 
 export const BASE_JOB_NAMES: Record<number, string> = {
   0: '鬼剑士',
@@ -197,6 +162,24 @@ export interface GroundDropEntry {
   durability: number
 }
 
+/** 0:29 首访对象条目（`dungeon.js:245-252`）：可破坏物/预生成掉落（ROOM-02，t3 §8.12）。 */
+export interface DungeonRoomObject {
+  /** u8 binding */
+  binding: number
+  /** u16 uid（可破坏物 objId / 绑定的 uid） */
+  uid: number
+  /** u32 itemId（0 = 金币） */
+  itemId: number
+  /** u32 addInfo（itemId===0 或 dur<=0 时为 count，否则 0） */
+  addInfo: number
+  /** u16 durability */
+  durability: number
+  /** u8 upgrade */
+  upgrade: number
+  /** u16 upgradeValue */
+  upgradeValue: number
+}
+
 export interface DungeonClearInfo {
   baseExp: number
   rankExp: number
@@ -215,92 +198,9 @@ export interface CardSelectState {
   goldCount: number
 }
 
-export class ByteWriter {
-  private buf: number[] = []
-  u8(v: number): this { this.buf.push(v & 0xff); return this }
-  i16(v: number): this {
-    const x = v & 0xffff
-    this.buf.push(x & 0xff, (x >> 8) & 0xff)
-    return this
-  }
-  u16(v: number): this { this.buf.push(v & 0xff, (v >> 8) & 0xff); return this }
-  u32(v: number): this {
-    const x = v >>> 0
-    this.buf.push(x & 0xff, (x >> 8) & 0xff, (x >> 16) & 0xff, (x >> 24) & 0xff)
-    return this
-  }
-  bytes(b: Uint8Array | number[]): this {
-    for (let i = 0; i < b.length; i++) this.buf.push(b[i] & 0xff)
-    return this
-  }
-  zero(n: number): this {
-    for (let i = 0; i < n; i++) this.buf.push(0)
-    return this
-  }
-  lenStrAscii(s: string): this {
-    const b = new TextEncoder().encode(s)
-    return this.u32(b.length).bytes(b)
-  }
-  lenStrGbk(s: string): this {
-    const b = encodeGbk(s)
-    return this.u32(b.length).bytes(b)
-  }
-  toBytes(): Uint8Array { return new Uint8Array(this.buf) }
-}
 
-export class ByteReader {
-  private dv: DataView
-  public pos = 0
-  constructor(private data: Uint8Array) {
-    this.dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
-  }
-  remaining(): number { return Math.max(0, this.data.length - this.pos) }
-  u8(): number {
-    if (this.pos + 1 > this.data.length) return 0
-    return this.dv.getUint8(this.pos++)
-  }
-  i16(): number {
-    if (this.pos + 2 > this.data.length) return 0
-    const v = this.dv.getInt16(this.pos, true); this.pos += 2; return v
-  }
-  u16(): number {
-    if (this.pos + 2 > this.data.length) return 0
-    const v = this.dv.getUint16(this.pos, true); this.pos += 2; return v
-  }
-  u32(): number {
-    if (this.pos + 4 > this.data.length) return 0
-    const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v
-  }
-  bytes(n: number): Uint8Array {
-    const take = Math.min(n, this.remaining())
-    const out = this.data.slice(this.pos, this.pos + take)
-    this.pos += take
-    return out
-  }
-  skip(n: number): this { this.pos = Math.min(this.data.length, this.pos + n); return this }
-  lenStrGbk(): string {
-    const n = this.u32()
-    if (n === 0 || n > 2048 || n > this.remaining()) return ''
-    const raw = this.bytes(n)
-    let end = raw.length
-    while (end > 0 && raw[end - 1] === 0) end--
-    return GBK_DECODER.decode(raw.subarray(0, end))
-  }
-  fixedGbk(width: number): string {
-    const raw = this.bytes(width)
-    let end = 0
-    while (end < raw.length && raw[end] !== 0) end++
-    return GBK_DECODER.decode(raw.subarray(0, end))
-  }
-  fixedAscii(width: number): string {
-    const raw = this.bytes(width)
-    let end = 0
-    while (end < raw.length && raw[end] !== 0) end++
-    return new TextDecoder('ascii').decode(raw.subarray(0, end))
-  }
-}
-
-export interface A12Callbacks {
+// 既有回调全部保留；新增的协议回调（组队/公会/拍卖/交易/PVP/好友/商店等）作为可选成员由 ProtocolCallbacks 继承而来。
+export interface A12Callbacks extends ProtocolCallbacks {
   onChannelKey?: () => void
   onLoginResult?: (ok: boolean, accountId: number) => void
   onRoster?: (chars: RosterChar[]) => void
@@ -411,7 +311,16 @@ export interface A12Callbacks {
     cleared: boolean
     mapId: number
     monsters: DungeonMonsterSpawn[]
+    /** 首访对象条目（ROOM-02，`dungeon.js:245-252`；缺省 []）。 */
+    objects?: DungeonRoomObject[]
+    /** 首访 hellEnabled 标志（ROOM-02；缺省 false）。 */
+    hellEnabled?: boolean
   }) => void
+  /**
+   * 0:29 重访精简包（8 字节：x,y,seed,hellDifficulty,mode=0；服务端 `dungeon.js:227-231`）。
+   * 语义：保留本地已进入房间的状态（已死怪/已破坏物/掉落），只更新坐标与画面（D1/ROOM-02）。
+   */
+  onDungeonRoomRevisit?: (room: { x: number; y: number; hellDifficulty: number }) => void
   onDungeonPlayStart?: () => void
   onMonsterDied?: (objId: number, drops: GroundDropEntry[]) => void
   onItemPickedUp?: (objId: number, actorId: number, isGold: boolean, goldAmount: number) => void
@@ -453,8 +362,20 @@ export class A12Client {
   private minSpinnerUntil = 0
   public connected = false
   public callbacks: A12Callbacks = {}
+  /** 版本专属传输层（默认 A12/ch12，可注入 ch5 等其它实现）；共享层不含任何版本密钥。 */
+  private transport: ProtocolTransport
+  /** 补齐协议的发送门面（112 个缺口命令），供协议 UI 与集成阶段使用。 */
+  public readonly protocol: ProtocolCommands
 
-  constructor(private core: DnfCoreWasm, private gatewayBase = window.location.origin) {}
+  constructor(private core: DnfCoreWasm, private gatewayBase = window.location.origin, transport?: ProtocolTransport) {
+    this.transport = transport ?? createA12Transport(core)
+    this.protocol = new ProtocolCommands((id, body) => this.sendCmd(id, body))
+  }
+
+  /** 当前会话使用的传输层 profile（ch12 / ch5 …）。 */
+  get transportProfileId(): string {
+    return this.transport.profileId
+  }
 
   /** True strictly while awaiting a server protocol reply (drives cursor.img #19..23 rotating golden ring). */
   isWaitingNetwork(): boolean {
@@ -610,19 +531,12 @@ export class A12Client {
     }
   }
 
-  /** Send a 13-byte AES-128-ECB encrypted A12 channel command frame (cls=1). */
+  /** Send a channel command frame (cls=1). 封帧/加密由注入的 transport 完成（默认 A12：13 字节头 + AES-128-ECB）。 */
   sendCmd(id: number, body: Uint8Array = new Uint8Array(0)): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
     const seq = this.seq++ & 0xffff
-    const enc = this.core.aesEncrypt(body, A12_KEY)
-    if (!enc) return
-    const crcIn = new Uint8Array(2 + enc.length)
-    crcIn[0] = seq & 0xff
-    crcIn[1] = (seq >> 8) & 0xff
-    crcIn.set(body.subarray(0, Math.min(body.length, enc.length)), 2)
-    const crc = this.core.checksum(crcIn) >>> 0
-    const total = 13 + enc.length
-    const frame = new ByteWriter().u8(1).u16(id).u32(total).u32(crc).u16(seq).bytes(enc).toBytes()
+    const frame = this.transport.encodeCommand(id, body, seq)
+    if (!frame) return
     this.ws.send(frame)
   }
 
@@ -691,7 +605,8 @@ export class A12Client {
   }
   sendChangeSkillSlot(slotA: number, slotB: number): void {
     this.markRpcPending(30, 0)
-    this.sendCmd(30, new ByteWriter().u8(slotA & 0xff).u8(slotB & 0xff).toBytes())
+    // t8 §5 必修①：ch12 服务端读 u8 tree + u8 A + u8 B（2 字节会被补零成 tree=slotA,a=slotB,b=0 → 静默交换错槽位）
+    this.sendCmd(30, encodeChangeSkillSlot(0, slotA, slotB))
   }
   sendBuySkill(skillId: number, count = 1, tree = 0): void {
     this.markRpcPending(31, 140)
@@ -847,17 +762,9 @@ export class A12Client {
     this.sendCmd(48, new ByteWriter().u8(x & 0xff).u8(y & 0xff).toBytes())
   }
   sendPlayResult(score: number, rankCode: number): void {
-    this.sendCmd(
-      49,
-      new ByteWriter()
-        .zero(12)
-        .u32(Math.max(0, Math.round(score)))
-        .zero(4)
-        .u16(rankCode & 0xffff)
-        .u16(0)
-        .u32(Math.max(0, Math.round(score)))
-        .toBytes(),
-    )
+    // t8 §5 必修③：settlement.playResult 只采信 body[0]（0..100 实时评分，>100 触发服务端回退副本累计分）。
+    // 旧 44 字节布局首字节恒 0 → 服务端恒按 0 分算最低段位；现按 encodePlayResult 构造（rawScore/rankCode → A12 百分制）。
+    this.sendCmd(49, encodePlayResult(score, rankCode))
   }
   sendScoreScrollState(): void {
     this.sendCmd(72)
@@ -891,14 +798,8 @@ export class A12Client {
       if (this.recvBuf.length < total) return
       const bodyRaw = this.recvBuf.slice(7, total)
       this.recvBuf = this.recvBuf.slice(total)
-      let plain: Uint8Array | null
-      if (bodyRaw.length >= 2 && bodyRaw[0] === 0x78 && (bodyRaw[1] === 0x9c || bodyRaw[1] === 0xda)) {
-        const inf = this.core.zlibDecompress(bodyRaw)
-        plain = inf ? this.core.deobfuscate(inf) : bodyRaw
-      } else {
-        plain = this.core.deobfuscate(bodyRaw)
-      }
-      if (!plain) plain = bodyRaw
+      const plain = this.transport.decodeBody(bodyRaw)
+      if (this.transport.dispatchIncoming?.(cls, id, plain)) continue
       this.dispatch(cls, id, new ByteReader(plain))
     }
   }
@@ -978,9 +879,12 @@ export class A12Client {
         if (!ok) cb.onStaminaRecovered?.(false, 0, r.u8())
         else cb.onStaminaRecovered?.(true, r.u32(), 0)
       } else if (id === 15) {
-        // START_GAME reply {0, 0x15} or {0, 0x16, 0}
-        const ok = r.u8() === 1
-        const code = ok ? 0 : r.u8()
+        // START_GAME reply（t35 RV-06）：首字节恒 0（不是成功标志），第二个字节才是结果码：
+        //   {0, 0x15}    → 成功进入选择界面（A12 安全空分支，dungeon.js:433）
+        //   {0, 0x16, 0} → 疲劳不足，拒绝进入（dungeon.js:1223）
+        r.u8() // 首字节恒为 0（A12 安全空分支 / 拒绝都写 0），不是成功标志
+        const code = r.u8()
+        cb.onStartGameResult?.(code)
         if (code === 0x16) {
           cb.onDungeonEntered?.(false, 0x16)
         }
@@ -1003,13 +907,8 @@ export class A12Client {
           cb.onItemMoved?.({ ok: true, srcWire, srcSlot, count, dstWire, dstSlot })
         }
       } else if (id === 21) {
-        // Either SELECT_CHARACTER's 1:21 Cera sync OR BUY_ITEM reply!
-        // Look at byte length: BUY_ITEM ok reply is 37 bytes (u8(1) + 4*u32 + u16 + 2*u32 + u8 + u16 + 2*u32);
-        // BUY_ITEM fail reply is 2 bytes ({0, err}).
-        if (r.remaining() === 4) {
-          cb.onCera?.(r.u32())
-          return
-        }
+        // BUY_ITEM 回包（ch12 每行物品各回一条 1:21，按帧逐条触发 onShopBought；t8 §5：remaining()===4 的
+        // Cera 同步分支不适用于 ch12，Cera 走 0:53）。
         const ok = r.u8() === 1
         if (!ok) {
           cb.onShopBought?.({ ok: false, error: r.u8(), gold: 0, winPoint: 0, cera: 0, slot: 0, itemId: 0, count: 0 })
@@ -1062,9 +961,12 @@ export class A12Client {
           cb.onEquipDisjointed?.({ ok: true, error: 0, slot, wire, yields })
         }
       } else if (id === 30) {
+        // t8 §5 必修①：ch12 回包 {1, u8 tree, u8 A, u8 B}（旧解析把 tree 当 slotA）
         const ok = r.u8() === 1
+        const _tree = r.u8()
         const slotA = r.u8()
         const slotB = r.u8()
+        void _tree
         cb.onSkillSlotChanged?.(ok, slotA, slotB)
       } else if (id === 31) {
         const ok = r.u8() === 1
@@ -1139,6 +1041,17 @@ export class A12Client {
         const ok = r.u8() === 1
         if (!ok) cb.onCoinUsed?.(false, 0, r.u8())
         else cb.onCoinUsed?.(true, r.u16(), 0)
+      } else if (id === 46) {
+        // GET_ITEM 回包（drops.js：成功 {1}；背包满 {0, 4}）—— t8 §5 交互缺口：原来无此分支，失败无提示。
+        const ok = r.u8() === 1
+        cb.onGetItemResult?.(ok, ok ? 0 : r.u8())
+      } else if (id === 48) {
+        // MOVE_MAP 回包（tower.js/dungeon.js：成功 {1}；失败 {0, 19 不相邻/不存在, 22 禁用}）—— 原靠 4.5s 超时消 spinner。
+        const ok = r.u8() === 1
+        cb.onMoveMapResult?.(ok, ok ? 0 : r.u8())
+      } else if (id === 49) {
+        // SET_PLAY_RESULT 回包 {1}；Boss 已死未结算时服务端随后发 0:34 + 0:35。
+        cb.onPlayResultAck?.(r.u8() === 1)
       } else if (id === 47) {
         const ok = r.u8() === 1
         if (!ok) {
@@ -1222,6 +1135,9 @@ export class A12Client {
         const ok = r.u8() === 1
         if (!ok) cb.onMailStatChanged?.(false, 0, 0)
         else cb.onMailStatChanged?.(true, r.u32(), r.u16())
+      } else {
+        // 112 个补齐命令的回包（cls=1）由协议层分发（见 protocol/dispatch.ts）。
+        dispatchProtocolReply(cb, id, r)
       }
       return
     }
@@ -1495,12 +1411,23 @@ export class A12Client {
         break
       }
       case 29: {
-        // enterRoomBody: u8 x + u8 y + u32 seed + u8 0 + u8 state(2=cleared) + u16 mapId + u8 mobCnt + N*14
+        // A12 0:29 enterRoomBody（dungeon.js:227-255）：
+        //   u8 x + u8 y + u32 seed + u8 hellDifficulty + u8 mode
+        //   mode=0：重访已进入过的房间，仅 8 字节（客户端保留本地状态，D1/ROOM-02）
+        //   mode=1/2：首访未清/已清，随后 u16 mapId + u8 mobCnt + N×14B 怪物行
+        //             + u8 objCount + N×(u8 binding,u16 uid,u32 itemId,u32 addInfo,u16 dur,u8 upg,u16 upgVal)
+        //             + u8 hellEnabled
         const x = r.u8()
         const y = r.u8()
         r.u32() // seed
-        r.u8()
-        const cleared = r.u8() === 2
+        const hellDifficulty = r.remaining() >= 1 ? r.u8() : 0
+        const mode = r.remaining() >= 1 ? r.u8() : 0
+        // 只按 mode 或包长判定重访（不猜测其它字段）：mode=0 → 重访；mode=1/2 但不足完整首访头部（余 < 4）→ 重访。
+        if (mode === 0 || r.remaining() < 4) {
+          cb.onDungeonRoomRevisit?.({ x, y, hellDifficulty })
+          break
+        }
+        const cleared = mode === 2
         const mapId = r.u16()
         const mobCnt = r.u8()
         const monsters: DungeonMonsterSpawn[] = []
@@ -1512,9 +1439,26 @@ export class A12Client {
           const level = r.u8()
           const role = r.u8()
           r.u8(); r.u8()
+          // 怪物元素形状保持五字段（tests/acceptance/d1-revisit-acceptance.test.ts deepEqual 断言）。
           monsters.push({ spawnIndex, objId, monsterId, level, role })
         }
-        cb.onDungeonRoom?.({ x, y, cleared, mapId, monsters })
+        // ROOM-02 首访对象条目 + hellEnabled（尾字节缺失时安全降级为 [] / false，兼容旧帧）。
+        const objects: DungeonRoomObject[] = []
+        if (r.remaining() >= 1) {
+          const objCount = r.u8()
+          for (let i = 0; i < objCount && r.remaining() >= 16; i++) {
+            const binding = r.u8()
+            const uid = r.u16()
+            const itemId = r.u32()
+            const addInfo = r.u32()
+            const durability = r.u16()
+            const upgrade = r.u8()
+            const upgradeValue = r.u16()
+            objects.push({ binding, uid, itemId, addInfo, durability, upgrade, upgradeValue })
+          }
+        }
+        const hellEnabled = r.remaining() >= 1 ? r.u8() !== 0 : false
+        cb.onDungeonRoom?.({ x, y, cleared, mapId, monsters, objects, hellEnabled })
         break
       }
       case 30: {
@@ -1613,7 +1557,13 @@ export class A12Client {
         break
       }
       case 53: {
-        if (r.remaining() >= 4) cb.onCera?.(r.u32())
+        // t8 §5 必修②：0:53 CERA = u8 1 + u32 余额（5 字节）。旧代码直接 u32 读 → 最低字节 0x01 混入金额。
+        if (r.remaining() >= 5) {
+          const flag = r.u8()
+          if (flag === 1) cb.onCera?.(r.u32())
+        } else if (r.remaining() >= 4) {
+          cb.onCera?.(r.u32())
+        }
         break
       }
       case 97: {
@@ -1661,6 +1611,12 @@ export class A12Client {
         cb.onUnlockInput?.()
         break
       }
+      default:
+        // 66+ 个新增下行通知由协议层分发（见 protocol/dispatch.ts）。
+        if (!dispatchProtocolNotify(cb, id, r)) {
+          // 未识别的下行号保持静默（不破坏既有行为）
+        }
+        break
     }
   }
 }

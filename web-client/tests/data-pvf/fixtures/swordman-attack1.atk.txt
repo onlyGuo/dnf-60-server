@@ -1,0 +1,10 @@
+// fixture: character/swordman/attackinfo/attack1.atk (A12 Script.pvf, from t5 scripts/atk.json)
+[damage bonus] -15 // 기술 고유의 공격력
+[attack type] `[physic]` // 공격의 타입. `[physic]` `[magic]` 중 택1
+[weapon damage apply] 1
+[attack enemy] 1 // 적(자신과 아군을 제외한 모두)을 공격할지 여부. 기본값 1
+[elemental property] `[no element]` // 공격의 원소속성. `[no element]` `[fire element]` `[water element]` `[dark element]` `[light element]` 중 택1. 안쓰면 기본값 `[no element]`
+[damage reaction] `[damage]` // 공격에 맞았을 때의 반응 `[none]` `[damage]` `[down]` 중 택1
+[push aside] 30 // 뒤로 날리는 힘
+[lift up] 30 // 위로 띄우는 힘
+[attack direction] `[hit down]`
